@@ -1,9 +1,9 @@
 // Minimal terminal client for the user channel. Run: bun run chat
-// Besides plain messages it understands two commands, which read and act on
-// the ledger directly and never go through a model:
+// Besides plain messages it understands three commands, which the daemon
+// handles itself and never passes to a model:
 //   /tasks        list background tasks
 //   /kill <id>    stop a running background task
-//   /rotate       start a fresh front session now
+//   /new          start a new conversation now (earlier ones stay searchable)
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -34,8 +34,8 @@ function sendLine(text: string): void {
 	const message: ClientMessage =
 		text === "/tasks"
 			? { type: "list_tasks" }
-			: text === "/rotate"
-				? { type: "rotate" }
+			: text === "/new"
+				? { type: "new_session" }
 			: kill?.[1]
 				? { type: "cancel_task", taskId: kill[1] }
 				: { type: "user_message", text };

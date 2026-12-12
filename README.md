@@ -8,7 +8,7 @@ Design rules are in [AGENTS.md](AGENTS.md), the build order is in [PLAN.md](PLAN
 
 M0 to M3 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools: it delegates work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Triggers and proactive messages are M4.
 
-Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that.
+Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. This is a decision, the same as the default local backend of Hermes Agent, and no separate sandbox for background sessions is planned.
 
 ## Run it
 
@@ -33,7 +33,7 @@ bun run chat
 
 Stop the daemon, start it again, and the conversation continues where it left off.
 
-In the chat client, `/tasks` lists background tasks, `/kill <id>` stops one, and `/rotate` starts a fresh front session now. None of them goes through a model.
+In the chat client, `/tasks` lists background tasks, `/kill <id>` stops one, and `/new` starts a new conversation now: the current one is summarised into a handoff and stays searchable. None of them goes through a model.
 
 ## Where things live
 

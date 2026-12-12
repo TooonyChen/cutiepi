@@ -61,6 +61,5 @@ Done when: one command prints a score per category and a prompt change can be ju
 ## Later, not now
 
 - Relevance-based pruning of the front session's context (stub plus recall). Only worth doing once M3 shows the front window still fills too fast.
-- Sandboxed background sessions through `pi --mode rpc` in a container.
 - Web or mobile frontend with a task status view.
 - CLA for outside contributors if dual licensing is ever wanted.

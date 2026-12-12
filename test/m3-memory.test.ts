@@ -293,3 +293,19 @@ test("a failed handoff leaves the old session in place, and running tasks block 
 	expect(await daemon.rotate("forced")).toBeUndefined();
 	expect(llm.requests.filter(isWriter)).toHaveLength(writerCalls);
 });
+
+test("/new from the user channel starts a new session and says so, or says why not", async () => {
+	script("TITLE: Tea order\n- The user ordered oolong. [m1-m2]");
+	const { daemon, client } = await start();
+
+	// Nothing has been said yet, so there is nothing to save.
+	let from = client.send({ type: "new_session" });
+	expect((await client.next("notice", from)).text).toStartWith("No new session");
+
+	await client.say("Order some oolong.");
+	const session = daemon.frontSessionId;
+	from = client.send({ type: "new_session" });
+	expect((await client.next("notice", from)).text).toBe("Started a new session. The last one is saved as: Tea order");
+	expect(daemon.frontSessionId).not.toBe(session);
+	expect(daemon.handoffs.list()).toHaveLength(1);
+});

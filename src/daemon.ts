@@ -226,16 +226,16 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 					(error: unknown) => respond({ type: "error", message: errorText(error) }),
 				);
 				break;
-			case "rotate":
+			case "new_session":
 				rotate("requested by the user").then(
 					(handoff) =>
 						respond({
 							type: "notice",
 							text: handoff
-								? `Started a fresh session. Handoff: ${handoff.title}`
-								: "Not rotated: the session is busy, has running tasks, or has nothing to hand off.",
+								? `Started a new session. The last one is saved as: ${handoff.title}`
+								: "No new session: this one is busy, has running tasks, or has nothing to save yet.",
 						}),
-					(error: unknown) => respond({ type: "error", message: `Rotation failed: ${errorText(error)}` }),
+					(error: unknown) => respond({ type: "error", message: `Could not start a new session: ${errorText(error)}` }),
 				);
 				break;
 		}
