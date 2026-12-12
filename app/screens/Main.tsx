@@ -1,22 +1,25 @@
 // The app once it is connected: the sidebar (对话, 活动, 记忆, the triggers
-// under 在留意, 连接设置), the header with the status and the 更多 menu, and
-// the page shown in the main window.
+// under 在留意, and the account row with its menu), the header with the status and
+// the 更多 menu, the page shown in the main window, and the settings window.
 
-import { Text, View, computed, signal } from "nsh";
+import { Text, View, computed, keymap, signal, windowSize } from "nsh";
 import { AlertDialog, Button as BaseButton, Popover } from "nsh/base";
 import { AppShell } from "../components/AppShell";
 import { SidebarNav } from "../components/SidebarNav";
 import type { Connection } from "../data/api";
+import type { PrefsStore } from "../data/prefs";
 import { triggerLabel } from "../data/names";
 import type { Store } from "../data/store";
 import { s } from "../strings";
 import { shadow } from "../theme/tokens";
+import { AccountMenu, SETTINGS_KEYS, confirmDisconnect } from "./AccountMenu";
 import { ActivityPage } from "./ActivityPage";
 import { ChatPage } from "./ChatPage";
-import { type ConnectResult, ConnectForm } from "./ConnectForm";
+import type { ConnectResult } from "./ConnectForm";
 import { MemoryPage } from "./MemoryPage";
+import { Settings, type SettingsKey } from "./settings/Settings";
 
-export type Page = "chat" | "activity" | "memory" | "settings";
+export type Page = "chat" | "activity" | "memory";
 
 /** The header's status: the first that applies. */
 export function statusText(store: Store): string {
@@ -37,13 +40,25 @@ export function Main(props: {
   connection: Connection;
   onSaveConnection: (connection: Connection) => Promise<ConnectResult>;
   onForget: () => void;
+  prefs: PrefsStore;
   initialPage?: Page;
+  /** Open the settings window at start, on this section (tests and screenshots). */
+  initialSettings?: SettingsKey;
 }) {
   const store = props.store;
   const page = signal<Page>(props.initialPage ?? "chat");
   const drawer = signal(false);
   const menuOpen = signal(false);
   const status = computed(() => statusText(store));
+  const settingsOpen = signal(props.initialSettings !== undefined);
+  const openSettings = () => {
+    menuOpen.set(false);
+    drawer.set(false);
+    settingsOpen.set(true);
+  };
+  const displayName = () => props.prefs.prefs().name || s.defaultName;
+  // The settings shortcut works wherever there is a keyboard.
+  keymap.bind(SETTINGS_KEYS, openSettings, { when: "always" });
   store.start();
 
   const go = (next: Page) => {
@@ -89,8 +104,17 @@ export function Main(props: {
       onNavigate={(key) => go(key as Page)}
       groupRows={store.triggers().map((t) => ({ id: t.name, label: triggerLabel(t) }))}
       onPick={() => go("activity")}
-      onFooterPress={() => go("settings")}
-      labels={{ group: s.watching, footer: s.connectionSettings, searchPlaceholder: s.searchPlaceholder, groupEmpty: s.nothingWatching }}
+      renderFooter={(collapsed) => (
+        <AccountMenu
+          name={displayName()}
+          address={props.connection.address}
+          connected={store.connection() === "open"}
+          collapsed={collapsed}
+          onSettings={openSettings}
+          onForget={props.onForget}
+        />
+      )}
+      labels={{ group: s.watching, searchPlaceholder: s.searchPlaceholder, groupEmpty: s.nothingWatching }}
     />
   );
 
@@ -127,10 +151,7 @@ export function Main(props: {
               trigger={<View>{button}</View>}
             >
               {menuRow(s.tidyContext, "menu-tidy", () => void tidy())}
-              {menuRow(s.connectionSettings, "menu-settings", () => {
-                menuOpen.set(false);
-                go("settings");
-              })}
+              {menuRow(s.settings, "menu-settings", openSettings)}
             </Popover>
           ),
         },
@@ -145,17 +166,17 @@ export function Main(props: {
       <If when={page() === "memory"}>
         <MemoryPage store={store} />
       </If>
-      <If when={page() === "settings"}>
-        <View class="min-h-0 flex-1 items-center px-4 pt-10">
-          <ConnectForm
-            embedded
-            initialAddress={props.connection.address}
-            onConnect={props.onSaveConnection}
-            onCancel={() => go("chat")}
-            onForget={props.onForget}
-          />
-        </View>
-      </If>
+      <Settings
+        open={settingsOpen()}
+        onOpenChange={(open) => settingsOpen.set(open)}
+        store={store}
+        prefs={props.prefs}
+        connection={props.connection}
+        compact={windowSize().width < 720}
+        {...(props.initialSettings ? { initialSection: props.initialSettings } : {})}
+        onSaveConnection={props.onSaveConnection}
+        onDisconnect={() => void confirmDisconnect(props.onForget)}
+      />
     </AppShell>
   );
 }

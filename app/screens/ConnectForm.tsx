@@ -1,4 +1,5 @@
-// The daemon's address and token: the first-run screen, and the settings page.
+// The daemon's address and token: the first-run screen. The settings window's
+// connection section uses the same draft (createConnectDraft).
 // The token is typed masked and never shown or logged.
 
 import { Text, View, signal } from "nsh";
@@ -10,34 +11,49 @@ import { shadow } from "../theme/tokens";
 
 export type ConnectResult = { ok: true } | { ok: false; message: string };
 
-export function ConnectForm(props: {
+/**
+ * The state of an address-and-token form, shared by the first-run screen and the
+ * settings window. With `keepToken`, an empty token field means "keep the one saved".
+ */
+export function createConnectDraft(options: {
   initialAddress: string;
-  /** Checks and saves; says why it could not. */
   onConnect: (connection: Connection) => Promise<ConnectResult>;
-  onCancel?: () => void;
-  onForget?: () => void;
-  /** Shown as a page of the main window rather than on its own. */
-  embedded?: boolean;
+  keepToken?: () => string;
 }) {
-  const address = signal(props.initialAddress);
+  const address = signal(options.initialAddress);
   const token = signal("");
   const busy = signal(false);
   const error = signal<string | null>(null);
-  const ready = () => normalizeAddress(address()).length > 7 && token().trim().length > 0 && !busy();
+  const done = signal(false);
+  const tokenToUse = () => token().trim() || options.keepToken?.() || "";
+  const ready = () => normalizeAddress(address()).length > 7 && tokenToUse().length > 0 && !busy();
 
   const submit = async () => {
     if (!ready()) return;
     busy.set(true);
     error.set(null);
-    const result = await props.onConnect({ address: normalizeAddress(address()), token: token().trim() });
+    done.set(false);
+    const result = await options.onConnect({ address: normalizeAddress(address()), token: tokenToUse() });
     busy.set(false);
-    if (!result.ok) error.set(result.message);
+    if (result.ok) {
+      token.set("");
+      done.set(true);
+    } else error.set(result.message);
   };
+  return { address, token, busy, error, done, ready, submit };
+}
+
+export function ConnectForm(props: {
+  initialAddress: string;
+  /** Checks and saves; says why it could not. */
+  onConnect: (connection: Connection) => Promise<ConnectResult>;
+}) {
+  const { address, token, busy, error, ready, submit } = createConnectDraft(props);
 
   const field = `h-10 rounded-control border border-line bg-surface px-3 text-[14px] text-ink placeholder:text-ink-3 focus:border-line-strong ${shadow.insetField}`;
 
   return (
-    <View class={`w-full max-w-[420px] flex-col gap-5 ${props.embedded ? "" : `rounded-window bg-surface p-6 ${shadow.overlay}`}`}>
+    <View class={`w-full max-w-[420px] flex-col gap-5 rounded-window bg-surface p-6 ${shadow.overlay}`}>
       <View class="flex-col gap-1.5">
         <Text class="text-[18px] font-semibold tracking-[-0.02em] text-ink">{s.connectTitle}</Text>
         <Text class="text-[13px] leading-[20px] text-ink-2">{s.connectIntro}</Text>
@@ -72,22 +88,8 @@ export function ConnectForm(props: {
         />
       </View>
       {error() ? <Text class="text-[12.5px] leading-[19px] text-red">{error() ?? ""}</Text> : null}
-      <View class="flex-row items-center justify-between gap-2">
-        {props.onForget ? (
-          <Button variant="quiet" size="sm" label={s.forget} class="text-red" onPress={() => props.onForget?.()} />
-        ) : (
-          <View />
-        )}
-        <View class="flex-row gap-2">
-          {props.onCancel ? <Button variant="ghost" size="md" label={s.cancel} onPress={() => props.onCancel?.()} /> : null}
-          <Button
-            variant="primary"
-            size="md"
-            label={busy() ? s.connecting : props.embedded ? s.save : s.connect}
-            disabled={!ready()}
-            onPress={() => void submit()}
-          />
-        </View>
+      <View class="flex-row items-center justify-end gap-2">
+        <Button variant="primary" size="md" label={busy() ? s.connecting : s.connect} disabled={!ready()} onPress={() => void submit()} />
       </View>
     </View>
   );

@@ -86,6 +86,8 @@ export interface RawMessage {
 
 export interface Status {
   api: number;
+  /** The daemon's version, from daemons that report it. */
+  version?: string;
   sessionId: string;
   busy: boolean;
   runningTasks: number;

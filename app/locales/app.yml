@@ -128,11 +128,11 @@ app.yesterday:
 
 app.monthDay:
   en: "%{month} %{d}"
-  zh: "%{m} 月 %{d} 日"
+  zh: "%{month} %{d} 日"
 
 app.yearMonthDay:
   en: "%{month} %{d}, %{y}"
-  zh: "%{y} 年 %{m} 月 %{d} 日"
+  zh: "%{y} 年 %{month} %{d} 日"
 
 app.month1:
   en: Jan
@@ -396,7 +396,7 @@ app.onCall:
 
 app.onceAt:
   en: "%{month} %{d} at %{time}"
-  zh: "%{m} 月 %{d} 日 %{time}"
+  zh: "%{month} %{d} 日 %{time}"
 
 app.daily:
   en: "Every day at %{time}"
@@ -747,11 +747,11 @@ app.browserFeature:
   zh: 浏览器
 
 app.browserOn:
-  en: On
+  en: "On"
   zh: 已开启
 
 app.browserOff:
-  en: Off
+  en: "Off"
   zh: 没有开启
 
 app.disconnectHint:

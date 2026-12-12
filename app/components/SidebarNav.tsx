@@ -41,6 +41,8 @@ export type SidebarNavProps = {
   onPick?: (id: string) => void;
   onFooterPress?: () => void;
   footerIcon?: JSX.Element;
+  /** Draws the footer in place of the button (an account row); it gets whether the sidebar is collapsed. */
+  renderFooter?: (collapsed: boolean) => JSX.Element;
   labels?: Partial<SidebarNavLabels>;
   /** Controlled collapse; leave out to keep it inside. */
   collapsed?: boolean;
@@ -342,16 +344,27 @@ export function SidebarNav(props: SidebarNavProps) {
           </View>
         </Scroll>
 
-        <View class="mx-2 mt-3 w-[208px] border-t border-line pt-3" style={copyStyle(collapsed())}>
-          <Button
-            onPress={() => props.onFooterPress?.()}
-            disabled={collapsed()}
-            class="h-8 w-full flex-row items-center justify-center gap-1.5 rounded-control bg-hover-2 transition-all duration-150 hover:bg-line-strong active:scale-[0.98]"
-          >
-            {props.footerIcon}
-            <Text class="text-[12.5px] font-medium text-ink">{t("footer")}</Text>
-          </Button>
-        </View>
+        <If
+          when={props.renderFooter}
+          else={
+            <View class="mx-2 mt-3 w-[208px] border-t border-line pt-3" style={copyStyle(collapsed())}>
+              <Button
+                onPress={() => props.onFooterPress?.()}
+                disabled={collapsed()}
+                class="h-8 w-full flex-row items-center justify-center gap-1.5 rounded-control bg-hover-2 transition-all duration-150 hover:bg-line-strong active:scale-[0.98]"
+              >
+                {props.footerIcon}
+                <Text class="text-[12.5px] font-medium text-ink">{t("footer")}</Text>
+              </Button>
+            </View>
+          }
+        >
+          {(render) => (
+            <View class="mx-2 mt-3 border-t border-line pt-2" style={{ width: collapsed() ? 36 : 208 }}>
+              {render()(collapsed())}
+            </View>
+          )}
+        </If>
       </View>
     </View>
   );

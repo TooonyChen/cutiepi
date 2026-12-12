@@ -16,6 +16,7 @@ import type {
   SearchHit,
   ServerEvent,
   TaskDetail,
+  Status,
   TaskView,
   TriggerView,
 } from "./types";
@@ -440,6 +441,14 @@ export function createStore(options: StoreOptions) {
         if (error instanceof ApiError && error.status === 409) return { ok: false, message: error.message, ...(error.code ? { code: error.code } : {}) };
         fail(error);
         return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    /** What the daemon says about itself (GET /status); null when it cannot be reached. */
+    async status(): Promise<Status | null> {
+      try {
+        return await api.status();
+      } catch {
+        return null;
       }
     },
     async loadNotes() {

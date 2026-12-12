@@ -12,7 +12,7 @@ const network = {
 };
 
 test("first run: a wrong token is refused, the right one is kept", async () => {
-  const app = await open("../App.tsx", { network, width: 1440, height: 900, platform: "web" });
+  const app = await open("../App.tsx", { network, width: 1440, height: 900, platform: "web", locale: "zh-CN" });
   await app.waitFor("text:连接到 cutiepi");
   expect(app.enabled("连接")).toBe(false);
   await app.type("label:地址", "127.0.0.1:4717");
@@ -34,8 +34,9 @@ test("a saved connection skips the first-run screen", async () => {
     width: 1440,
     height: 900,
     platform: "web",
+    locale: "zh-CN",
     storage: { "cutiepi.connection": JSON.stringify({ address: "http://127.0.0.1:4717", token: "right-token" }) },
   });
-  await app.waitFor("text:连接设置");
+  await app.waitFor("label:账户菜单");
   expect(app.shows("连接到 cutiepi")).toBe(false);
 });

@@ -3,27 +3,43 @@
 
 import { Text, View, mount, signal } from "nsh";
 import { createApi } from "../../data/api";
+import { type PrefsStore, loadPrefs } from "../../data/prefs";
 import { createStore } from "../../data/store";
 import { type Page, Main } from "../../screens/Main";
+import type { SettingsKey } from "../../screens/settings/Settings";
 import { baseText } from "../../theme/tokens";
 import { createFakeDaemon } from "./fakeDaemon";
 
-export function mountApp(options: { page?: Page; setup?: (daemon: ReturnType<typeof createFakeDaemon>) => void } = {}) {
+export function mountApp(
+  options: { page?: Page; settings?: SettingsKey; setup?: (daemon: ReturnType<typeof createFakeDaemon>) => void } = {},
+) {
   const daemon = createFakeDaemon();
   options.setup?.(daemon);
   const connection = { address: "http://127.0.0.1:4717", token: "secret" };
   const store = createStore({ api: createApi(connection, daemon.fetchImpl), openSocket: daemon.openSocket });
   const calls = signal("");
   setInterval(() => calls.set(daemon.calls.filter((c) => !c.startsWith("GET")).join(" | ")), 30);
+  // Prefs come from the test's storage, so a test can reopen the app and find them.
+  const prefs = signal<PrefsStore | null>(null);
+  void loadPrefs().then((loaded) => prefs.set(loaded));
   mount(() => (
-    <View class={`flex-1 ${baseText}`}>
-      <Main
-        store={store}
-        connection={connection}
-        initialPage={options.page ?? "chat"}
-        onSaveConnection={async () => ({ ok: true })}
-        onForget={() => calls.set("forget")}
-      />
+    <View testID="app-root" class={`flex-1 bg-canvas ${baseText}`}>
+      <If when={prefs()}>
+        {(loaded) => (
+          <Main
+            store={store}
+            prefs={loaded()}
+            connection={connection}
+            initialPage={options.page ?? "chat"}
+            {...(options.settings ? { initialSettings: options.settings } : {})}
+            onSaveConnection={async (next) => {
+              calls.set(`save ${next.address}`);
+              return { ok: true };
+            }}
+            onForget={() => calls.set("forget")}
+          />
+        )}
+      </If>
       <Text class="h-5 text-[9px]" testID="calls">{`calls: ${calls()}`}</Text>
     </View>
   ));

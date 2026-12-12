@@ -96,7 +96,7 @@ export function createFakeDaemon() {
     calls.push(`${request.method} ${path}`);
     const json = (status: number, body: unknown) => ({ status, text: async () => JSON.stringify(body) });
     if (request.headers.authorization !== "Bearer secret") return json(401, { error: "bad token" });
-    if (path === "/status") return json(200, { api: 1, lastMessageId: history.length });
+    if (path === "/status") return json(200, { api: 1, version: "0.4.2", lastMessageId: history.length, browser: { enabled: true, liveView: true, control: browser.control } });
     if (path === "/messages" && request.method === "GET") {
       const after = Number(u.searchParams.get("after") ?? "0");
       const before = Number(u.searchParams.get("before") ?? "0");

@@ -5,7 +5,9 @@ import { shortBrief } from "../data/format";
 
 const diskBrief = "每周一早上看一下电脑磁盘还剩多少空间，不到 20 GB 就提醒用户清理。";
 
-const wide = { width: 1440, height: 1100, platform: "web" as const };
+// The app follows the system's language; these tests read the Chinese text, so the system is Chinese.
+const zh = { locale: "zh-CN" };
+const wide = { width: 1440, height: 1100, platform: "web" as const, ...zh };
 const calls = (app: { texts(): string[] }) => app.texts().find((t) => t.startsWith("calls:")) ?? "";
 
 test("conversation: history with day separators, an error row, and a message that gets its reply", async () => {
@@ -165,12 +167,12 @@ test("header: the more menu tidies the context after a confirmation", async () =
 });
 
 test("phone: no window chrome, and the menu opens the sidebar as a drawer", async () => {
-  const app = await open("./fixtures/AppChat.fixture.tsx", { width: 390, height: 844 });
+  const app = await open("./fixtures/AppChat.fixture.tsx", { width: 390, height: 844, ...zh });
   await app.waitFor("text:昨天");
-  expect(app.shows("连接设置")).toBe(false);
+  expect(app.shows("label:账户菜单")).toBe(false);
   await app.press("label:菜单");
-  await app.waitFor("text:连接设置");
+  await app.waitFor("label:账户菜单");
   await app.press("记忆");
   await app.waitFor("text:长期笔记");
-  expect(app.shows("连接设置")).toBe(false);
+  expect(app.shows("label:账户菜单")).toBe(false);
 });

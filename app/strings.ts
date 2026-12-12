@@ -489,9 +489,9 @@ export const s = {
   tidyDoneTitle: (title: string) => t("app.tidyDoneTitle", { title }),
 
   // Built from more than one entry.
-  monthDay: (m: number, d: number) => t("app.monthDay", { m, d, month: monthName(m) }),
-  yearMonthDay: (y: number, m: number, d: number) => t("app.yearMonthDay", { y, m, d, month: monthName(m) }),
-  onceAt: (m: number, d: number, time: string) => t("app.onceAt", { m, d, time, month: monthName(m) }),
+  monthDay: (m: number, d: number) => t("app.monthDay", { d, month: monthName(m) }),
+  yearMonthDay: (y: number, m: number, d: number) => t("app.yearMonthDay", { y, d, month: monthName(m) }),
+  onceAt: (m: number, d: number, time: string) => t("app.onceAt", { d, time, month: monthName(m) }),
   /** 0 is Sunday. */
   weekday: (day: number) => dynamic(`app.weekday${day}`),
   browserCaptionFor: (task?: string) => (task ? t("app.browserCaptionTask", { task }) : t("app.browserCaption")),

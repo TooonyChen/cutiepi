@@ -4,6 +4,7 @@
 
 import { View, mount, signal } from "nsh";
 import { type Connection, ApiError, createApi } from "./data/api";
+import { type PrefsStore, loadPrefs } from "./data/prefs";
 import { defaultAddress, forgetConnection, loadConnection, saveConnection } from "./data/settings";
 import { type Store, createStore } from "./data/store";
 import { httpFetch, socketOpener } from "./data/transport";
@@ -30,7 +31,10 @@ function makeStore(connection: Connection): Store {
 function App() {
   const connection = signal<Connection | null | undefined>(undefined);
   const store = signal<Store | null>(null);
-  void loadConnection().then((saved) => {
+  const prefs = signal<PrefsStore | null>(null);
+  // The language and the appearance apply before anything is shown.
+  void Promise.all([loadPrefs(), loadConnection()]).then(([loaded, saved]) => {
+    prefs.set(loaded);
     connection.set(saved);
     if (saved) store.set(makeStore(saved));
   });
@@ -54,7 +58,7 @@ function App() {
 
   return (
     <View class={`flex-1 bg-canvas ${baseText}`}>
-      <If when={connection() !== undefined}>
+      <If when={connection() !== undefined && prefs()}>
         <If
           when={store()}
           else={
@@ -64,7 +68,13 @@ function App() {
           }
         >
           {(current) => (
-            <Main store={current()} connection={connection() ?? { address: "", token: "" }} onSaveConnection={use} onForget={() => void forget()} />
+            <Main
+              store={current()}
+              prefs={prefs() as PrefsStore}
+              connection={connection() ?? { address: "", token: "" }}
+              onSaveConnection={use}
+              onForget={() => void forget()}
+            />
           )}
         </If>
       </If>
