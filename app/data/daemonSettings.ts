@@ -1,16 +1,18 @@
 // The daemon's own settings (models, history search, the Telegram bot, quiet hours) as
 // signals: GET /api/v1/settings when the socket is ready and again on every `settings`
-// event, PATCH to change them, and the model test. Secrets are only ever sent, never kept:
+// event, PATCH to change them, the model test and the list of an endpoint's models. Secrets are only ever sent, never kept:
 // the view the daemon returns says whether one is set and nothing more. No UI here.
 
 import { computed, signal } from "nsh";
 import { type Api, ApiError } from "./api";
-import type { ModelTestResult, SettingsPatch, SettingsView } from "./types";
+import type { ModelCheckFields, ModelListResult, ModelTestResult, SettingsPatch, SettingsView } from "./types";
 
 /** A refused change: the field the daemon named (a dotted path, "" for the whole body) and its English text. */
 export type SettingsRefusal = { ok: false; field: string; message: string };
 export type SaveResult = { ok: true; view: SettingsView } | SettingsRefusal;
 export type TestResult = ModelTestResult | SettingsRefusal;
+/** `unsupported`: the daemon is too old to list models (404). */
+export type ListResult = ModelListResult | SettingsRefusal | { ok: false; unsupported: true };
 
 export type DaemonSettings = ReturnType<typeof createDaemonSettings>;
 
@@ -75,10 +77,19 @@ export function createDaemonSettings(api: Api, fail: (error: unknown) => void) {
         return refusal(error);
       }
     },
-    async testModel(body: { which: "main" | "background"; baseUrl?: string; id?: string; apiKey?: string }): Promise<TestResult> {
+    async testModel(body: { which: "main" | "background" } & ModelCheckFields): Promise<TestResult> {
       try {
         return await api.testModel(body);
       } catch (error) {
+        return refusal(error);
+      }
+    },
+    /** The models an endpoint offers, with the endpoint and key given here or the saved ones. */
+    async listModels(body: { which: "main" | "background"; baseUrl?: string; apiKey?: string }): Promise<ListResult> {
+      try {
+        return await api.listModels(body);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return { ok: false, unsupported: true };
         return refusal(error);
       }
     },

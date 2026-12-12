@@ -25,6 +25,8 @@ export interface FakeReply {
 	hang?: boolean;
 	/** Start the stream with `text`, then go quiet without ever finishing it. OpenAI wire only. */
 	stall?: boolean;
+	/** Refuse the request with this status and an OpenAI-style error message. */
+	refuse?: { status: number; message: string };
 }
 
 export type Responder = (request: RecordedRequest) => FakeReply | undefined;
@@ -38,6 +40,10 @@ export interface FakeLlm {
 	setResponder(responder: Responder | undefined): void;
 	/** When set, a request without `Authorization: Bearer <key>` is refused with 401, as a real endpoint does. */
 	setRequiredKey(key: string | undefined): void;
+	/** What `GET /models` answers: a JSON body (by default `{object: "list", data: [...]}`) and a status. */
+	setModelList(body: unknown, status?: number): void;
+	/** The Authorization header of each `GET /models`, in order. */
+	modelListCalls: Array<string | null>;
 	stop(): Promise<void>;
 }
 
@@ -111,6 +117,11 @@ export function startFakeLlm(): FakeLlm {
 	let delayMs = 0;
 	let responder: Responder | undefined;
 	let requiredKey: string | undefined;
+	let modelList: { body: unknown; status: number } = {
+		body: { object: "list", data: ["fake-chat", "fake-chat-2", "fake-small"].map((id) => ({ id, object: "model", owned_by: "fake" })) },
+		status: 200,
+	};
+	const modelListCalls: Array<string | null> = [];
 
 	const server = Bun.serve({
 		port: 0,
@@ -118,6 +129,19 @@ export function startFakeLlm(): FakeLlm {
 		idleTimeout: 0,
 		async fetch(req) {
 			const path = new URL(req.url).pathname;
+			if (req.method === "GET" && path.endsWith("/models")) {
+				const authorization = req.headers.get("authorization");
+				modelListCalls.push(authorization);
+				if (requiredKey !== undefined && authorization !== `Bearer ${requiredKey}`) {
+					// Endpoints like to quote part of the key they refused.
+					const given = authorization?.replace(/^Bearer /, "") ?? "";
+					return Response.json({ error: { message: `Incorrect API key provided: ${given.slice(0, 8)}***${given.slice(-4)}.` } }, { status: 401 });
+				}
+				return new Response(typeof modelList.body === "string" ? modelList.body : JSON.stringify(modelList.body), {
+					status: modelList.status,
+					headers: { "content-type": "application/json" },
+				});
+			}
 			if (req.method !== "POST") return new Response("not found", { status: 404 });
 			const api: WireApi | undefined = path.endsWith("/chat/completions")
 				? "openai"
@@ -138,6 +162,7 @@ export function startFakeLlm(): FakeLlm {
 
 			const reply = responder?.(recorded) ?? { text: `fake reply #${seq}` };
 			if (reply.delayMs) await Bun.sleep(reply.delayMs);
+			if (reply.refuse) return Response.json({ error: { message: reply.refuse.message, type: "invalid_request_error" } }, { status: reply.refuse.status });
 			if (reply.hang) {
 				await new Promise<void>((resolve) => {
 					hanging.add(resolve);
@@ -188,6 +213,10 @@ export function startFakeLlm(): FakeLlm {
 		setRequiredKey(key) {
 			requiredKey = key;
 		},
+		setModelList(body, status = 200) {
+			modelList = { body, status };
+		},
+		modelListCalls,
 		async stop() {
 			for (const release of hanging) release();
 			await server.stop(true);

@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import type { AgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ModelConfig } from "./config.ts";
-import { BACKGROUND_PROVIDER_ID, createModel, type ModelHandle, PROVIDER_ID, providerConfig } from "./model.ts";
+import { BACKGROUND_PROVIDER_ID, createModel, type ModelHandle, PROVIDER_ID, providerConfig, thinkingLevelOf } from "./model.ts";
 
 /**
  * Stands in while no model is configured, so a session can exist and Pi does not pick a
@@ -84,6 +84,9 @@ export class LiveModels {
 		if (!model) throw new Error(`model "${config.id}" could not be registered`);
 		const previous = session.model?.provider;
 		await session.setModel(model);
+		// setModel keeps the level the session had, clamped to the new model. The effort in the
+		// settings is set explicitly, so a change of effort alone also reaches the session.
+		session.setThinkingLevel(thinkingLevelOf(config));
 		if (previous && previous !== provider) runtime.unregisterProvider(previous);
 		this.given.set(runtime, fingerprint(config));
 		return true;

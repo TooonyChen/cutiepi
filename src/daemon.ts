@@ -784,7 +784,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			const outcome = await tryRotate("requested by the user");
 			return "handoff" in outcome ? { title: outcome.handoff.title } : outcome;
 		},
-		settings: { view: () => settings.view(), update: (body) => settings.update(body), testModel: (body) => settings.testModel(body) },
+		settings: { view: () => settings.view(), update: (body) => settings.update(body), testModel: (body) => settings.testModel(body), listModels: (body) => settings.listModels(body) },
 	});
 
 	const userChannel = startWsChannel(

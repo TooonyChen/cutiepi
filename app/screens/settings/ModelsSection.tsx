@@ -1,17 +1,19 @@
-// 模型: the main and the background model (endpoint, model name, API key, context window,
-// output limit), each with 测试连接 and 保存, and the model of history search. The key is
-// typed masked, never shown and never kept: an empty field keeps the saved one. A refused
-// value is shown under its own field, in the app's language.
+// 模型: the main and the background model (endpoint, API key, model name, thinking effort,
+// context window, output limit), each with 测试连接 and 保存, and the model of history search.
+// The key is typed masked, never shown and never kept: an empty field keeps the saved one. A
+// refused value is shown under its own field, in the app's language. 获取模型 lists the
+// endpoint's models with what is typed, and the name becomes a choice from that list; 手动填写
+// goes back to typing it. A daemon too old to list models or know efforts shows neither.
 
 import type { JSX } from "nsh";
-import { View, effect, signal, untracked } from "nsh";
+import { Text, View, effect, signal, untracked } from "nsh";
 import { SettingsGroup, SettingsRow } from "../../components/SettingsRow";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "../../components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import type { DaemonSettings } from "../../data/daemonSettings";
-import type { ModelView, SettingsPatch, SettingsView } from "../../data/types";
+import type { ListedModel, ModelView, SettingsPatch, SettingsView } from "../../data/types";
 import { s } from "../../strings";
 import { ActionRow, DaemonGate, type Outcome, fieldStyle } from "./common";
 import { PerLanguage } from "./GeneralSection";
@@ -24,12 +26,147 @@ const fieldTitle = (field: ModelField) =>
 const fieldHint = (field: ModelField) =>
   ({ baseUrl: s.modelEndpointHint, id: s.modelNameHint, apiKey: s.apiKeyHint, contextWindow: s.contextWindowHint, maxTokens: s.maxTokensHint })[field];
 
-/** The five rows of one model. */
+/** Stands for "no effort" in the effort choice; no effort of the daemon's is called this. */
+const DEFAULT_EFFORT = "default";
+
+/** The model name: typed, or chosen from the endpoint's models once 获取模型 listed them. */
+function ModelNameRow(props: {
+  which: Which;
+  group: string;
+  draft: ModelDraft;
+  settings: DaemonSettings;
+  /** The daemon can list models. */
+  canList: boolean;
+  compact?: boolean;
+}) {
+  const listed = signal<ListedModel[] | null>(null);
+  const manual = signal(false);
+  const listing = signal(false);
+  const note = signal<{ bad: boolean; text: string } | null>(null);
+  /** The daemon answered 404: it cannot list models after all. */
+  const unsupported = signal(false);
+  const choosing = () => listed() !== null && !manual();
+  const id = () => props.draft.values.id().trim();
+
+  const fetchModels = async () => {
+    note.set(null);
+    listing.set(true);
+    const result = await props.settings.listModels({ which: props.which, ...props.draft.listFields() });
+    listing.set(false);
+    if (result.ok) {
+      listed.set(result.models);
+      manual.set(false);
+      note.set({ bad: false, text: s.modelsListed(result.models.length) });
+      return;
+    }
+    listed.set(null);
+    if ("unsupported" in result) {
+      unsupported.set(true);
+      return;
+    }
+    if ("field" in result) {
+      const text = s.settingError(result.field, result.message);
+      if (!props.draft.refuse(result.field, text)) note.set({ bad: true, text });
+      return;
+    }
+    note.set({ bad: true, text: s.listFailed(result.error) });
+  };
+
+  const title = s.modelName;
+  return (
+    <SettingsRow title={title} description={s.modelNameHint} stacked={props.compact} error={props.draft.errors().id} testID={`settings-row-${props.which}-id`}>
+      <View class="gap-2" style={fieldStyle(props.compact)}>
+        <If
+          when={choosing()}
+          else={
+            <Input
+              value={props.draft.values.id()}
+              onChange={({ value }) => props.draft.set("id", value)}
+              accessibilityLabel={s.fieldOf(props.group, title)}
+              testID={`model-${props.which}-id`}
+              invalid={!!props.draft.errors().id}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+          }
+        >
+          <Select
+            value={(listed() ?? []).some((model) => model.id === id()) ? id() : null}
+            placeholder={s.chooseModel}
+            onValueChange={(value) => {
+              if (value) props.draft.set("id", value);
+            }}
+          >
+            <SelectTrigger accessibilityLabel={s.fieldOf(props.group, title)} testID={`model-${props.which}-id-choice`} invalid={!!props.draft.errors().id} />
+            <SelectContent
+              items={(listed() ?? []).map((model) => ({ value: model.id, title: model.id }))}
+              searchable
+              searchPlaceholder={s.searchModels}
+              searchAccessibilityLabel={s.searchModels}
+              searchTestID={`model-${props.which}-id-search`}
+            />
+          </Select>
+        </If>
+        <If when={props.canList && !unsupported()}>
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" pending={listing()} onPress={() => void fetchModels()} testID={`model-${props.which}-fetch`}>
+              {s.fetchModels}
+            </Button>
+            <If when={listed() !== null}>
+              <Button size="sm" variant="ghost" onPress={() => manual.set(!manual())} testID={`model-${props.which}-manual`}>
+                {manual() ? s.pickModelFromList : s.typeModelByHand}
+              </Button>
+            </If>
+          </View>
+          <If when={note()}>
+            <Text
+              testID={`model-${props.which}-list-note`}
+              accessibilityLiveRegion="polite"
+              {...(note()?.bad ? { role: "alert" as const } : {})}
+              class={`text-[12.5px] leading-[18px] ${note()?.bad ? "text-red" : "text-ink-3"}`}
+            >
+              {note()?.text ?? ""}
+            </Text>
+          </If>
+        </If>
+      </View>
+    </SettingsRow>
+  );
+}
+
+/** The thinking effort: the daemon's efforts and 默认 (none asked for). */
+function EffortRow(props: { which: Which; group: string; draft: ModelDraft; efforts: string[]; compact?: boolean }) {
+  return (
+    <SettingsRow
+      title={s.effort}
+      description={props.which === "background" ? s.effortHintBackground : s.effortHint}
+      stacked={props.compact}
+      error={props.draft.errors().effort}
+      testID={`settings-row-${props.which}-effort`}
+    >
+      <Select value={props.draft.effort() || DEFAULT_EFFORT} onValueChange={(value) => props.draft.setEffort(!value || value === DEFAULT_EFFORT ? "" : value)}>
+        <SelectTrigger accessibilityLabel={s.fieldOf(props.group, s.effort)} testID={`model-${props.which}-effort`} style={fieldStyle(props.compact)} />
+        {/* Items as children, so the trigger shows the chosen effort's name, not its value. */}
+        <SelectContent>
+          <SelectItem value={DEFAULT_EFFORT}>{s.effortDefault}</SelectItem>
+          <Each of={props.efforts} key={(effort: string) => effort}>
+            {(effort) => <SelectItem value={effort()}>{s.effortName(effort())}</SelectItem>}
+          </Each>
+        </SelectContent>
+      </Select>
+    </SettingsRow>
+  );
+}
+
+/** The rows of one model. */
 function ModelFields(props: {
   which: Which;
   group: string;
   draft: ModelDraft;
   saved: ModelView | null;
+  settings: DaemonSettings;
+  /** The daemon's efforts; undefined when it is too old to know them (and to list models). */
+  efforts: string[] | undefined;
   /** The background model: an empty endpoint or key is the main model's. */
   inherits?: boolean;
   compact?: boolean;
@@ -69,8 +206,11 @@ function ModelFields(props: {
   return (
     <View>
       {row("baseUrl")}
-      {row("id")}
       {row("apiKey")}
+      <ModelNameRow which={props.which} group={props.group} draft={props.draft} settings={props.settings} canList={props.efforts !== undefined} compact={props.compact} />
+      <If when={props.efforts}>
+        {(efforts) => <EffortRow which={props.which} group={props.group} draft={props.draft} efforts={efforts()} compact={props.compact} />}
+      </If>
       {row("contextWindow")}
       {row("maxTokens")}
     </View>
@@ -88,6 +228,7 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
   const testing = signal(false);
   const outcome = signal<Outcome>(null);
   const group = () => (background() ? s.modelBackground : s.modelMain);
+  const efforts = () => props.view().models.efforts;
 
   // Filled from the daemon, and again whenever it changes (here or elsewhere), unless typed in.
   effect(() => {
@@ -114,7 +255,7 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
     if (background() && !own()) {
       change = props.view().models.background === null ? null : { models: { background: null } };
     } else {
-      const built = draft.patch(saved());
+      const built = draft.patch(saved(), efforts() !== undefined);
       if (!built.ok) return;
       change = Object.keys(built.patch).length > 0 || (background() && saved() === null)
         ? { models: background() ? { background: built.patch } : { main: built.patch } }
@@ -138,7 +279,7 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
     outcome.set(null);
     draft.clearErrors();
     testing.set(true);
-    const result = await props.settings.testModel({ which: props.which, ...draft.testFields() });
+    const result = await props.settings.testModel({ which: props.which, ...draft.testFields(saved(), efforts() !== undefined) });
     testing.set(false);
     if (result.ok) {
       outcome.set({ tone: "ok", text: s.testOk(result.ms) });
@@ -176,7 +317,16 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
         </SettingsRow>
       </If>
       <If when={own()}>
-        <ModelFields which={props.which} group={group()} draft={draft} saved={saved()} inherits={background()} compact={props.compact} />
+        <ModelFields
+          which={props.which}
+          group={group()}
+          draft={draft}
+          saved={saved()}
+          settings={props.settings}
+          efforts={efforts()}
+          inherits={background()}
+          compact={props.compact}
+        />
       </If>
       <ActionRow outcome={outcome()} testID={`model-${props.which}-outcome`}>
         <If when={own()}>

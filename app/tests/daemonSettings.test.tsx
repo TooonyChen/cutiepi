@@ -100,6 +100,120 @@ test("模型: the background model runs on the main one until it has its own, wh
   await app.waitUntil(() => calls(app).includes('{"models":{"background":null}}'));
 });
 
+test("模型: 获取模型 lists the endpoint's models with what is typed, and the name becomes a choice", async () => {
+  const app = await open("./fixtures/AppModels.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-id") === "example-large");
+  // Typed and not saved: the list uses them.
+  await app.clear("id:model-main-baseUrl");
+  await app.type("id:model-main-baseUrl", "https://other.example.test/v1");
+  await app.type("id:model-main-apiKey", "made-up-key-0003");
+  await app.press("id:model-main-fetch");
+  await app.waitUntil(() => calls(app).includes('POST /settings/models/list {"which":"main","baseUrl":"https://other.example.test/v1","apiKey":"<typed>"}'));
+  await app.waitFor("id:model-main-id-choice");
+  await app.waitFor("text:找到 43 个模型。");
+  expect(app.shows("id:model-main-id")).toBe(false);
+  // The current name is in the list, so it stays chosen.
+  expect(app.texts()).toContain("example-large");
+  expect(app.shows("text:选择模型")).toBe(false);
+  // The list is searchable.
+  await app.press("id:model-main-id-choice");
+  await app.waitFor("id:model-main-id-search");
+  await app.type("id:model-main-id-search", "reason");
+  await app.waitFor("text:example-reasoner");
+  expect(app.shows("text:example-extra-01")).toBe(false);
+  await app.press("text:example-reasoner");
+  await app.press("id:model-main-save");
+  await app.waitUntil(() => calls(app).includes('{"models":{"main":{"baseUrl":"https://other.example.test/v1","id":"example-reasoner","apiKey":"<typed>"}}}'));
+  await app.waitFor("text:已保存");
+  expect(tree(app)).not.toContain("made-up-key-0003");
+});
+
+test("模型: a failed fetch says why by the button and keeps the text field; typing the name stays possible", async () => {
+  const app = await open("./fixtures/AppModels.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-id") === "example-large");
+  await app.clear("id:model-main-baseUrl");
+  await app.type("id:model-main-baseUrl", "https://down.example.test/v1");
+  await app.press("id:model-main-fetch");
+  await app.waitFor("text:没取到模型列表：could not reach the endpoint: Unable to connect");
+  expect(app.shows("id:model-main-id")).toBe(true);
+  expect(app.shows("id:model-main-id-choice")).toBe(false);
+  // An invalid endpoint is named under its own field, as for a save.
+  await app.clear("id:model-main-baseUrl");
+  await app.type("id:model-main-baseUrl", "not an address");
+  await app.press("id:model-main-fetch");
+  await app.waitFor("text:要填 http 或 https 地址，里面不能有用户名和密码。");
+  // With a list, 手动填写 goes back to the text field, which keeps the name.
+  await app.clear("id:model-main-baseUrl");
+  await app.type("id:model-main-baseUrl", "https://llm.example.test/v1");
+  await app.press("id:model-main-fetch");
+  await app.waitFor("id:model-main-id-choice");
+  await app.press("手动填写");
+  await app.waitFor("id:model-main-id");
+  expect(app.value("id:model-main-id")).toBe("example-large");
+  await app.clear("id:model-main-id");
+  await app.type("id:model-main-id", "unlisted-model");
+  await app.press("id:model-main-save");
+  await app.waitUntil(() => calls(app).includes('"id":"unlisted-model"'));
+  await app.waitFor("text:已保存");
+  // Back to the list: a name that is not in it is not shown as chosen.
+  await app.press("从列表选择");
+  await app.waitFor("id:model-main-id-choice");
+  await app.waitFor("text:选择模型");
+});
+
+test("模型: 思考强度 offers 默认 and the daemon's efforts; the choice is tested, saved and cleared", async () => {
+  const app = await open("./fixtures/AppModels.fixture.tsx", wide);
+  await app.waitFor("id:model-main-effort");
+  expect(app.texts()).toContain("思考强度");
+  expect(app.texts()).toContain("默认");
+  await app.press("id:model-main-effort");
+  await app.waitFor("text:很高");
+  expect(app.texts()).toContain("最低");
+  expect(app.texts()).toContain("最高");
+  await app.press("text:高");
+  await app.waitUntil(() => !app.shows("text:很高"));
+  await app.press("id:model-main-test");
+  await app.waitUntil(() => calls(app).includes('POST /settings/models/test {"which":"main","baseUrl":"https://llm.example.test/v1","id":"example-large","effort":"high"}'));
+  await app.press("id:model-main-save");
+  await app.waitUntil(() => calls(app).includes('{"models":{"main":{"effort":"high"}}}'));
+  await app.waitFor("text:已保存");
+  // The saved effort is what the window shows from now on.
+  expect(app.texts()).toContain("高");
+  // 默认 clears it.
+  await app.press("id:model-main-effort");
+  await app.waitFor("text:最低");
+  await app.press("text:默认");
+  await app.press("id:model-main-save");
+  await app.waitUntil(() => calls(app).includes('{"models":{"main":{"effort":null}}}'));
+  // A background model of its own has the choice too.
+  await app.press("单独设置");
+  await app.waitFor("id:model-background-effort");
+  await app.waitFor("id:model-background-fetch");
+});
+
+test("模型: a daemon from before model lists and efforts shows neither, and the rest still works", async () => {
+  const app = await open("./fixtures/AppModelsNoList.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-id") === "example-large");
+  expect(app.shows("id:model-main-fetch")).toBe(false);
+  expect(app.shows("id:model-main-effort")).toBe(false);
+  expect(app.texts()).not.toContain("思考强度");
+  await app.press("id:model-main-test");
+  await app.waitFor("text:连上了，用时 840 毫秒。");
+  await app.clear("id:model-main-id");
+  await app.type("id:model-main-id", "example-small");
+  await app.press("id:model-main-save");
+  await app.waitUntil(() => calls(app).includes('{"models":{"main":{"id":"example-small"}}}'));
+  await app.waitFor("text:已保存");
+  expect(calls(app)).not.toContain("effort");
+  // One that knows efforts but has no model list: the button goes once the daemon says so.
+  const gone = await open("./fixtures/AppModelsListGone.fixture.tsx", wide);
+  await gone.waitFor("id:model-main-fetch");
+  await gone.press("id:model-main-fetch");
+  await gone.waitUntil(() => !gone.shows("id:model-main-fetch"));
+  expect(gone.shows("id:model-main-id")).toBe(true);
+  expect(gone.shows("id:model-main-effort")).toBe(true);
+});
+
 test("模型: the search model is one of zg's local models; with none listed, the current one only", async () => {
   const app = await open("./fixtures/AppModels.fixture.tsx", wide);
   await app.waitFor("id:search-model");
@@ -240,6 +354,9 @@ test("English: 模型 and 渠道 in English, refusals too", async () => {
   expect(app.texts()).toContain("Runs on");
   expect(app.texts()).toContain("Same as main");
   expect(app.texts()).toContain("Test connection");
+  expect(app.texts()).toContain("Fetch models");
+  expect(app.texts()).toContain("Thinking effort");
+  expect(app.texts()).toContain("Default");
   await app.waitUntil(() => app.value("id:model-main-maxTokens") === "8192");
   await app.clear("id:model-main-maxTokens");
   await app.type("id:model-main-maxTokens", "8");

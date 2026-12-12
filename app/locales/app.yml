@@ -907,6 +907,78 @@ app.testUnsaved:
   en: "Tests what is typed here; nothing is saved."
   zh: "测试的是这里填的值，不会保存。"
 
+app.fetchModels:
+  en: "Fetch models"
+  zh: "获取模型"
+
+app.chooseModel:
+  en: "Choose a model"
+  zh: "选择模型"
+
+app.searchModels:
+  en: "Search models"
+  zh: "搜索模型"
+
+app.typeModelByHand:
+  en: "Type it in"
+  zh: "手动填写"
+
+app.pickModelFromList:
+  en: "Choose from the list"
+  zh: "从列表选择"
+
+app.modelsListed:
+  en: "%{n} models found."
+  zh: "找到 %{n} 个模型。"
+
+app.listFailed:
+  en: "Could not fetch the models: %{why}"
+  zh: "没取到模型列表：%{why}"
+
+app.effort:
+  en: "Thinking effort"
+  zh: "思考强度"
+
+app.effortHint:
+  en: "How hard the model thinks before it answers. Default sends nothing, so the endpoint decides."
+  zh: "模型回答前想得多深。默认不发送，由接口自己决定。"
+
+app.effortHintBackground:
+  en: "How hard the model thinks before it answers. Default uses the main model's effort."
+  zh: "模型回答前想得多深。默认用主模型的思考强度。"
+
+app.effortDefault:
+  en: "Default"
+  zh: "默认"
+
+app.effortMinimal:
+  en: "Minimal"
+  zh: "最低"
+
+app.effortLow:
+  en: "Low"
+  zh: "低"
+
+app.effortMedium:
+  en: "Medium"
+  zh: "中"
+
+app.effortHigh:
+  en: "High"
+  zh: "高"
+
+app.effortXhigh:
+  en: "Extra high"
+  zh: "很高"
+
+app.effortMax:
+  en: "Max"
+  zh: "最高"
+
+app.errEffort:
+  en: "Choose one of the listed efforts."
+  zh: "要从列出的思考强度里选一个。"
+
 app.searchGroup:
   en: "History search"
   zh: "历史搜索"

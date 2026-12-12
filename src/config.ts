@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { BrowserConfig } from "./browser.ts";
+import type { Effort } from "./effort.ts";
 import { parseQuietHours } from "./outbox.ts";
 
 export interface ModelConfig {
@@ -12,6 +13,8 @@ export interface ModelConfig {
 	id: string;
 	contextWindow: number;
 	maxTokens: number;
+	/** The thinking effort asked of the model. Absent: nothing is sent, the endpoint's default. */
+	effort?: Effort;
 }
 
 /**

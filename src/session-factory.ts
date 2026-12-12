@@ -71,7 +71,9 @@ export async function createSession(deps: SessionFactoryDeps, spec: SessionSpec)
 		agentDir: deps.piAgentDir,
 		model: deps.model.model,
 		modelRuntime: deps.model.modelRuntime,
-		thinkingLevel: "off",
+		// The model's effort, or "off": Pi's own default ("medium") would send a reasoning
+		// effort nobody chose to a reasoning model.
+		thinkingLevel: deps.model.thinkingLevel,
 		resourceLoader,
 		sessionManager,
 		// In memory, so no settings file on this machine can change how the daemon behaves.

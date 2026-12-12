@@ -3,12 +3,15 @@
 // endpoint, not through a session, and asks for a single token. The key never
 // appears in what comes back. No Pi imports here.
 
+import type { Effort } from "./effort.ts";
 import { redactSecrets } from "./settings.ts";
 
 export interface ModelCheckTarget {
 	baseUrl: string;
 	id: string;
 	apiKey: string;
+	/** Sent as `reasoning_effort`, as a session sends it, so an endpoint that refuses it says so here. */
+	effort?: Effort;
 }
 
 export type ModelCheckResult = { ok: true; ms: number } | { ok: false; error: string };
@@ -16,7 +19,7 @@ export type ModelCheckResult = { ok: true; ms: number } | { ok: false; error: st
 const ERROR_BODY_CHARS = 300;
 
 /** What an endpoint said about a failed request, in one line. */
-function describeFailure(status: number, body: string): string {
+export function describeFailure(status: number, body: string): string {
 	let detail = body.trim();
 	try {
 		const parsed = JSON.parse(body) as { error?: { message?: unknown } | string; message?: unknown };
@@ -42,6 +45,16 @@ export function scrubKey(text: string, key: string): string {
 	return whole.replace(/\S+/g, (word) => ([...pieces].some((piece) => word.includes(piece)) ? "[redacted]" : word));
 }
 
+/**
+ * The request: one token at most. With an effort it carries `reasoning_effort`, as a session's
+ * requests do, and caps the answer with `max_completion_tokens`, the field Pi sends to such an
+ * endpoint: reasoning models at OpenAI refuse `max_tokens`.
+ */
+export function checkBody(target: ModelCheckTarget): Record<string, unknown> {
+	const base = { model: target.id, messages: [{ role: "user", content: "Say OK." }], stream: false };
+	return target.effort ? { ...base, max_completion_tokens: 1, reasoning_effort: target.effort } : { ...base, max_tokens: 1 };
+}
+
 export async function checkModel(target: ModelCheckTarget, timeoutMs = 15_000): Promise<ModelCheckResult> {
 	const started = performance.now();
 	const url = `${target.baseUrl.replace(/\/+$/, "")}/chat/completions`;
@@ -49,7 +62,7 @@ export async function checkModel(target: ModelCheckTarget, timeoutMs = 15_000): 
 		const response = await fetch(url, {
 			method: "POST",
 			headers: { "content-type": "application/json", authorization: `Bearer ${target.apiKey}` },
-			body: JSON.stringify({ model: target.id, messages: [{ role: "user", content: "Say OK." }], max_tokens: 1, stream: false }),
+			body: JSON.stringify(checkBody(target)),
 			signal: AbortSignal.timeout(timeoutMs),
 			redirect: "error",
 		});

@@ -265,9 +265,10 @@ What the app's settings window reads and changes. A value saved here goes to `se
 ```json
 {
   "models": {
-    "main": { "baseUrl": "https://api.example.com/v1", "id": "some-model", "apiKeySet": true, "contextWindow": 128000, "maxTokens": 8192 },
+    "main": { "baseUrl": "https://api.example.com/v1", "id": "some-model", "apiKeySet": true, "contextWindow": 128000, "maxTokens": 8192, "effort": null },
     "background": null,
-    "ready": true
+    "ready": true,
+    "efforts": ["minimal", "low", "medium", "high", "xhigh", "max"]
   },
   "search": { "model": "local/multilingual-e5-small", "available": ["local/all-minilm-l6-v2", "local/multilingual-e5-small"] },
   "telegram": { "tokenSet": true, "chatId": null, "state": "running", "bot": "my_cutiepi_bot", "waiting": [{ "chatId": 123456, "name": "Ada", "at": "…" }] },
@@ -275,7 +276,8 @@ What the app's settings window reads and changes. A value saved here goes to `se
 }
 ```
 
-- `models.background` is `null` when background sessions run on the main model. Otherwise it has the same fields; an endpoint or key it does not have of its own is the main model's.
+- `models.background` is `null` when background sessions run on the main model. Otherwise it has the same fields; an endpoint, key or effort it does not have of its own is the main model's.
+- `effort` is the thinking effort asked of the model, one of `models.efforts`, or `null` for none: then nothing extra is sent and the endpoint decides. An effort is sent as `reasoning_effort` with its name (for the few hosts Pi recognises by address, such as OpenRouter or DeepSeek, in their own field instead; see `docs/pi-facts.md`). `models.efforts` lists the efforts this daemon accepts; a client offers those rather than a list of its own. A daemon from before efforts has neither field.
 - `models.ready` is false while no usable main model is configured: an endpoint, a model name and a key. Until then a message to the assistant gets one answer, an `error` saying that no model is configured, and no model is called.
 - `search.available` lists zg's local embedding models. Only these can be chosen: a remote model would send every transcript to a third party.
 - `telegram.state` is `off` (no token), `starting`, `running` or `error`, with `error` saying what went wrong, for example a token Telegram did not accept. `bot` is the bot's user name once Telegram has said it. `waiting` lists the chats that wrote to the bot while no chat was bound, newest first, at most five, kept in memory only. Only the bound chat is ever served.
@@ -286,20 +288,28 @@ What the app's settings window reads and changes. A value saved here goes to `se
 
 ```json
 {
-  "models": { "main": { "baseUrl": "…", "id": "…", "apiKey": "…", "contextWindow": 128000, "maxTokens": 8192 }, "background": null },
+  "models": { "main": { "baseUrl": "…", "id": "…", "apiKey": "…", "contextWindow": 128000, "maxTokens": 8192, "effort": "high" }, "background": null },
   "search": { "model": "local/multilingual-e5-small" },
   "telegram": { "token": "…", "chatId": 123456 },
   "quietHours": "23:00-08:00"
 }
 ```
 
-- Every field is optional. `apiKey` and `token` are write-only: text sets, `null` clears, leaving it out keeps it. `baseUrl`, `id` and `chatId` also take `null` to clear. A cleared value does not fall back to the environment.
+- Every field is optional. `apiKey` and `token` are write-only: text sets, `null` clears, leaving it out keeps it. `baseUrl`, `id` and `chatId` also take `null` to clear. A cleared value does not fall back to the environment. `effort` takes one of `models.efforts` or `null`; on the background model `null` means the main model's effort.
 - `background: null` makes background sessions use the main model. An object changes the fields it holds; it needs a model name, given here or saved before.
 - Binding a Telegram chat is setting `chatId` to one of the `waiting` chats.
 - The answer is the new view, as from `GET`. When anything is wrong the answer is 400 with `{"error": "…", "field": "models.main.baseUrl"}`, naming the first wrong field as a dotted path, and nothing is saved. Unknown fields are refused the same way.
-- A new main model is used from the conversation's next turn; a turn that is under way finishes on the model it started with. Background sessions started afterwards use the new background model. A new token restarts the bot, `null` stops it. A new search model rebuilds the index on the next search. New quiet hours hold the next message nobody asked for; messages held already keep their time.
+- A new main model or effort is used from the conversation's next turn; a turn that is under way finishes on the model it started with. Background sessions started afterwards use the new background model. A new token restarts the bot, `null` stops it. A new search model rebuilds the index on the next search. New quiet hours hold the next message nobody asked for; messages held already keep their time.
 
-`POST /api/v1/settings/models/test` with `{"which": "main", "baseUrl": "…", "id": "…", "apiKey": "…"}` sends one small request (a chat completion of one token, 15 seconds at most) to a model endpoint. `which` is `main` or `background`; the other fields are optional and replace the saved values for this check only. Nothing is saved. The answer is `{"ok": true, "ms": 840}` or `{"ok": false, "error": "the endpoint refused the API key (HTTP 401): …"}`. The error never contains the key. A body that is not valid is 400 with `error` and `field`.
+`POST /api/v1/settings/models/test` with `{"which": "main", "baseUrl": "…", "id": "…", "apiKey": "…", "effort": "high"}` sends one small request (a chat completion of one token, 15 seconds at most) to a model endpoint. `which` is `main` or `background`; the other fields are optional and replace the saved values for this check only (`effort: null` tests without one). With an effort the request carries `reasoning_effort` and caps the answer with `max_completion_tokens` (reasoning models refuse `max_tokens`), so an endpoint that refuses the effort says so here. Nothing is saved. The answer is `{"ok": true, "ms": 840}` or `{"ok": false, "error": "the endpoint refused the API key (HTTP 401): …"}`. The error never contains the key. A body that is not valid is 400 with `error` and `field`.
+
+`POST /api/v1/settings/models/list` with `{"which": "main", "baseUrl": "…", "apiKey": "…"}` asks the endpoint which models it offers (`GET {baseUrl}/models` with the key, 10 seconds at most). `baseUrl` and `apiKey` are optional and replace the saved values for this call only, so a client can list models before saving; for `background`, what it does not have of its own is the main model's, as above. Nothing is saved. The answer is
+
+```json
+{ "ok": true, "models": [{ "id": "model-a", "name": "Model A" }, { "id": "model-b" }] }
+```
+
+sorted by `id`, one entry per id, at most 1000, with `name` only when the endpoint gives a display name other than the id; or `{"ok": false, "error": "…"}` when the endpoint could not be reached, refused the key, or did not answer with a list (an empty list is such an answer). The common shapes are read: `{"data": [{"id": …}]}` (OpenAI), `{"models": […]}` and a bare array, of objects or of names. A name with a space is left out, as it cannot be saved. The error never contains the key. A body that is not valid is 400 with `error` and `field`. Many endpoints list models; some do not, or route by names they do not list, so a model name can still be typed.
 
 ## Webhooks
 

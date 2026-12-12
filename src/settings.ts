@@ -5,14 +5,15 @@
 // Secrets (API keys, the bot token) go in and never come out. No Pi imports here.
 
 import { type Config, isLocalSearchModel, type ModelConfig } from "./config.ts";
+import { EFFORTS, type Effort, isEffort } from "./effort.ts";
 import { parseQuietHours } from "./outbox.ts";
 import type { StoredModel, StoredSettings } from "./settings-store.ts";
 
 /** The settings in effect, wherever each value comes from. Holds the secrets: never send it anywhere. */
 export interface EffectiveSettings {
-	main: { baseUrl: string | null; id: string | null; apiKey: string | null; contextWindow: number; maxTokens: number };
+	main: { baseUrl: string | null; id: string | null; apiKey: string | null; contextWindow: number; maxTokens: number; effort: Effort | null };
 	/** null: background sessions run on the main model. */
-	background: { baseUrl: string | null; id: string; apiKey: string | null; contextWindow: number; maxTokens: number } | null;
+	background: { baseUrl: string | null; id: string; apiKey: string | null; contextWindow: number; maxTokens: number; effort: Effort | null } | null;
 	searchModel: string;
 	telegram: { token: string | null; chatId: number | null };
 	quietHours: string;
@@ -35,6 +36,8 @@ export interface ModelView {
 	apiKeySet: boolean;
 	contextWindow: number;
 	maxTokens: number;
+	/** The thinking effort asked of the model; null asks for none (the endpoint's default). */
+	effort: Effort | null;
 }
 
 /** What GET /api/v1/settings answers. No secret is in it, only whether one is set. */
@@ -43,6 +46,8 @@ export interface SettingsView {
 		main: ModelView;
 		background: (Omit<ModelView, "baseUrl" | "id"> & { baseUrl: string; id: string }) | null;
 		ready: boolean;
+		/** The thinking efforts a model may be given. */
+		efforts: Effort[];
 	};
 	search: { model: string; available: string[] };
 	telegram: { tokenSet: boolean; chatId: number | null } & TelegramStatus;
@@ -60,6 +65,7 @@ export function resolveSettings(config: Config, stored: StoredSettings): Effecti
 		apiKey: pick(savedMain.apiKey, config.model.apiKey),
 		contextWindow: savedMain.contextWindow ?? config.model.contextWindow,
 		maxTokens: savedMain.maxTokens ?? config.model.maxTokens,
+		effort: savedMain.effort ?? null,
 	};
 
 	// The background model takes the main model's endpoint and key unless it has its own.
@@ -76,6 +82,7 @@ export function resolveSettings(config: Config, stored: StoredSettings): Effecti
 				apiKey: pick(own.apiKey, envBackground?.apiKey) ?? main.apiKey,
 				contextWindow: own.contextWindow ?? envBackground?.contextWindow ?? main.contextWindow,
 				maxTokens: own.maxTokens ?? envBackground?.maxTokens ?? main.maxTokens,
+				effort: own.effort ?? main.effort,
 			};
 		}
 	}
@@ -89,9 +96,11 @@ export function resolveSettings(config: Config, stored: StoredSettings): Effecti
 	};
 }
 
-function complete(model: { baseUrl: string | null; id: string | null; apiKey: string | null; contextWindow: number; maxTokens: number }): ModelConfig | undefined {
-	const { baseUrl, id, apiKey } = model;
-	return baseUrl && id && apiKey ? { baseUrl, id, apiKey, contextWindow: model.contextWindow, maxTokens: model.maxTokens } : undefined;
+function complete(model: EffectiveSettings["main"]): ModelConfig | undefined {
+	const { baseUrl, id, apiKey, effort } = model;
+	return baseUrl && id && apiKey
+		? { baseUrl, id, apiKey, contextWindow: model.contextWindow, maxTokens: model.maxTokens, ...(effort ? { effort } : {}) }
+		: undefined;
 }
 
 /** The model the front session runs on. Undefined while none is configured. */
@@ -104,11 +113,19 @@ export function settingsView(settings: EffectiveSettings, telegram: TelegramStat
 	const { main, background } = settings;
 	return {
 		models: {
-			main: { baseUrl: main.baseUrl, id: main.id, apiKeySet: main.apiKey !== null, contextWindow: main.contextWindow, maxTokens: main.maxTokens },
+			main: { baseUrl: main.baseUrl, id: main.id, apiKeySet: main.apiKey !== null, contextWindow: main.contextWindow, maxTokens: main.maxTokens, effort: main.effort },
 			background: background
-				? { baseUrl: background.baseUrl ?? "", id: background.id, apiKeySet: background.apiKey !== null, contextWindow: background.contextWindow, maxTokens: background.maxTokens }
+				? {
+						baseUrl: background.baseUrl ?? "",
+						id: background.id,
+						apiKeySet: background.apiKey !== null,
+						contextWindow: background.contextWindow,
+						maxTokens: background.maxTokens,
+						effort: background.effort,
+					}
 				: null,
 			ready: mainModel(settings) !== undefined,
+			efforts: [...EFFORTS],
 		},
 		search: { model: settings.searchModel, available: [...searchModels] },
 		telegram: {
@@ -193,20 +210,26 @@ function count(value: unknown, field: string, min: number): number {
 	return value;
 }
 
+function effort(value: unknown, field: string): Effort | null {
+	if (value === null || isEffort(value)) return value;
+	throw new PatchError(field, `${field} must be one of ${EFFORTS.join(", ")}, or null for the endpoint's default`);
+}
+
 function modelPatch(raw: unknown, path: string, base: StoredModel): StoredModel {
 	if (!isObject(raw)) throw new PatchError(path, `${path} must be an object`);
-	onlyKeys(raw, ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens"], path);
+	onlyKeys(raw, ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens", "effort"], path);
 	const next: StoredModel = { ...base };
 	if ("baseUrl" in raw) next.baseUrl = baseUrl(raw.baseUrl, `${path}.baseUrl`);
 	if ("id" in raw) next.id = modelId(raw.id, `${path}.id`);
 	if ("apiKey" in raw) next.apiKey = secret(raw.apiKey, `${path}.apiKey`);
 	if ("contextWindow" in raw) next.contextWindow = count(raw.contextWindow, `${path}.contextWindow`, 1024);
 	if ("maxTokens" in raw) next.maxTokens = count(raw.maxTokens, `${path}.maxTokens`, 16);
+	if ("effort" in raw) next.effort = effort(raw.effort, `${path}.effort`);
 	return next;
 }
 
 /** Checks the model fields of a request on their own, as the model test takes them. */
-export function parseModelFields(raw: Record<string, unknown>, keys: readonly ("baseUrl" | "id" | "apiKey")[]): { ok: true; fields: StoredModel } | { ok: false; error: string; field: string } {
+export function parseModelFields(raw: Record<string, unknown>, keys: readonly ("baseUrl" | "id" | "apiKey" | "effort")[]): { ok: true; fields: StoredModel } | { ok: false; error: string; field: string } {
 	try {
 		const picked = Object.fromEntries(keys.filter((key) => key in raw).map((key) => [key, raw[key]]));
 		return { ok: true, fields: modelPatch(picked, "", {}) };

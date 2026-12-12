@@ -126,6 +126,8 @@ export interface ModelView {
   apiKeySet: boolean;
   contextWindow: number;
   maxTokens: number;
+  /** The thinking effort asked of the model; null asks for none. Absent from a daemon that has no efforts. */
+  effort?: string | null;
 }
 
 export type TelegramState = "off" | "starting" | "running" | "error";
@@ -144,6 +146,8 @@ export interface SettingsView {
     background: ModelView | null;
     /** false while no usable main model is configured (endpoint, name and key). */
     ready: boolean;
+    /** The thinking efforts a model may be given. Absent from a daemon too old to have them. */
+    efforts?: string[];
   };
   /** `available` is empty when the daemon could not ask zg. */
   search: { model: string; available: string[] };
@@ -166,6 +170,8 @@ export interface ModelPatch {
   apiKey?: string | null;
   contextWindow?: number;
   maxTokens?: number;
+  /** One of `models.efforts`; null asks for none. */
+  effort?: string | null;
 }
 
 export interface SettingsPatch {
@@ -177,3 +183,20 @@ export interface SettingsPatch {
 
 /** What POST /api/v1/settings/models/test answers. */
 export type ModelTestResult = { ok: true; ms: number } | { ok: false; error: string };
+
+/** One model an endpoint lists. */
+export interface ListedModel {
+  id: string;
+  name?: string;
+}
+
+/** What POST /api/v1/settings/models/list answers. */
+export type ModelListResult = { ok: true; models: ListedModel[] } | { ok: false; error: string };
+
+/** The fields of a model test or list request; those left out are the saved ones. */
+export interface ModelCheckFields {
+  baseUrl?: string;
+  id?: string;
+  apiKey?: string;
+  effort?: string | null;
+}

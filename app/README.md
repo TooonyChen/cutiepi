@@ -72,7 +72,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 83 headless tests
+nsh test .                                          # 87 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -86,11 +86,13 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   window on a phone. The app tests pin the system language to Chinese (`locale: "zh-CN"`); `tests/format.test.tsx`
   also checks the English dates and schedules.
 - `tests/daemonSettings.test.tsx`: the daemon's settings on the fake daemon, which answers `GET` and `PATCH /settings`
-  and the model test with the daemon's checks and pushes the `settings` event: 模型 (the saved model shown and the key
-  never, an empty key field sending no key, a new key sent once and gone from the tree, refusals shown under their own
-  field in the app's words, a number refused before sending, 测试连接 passing, failing and refused by field, the
-  background model on the main one or its own with a required name, the search model and the case with no models
-  listed), 渠道 (the bot's state, a refused token, binding a chat from the waiting list, unbinding, a new token sent once,
+  the model test and the model list with the daemon's checks and pushes the `settings` event: 模型 (the saved model
+  shown and the key never, an empty key field sending no key, a new key sent once and gone from the tree, refusals shown
+  under their own field in the app's words, a number refused before sending, 测试连接 passing, failing and refused by
+  field, the background model on the main one or its own with a required name, 获取模型 with the typed endpoint and key
+  turning the name into a searchable choice with the current name kept, a failed fetch keeping the text field, 手动填写
+  and back, 思考强度 tested, saved and cleared, a daemon from before model lists and efforts and one whose list answers
+  404, the search model and the case with no models listed), 渠道 (the bot's state, a refused token, binding a chat from the waiting list, unbinding, a new token sent once,
   removing it after a question), 通知 (quiet hours on, off, and a wrong time), a change made elsewhere shown at once on
   the event, the not-ready conversation and its jump to 设置 > 模型 (wide and on a phone), a daemon without settings
   (404), the repository link, and 模型, 渠道 and 通知 in English. `tests/gallery.test.tsx`: the gallery's settings pieces.
@@ -133,8 +135,15 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   English, appearance 跟随系统 / 浅色 / 深色; all kept on this device and applied at once), 连接 (state, address,
   token typed masked and never shown, an empty field keeping the saved one; API version, daemon version, browser,
   断开连接), and the daemon's own settings below. Escape closes it.
-  - **模型**: the main model and the background model, each with 地址, 模型名, API 密钥, 上下文窗口 and 输出上限,
-    测试连接 (one small request with what is typed, nothing saved; the time it took, or why it failed) and 保存. The
+  - **模型**: the main model and the background model, each with 地址, API 密钥, 模型名, 思考强度, 上下文窗口 and 输出上限,
+    测试连接 (one small request with what is typed, nothing saved; the time it took, or why it failed) and 保存.
+    获取模型, under the model name, lists the endpoint's models with the endpoint and key in the form (so it works before
+    saving); the name then becomes a choice from that list, searchable, with the current name kept chosen when the list
+    has it, and 手动填写 / 从列表选择 switch between the choice and typing (for endpoints that list nothing or route by
+    names they do not list). A failed fetch says why under the button and leaves the text field. 思考强度 is 默认 (nothing
+    sent; for the background model, the main model's) or one of the efforts the daemon lists in `models.efforts`;
+    测试连接 sends the chosen effort, so a model that refuses it says so there. A daemon from before these (no
+    `models.efforts`) shows neither the button nor the effort, and one whose list answers 404 loses the button. The
     key is typed masked and never shown or kept: an empty field keeps the saved one, and after a save the field is
     empty again. An emptied 地址 or 模型名 clears it (no fallback to the environment). The background model runs on the
     main one (跟主模型一样) or has its own (单独设置), which needs a model name; an empty endpoint or key there is the

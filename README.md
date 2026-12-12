@@ -53,6 +53,8 @@ For messages to arrive while your laptop is closed, the daemon has to run on a m
 
 The app's settings window sets the main model, an optional separate model for background sessions, the embedding model of history search, the Telegram bot and its chat, and quiet hours. A change takes effect without a restart: the conversation moves to a new model at its next turn, and background tasks started afterwards use it.
 
+For each model, "Fetch models" asks the endpoint which models it offers (its `/models`, with the address and key typed in the window, before anything is saved), and the model name becomes a choice from that list; the name can still be typed by hand, for endpoints that list nothing. Each model also has a thinking effort: default sends nothing and leaves it to the endpoint; minimal, low, medium, high, xhigh or max is sent as `reasoning_effort`. A model that does not accept an effort refuses it, and "Test connection" sends the same effort, so the refusal shows there. A separate background model uses the main model's effort unless it has its own.
+
 What is saved there goes to `~/.cutiepi/settings.json` and wins over `.env`. The environment still supplies everything the window does not set (address, port, limits, the browser, rotation), and the default for anything the window leaves empty. The file holds your API keys and the bot token in plain text, readable by you only; the API never shows them again, it only says whether one is set. Only zg's local embedding models can be chosen, so search never sends your history anywhere. The routes are in [docs/api.md](docs/api.md#settings).
 
 ## Talking to a task

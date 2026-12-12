@@ -4,7 +4,9 @@
 // this module has no Pi imports.
 
 import type { Config, ModelConfig } from "./config.ts";
+import type { Effort } from "./effort.ts";
 import { checkModel, type ModelCheckResult } from "./model-check.ts";
+import { listModels, type ModelListResult } from "./model-list.ts";
 import {
 	applySettingsPatch,
 	backgroundModel,
@@ -32,7 +34,17 @@ export interface SettingsHooks {
 }
 
 export type SettingsUpdate = { ok: true; view: SettingsView } | { ok: false; error: string; field: string };
-export type ModelTestOutcome = ModelCheckResult | { invalid: true; error: string; field: string };
+type Invalid = { invalid: true; error: string; field: string };
+export type ModelTestOutcome = ModelCheckResult | Invalid;
+export type ModelListOutcome = ModelListResult | Invalid;
+
+/** A model as a check or a list sees it: the saved values with the ones in the request over them. */
+interface CheckedModel {
+	baseUrl: string | null;
+	id: string | null;
+	apiKey: string | null;
+	effort: Effort | null;
+}
 
 export class SettingsController {
 	private stored: StoredSettings;
@@ -46,6 +58,7 @@ export class SettingsController {
 		/** zg's local embedding models, asked for once at start. */
 		private readonly searchModels: Promise<string[]>,
 		private readonly checkTimeoutMs = 15_000,
+		private readonly listTimeoutMs = 10_000,
 	) {
 		this.stored = store.read();
 		this.settings = resolveSettings(config, this.stored);
@@ -88,7 +101,10 @@ export class SettingsController {
 
 		if (!sameJson([before.main, before.background], [after.main, after.background])) {
 			this.hooks.applyModels(mainModel(after), backgroundModel(after));
-			this.hooks.log(`settings: the model is now ${mainModel(after)?.id ?? "not configured"}${after.background ? `, background tasks use ${after.background.id}` : ""}`);
+			const effort = (model: { effort: Effort | null }) => (model.effort ? ` (effort ${model.effort})` : "");
+			this.hooks.log(
+				`settings: the model is now ${mainModel(after) ? `${after.main.id}${effort(after.main)}` : "not configured"}${after.background ? `, background tasks use ${after.background.id}${effort(after.background)}` : ""}`,
+			);
 		}
 		if (before.searchModel !== after.searchModel) {
 			this.hooks.applySearchModel(after.searchModel);
@@ -104,27 +120,51 @@ export class SettingsController {
 	}
 
 	/**
-	 * Sends one tiny request to a model endpoint. Values in the body replace the saved ones
-	 * for this check only; nothing is saved.
+	 * Reads a model check's or list's body: `which` and the fields it may hold, each replacing
+	 * the saved value for this call only. A background model that is not set up separately is
+	 * the main model, and one that is takes the main model's endpoint, key and effort where it
+	 * has none of its own (as resolveSettings does).
 	 */
-	async testModel(body: unknown): Promise<ModelTestOutcome> {
+	private requested(body: unknown, keys: readonly ("baseUrl" | "id" | "apiKey" | "effort")[], what: string): CheckedModel | Invalid {
 		if (typeof body !== "object" || body === null || Array.isArray(body)) return { invalid: true, error: "send a JSON object", field: "" };
 		const raw = body as Record<string, unknown>;
 		for (const key of Object.keys(raw)) {
-			if (!["which", "baseUrl", "id", "apiKey"].includes(key)) return { invalid: true, error: `${key} is not part of a model test`, field: key };
+			if (key !== "which" && !(keys as readonly string[]).includes(key)) return { invalid: true, error: `${key} is not part of ${what}`, field: key };
 		}
 		if (raw.which !== "main" && raw.which !== "background") return { invalid: true, error: 'which must be "main" or "background"', field: "which" };
-		const parsed = parseModelFields(raw, ["baseUrl", "id", "apiKey"]);
+		const parsed = parseModelFields(raw, keys);
 		if (!parsed.ok) return { invalid: true, error: parsed.error, field: parsed.field };
-		// A background model that is not set up separately is the main model.
 		const saved = raw.which === "background" ? (this.settings.background ?? this.settings.main) : this.settings.main;
 		const pick = <T>(override: T | null | undefined, fallback: T | null) => (override !== undefined ? override : fallback);
-		const baseUrl = pick(parsed.fields.baseUrl, saved.baseUrl);
-		const id = pick(parsed.fields.id, saved.id);
-		const apiKey = pick(parsed.fields.apiKey, saved.apiKey);
+		return {
+			baseUrl: pick(parsed.fields.baseUrl, saved.baseUrl),
+			id: pick(parsed.fields.id, saved.id),
+			apiKey: pick(parsed.fields.apiKey, saved.apiKey),
+			effort: pick(parsed.fields.effort, saved.effort),
+		};
+	}
+
+	/**
+	 * Sends one tiny request to a model endpoint, with the model's effort when it has one.
+	 * Values in the body replace the saved ones for this check only; nothing is saved.
+	 */
+	async testModel(body: unknown): Promise<ModelTestOutcome> {
+		const model = this.requested(body, ["baseUrl", "id", "apiKey", "effort"], "a model test");
+		if ("invalid" in model) return model;
+		const { baseUrl, id, apiKey, effort } = model;
 		if (!baseUrl) return { ok: false, error: "no endpoint address is set for this model" };
 		if (!id) return { ok: false, error: "no model name is set" };
 		if (!apiKey) return { ok: false, error: "no API key is set for this model" };
-		return checkModel({ baseUrl, id, apiKey }, this.checkTimeoutMs);
+		return checkModel({ baseUrl, id, apiKey, ...(effort ? { effort } : {}) }, this.checkTimeoutMs);
+	}
+
+	/** Lists the models an endpoint offers. Values in the body replace the saved ones for this call only. */
+	async listModels(body: unknown): Promise<ModelListOutcome> {
+		const model = this.requested(body, ["baseUrl", "apiKey"], "a model list");
+		if ("invalid" in model) return model;
+		const { baseUrl, apiKey } = model;
+		if (!baseUrl) return { ok: false, error: "no endpoint address is set for this model" };
+		if (!apiKey) return { ok: false, error: "no API key is set for this model" };
+		return listModels({ baseUrl, apiKey }, this.listTimeoutMs);
 	}
 }

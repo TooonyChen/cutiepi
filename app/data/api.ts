@@ -5,6 +5,8 @@ import type {
   BrowserState,
   ConversationSummary,
   Message,
+  ModelCheckFields,
+  ModelListResult,
   ModelTestResult,
   Notes,
   RawMessage,
@@ -129,7 +131,8 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
     newSession: () => call<{ started: boolean; previous?: string }>("POST", "/session/new"),
     settings: () => call<SettingsView>("GET", "/settings"),
     patchSettings: (patch: SettingsPatch) => call<SettingsView>("PATCH", "/settings", patch),
-    testModel: (body: { which: "main" | "background"; baseUrl?: string; id?: string; apiKey?: string }) =>
-      call<ModelTestResult>("POST", "/settings/models/test", body),
+    testModel: (body: { which: "main" | "background" } & ModelCheckFields) => call<ModelTestResult>("POST", "/settings/models/test", body),
+    listModels: (body: { which: "main" | "background"; baseUrl?: string; apiKey?: string }) =>
+      call<ModelListResult>("POST", "/settings/models/list", body),
   };
 }

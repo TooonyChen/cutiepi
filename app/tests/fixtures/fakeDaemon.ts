@@ -84,8 +84,18 @@ export function createFakeDaemon() {
   /**
    * `refuseNewSession`: a refusal code POST /session/new answers 409 with.
    * `noSettings`: a daemon too old to have settings (404 on /settings).
+   * `noModelList`: a daemon with settings but too old to list models or know efforts.
+   * `listGone`: a daemon that knows efforts but answers 404 to the model list.
    */
-  const state: { refuseNewSession?: string; noSettings?: boolean } = {};
+  const state: { refuseNewSession?: string; noSettings?: boolean; noModelList?: boolean; listGone?: boolean } = {};
+  /** What POST /settings/models/list answers for an endpoint; `failing` endpoints answer an error. */
+  const endpointModels = [
+    { id: "example-large" },
+    { id: "example-small" },
+    { id: "example-reasoner", name: "Example Reasoner" },
+    ...Array.from({ length: 40 }, (_, i) => ({ id: `example-extra-${String(i + 1).padStart(2, "0")}` })),
+  ];
+  const efforts = ["minimal", "low", "medium", "high", "xhigh", "max"];
   // The daemon's settings, as docs/api.md describes them. The keys are kept here only, as the
   // daemon keeps them: GET says whether one is set. Made-up values, never a real key.
   const secrets: { main: string | null; background: string | null; telegram: string | null } = {
@@ -95,9 +105,10 @@ export function createFakeDaemon() {
   };
   const settings: SettingsView = {
     models: {
-      main: { baseUrl: "https://llm.example.test/v1", id: "example-large", apiKeySet: true, contextWindow: 128000, maxTokens: 8192 },
+      main: { baseUrl: "https://llm.example.test/v1", id: "example-large", apiKeySet: true, contextWindow: 128000, maxTokens: 8192, effort: null },
       background: null,
       ready: true,
+      efforts: [...efforts],
     },
     search: { model: "local/multilingual-e5-small", available: ["local/all-minilm-l6-v2", "local/multilingual-e5-small"] },
     telegram: {
@@ -135,7 +146,7 @@ export function createFakeDaemon() {
   /** The daemon's checks of one model's fields (src/settings.ts), on a copy. */
   const checkModel = (raw: unknown, path: string): Refusal | null => {
     if (!isObject(raw)) return { error: `${path} must be an object`, field: path };
-    const bad = only(raw, ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens"], path);
+    const bad = only(raw, state.noModelList ? ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens"] : ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens", "effort"], path);
     if (bad) return bad;
     const at = (f: string) => (path ? `${path}.${f}` : f);
     if ("baseUrl" in raw && raw.baseUrl !== null) {
@@ -146,6 +157,7 @@ export function createFakeDaemon() {
     if ("apiKey" in raw && raw.apiKey !== null && (typeof raw.apiKey !== "string" || /\s/.test(raw.apiKey) || !raw.apiKey)) return { error: `${at("apiKey")} must be a non-empty text without spaces`, field: at("apiKey") };
     if ("contextWindow" in raw && (typeof raw.contextWindow !== "number" || raw.contextWindow < 1024)) return { error: `${at("contextWindow")} must be a whole number of at least 1024`, field: at("contextWindow") };
     if ("maxTokens" in raw && (typeof raw.maxTokens !== "number" || raw.maxTokens < 16)) return { error: `${at("maxTokens")} must be a whole number of at least 16`, field: at("maxTokens") };
+    if ("effort" in raw && raw.effort !== null && !efforts.includes(String(raw.effort))) return { error: `${at("effort")} must be one of ${efforts.join(", ")}, or null`, field: at("effort") };
     return null;
   };
   const applyModel = (target: ModelView, raw: Record<string, unknown>, which: "main" | "background") => {
@@ -154,6 +166,7 @@ export function createFakeDaemon() {
     if ("apiKey" in raw) secrets[which] = raw.apiKey as string | null;
     if ("contextWindow" in raw) target.contextWindow = raw.contextWindow as number;
     if ("maxTokens" in raw) target.maxTokens = raw.maxTokens as number;
+    if ("effort" in raw) target.effort = raw.effort as string | null;
   };
   /** PATCH /settings: all or nothing, the first wrong field named. */
   const patchSettings = (body: unknown): Refusal | null => {
@@ -199,9 +212,14 @@ export function createFakeDaemon() {
         secrets.background = null;
       } else if (isObject(models.background)) {
         const main = settings.models.main;
-        const own = settings.models.background ?? { baseUrl: null, id: null, apiKeySet: false, contextWindow: main.contextWindow, maxTokens: main.maxTokens };
+        const own = settings.models.background ?? { baseUrl: null, id: null, apiKeySet: false, contextWindow: main.contextWindow, maxTokens: main.maxTokens, effort: null };
         applyModel(own, models.background, "background");
-        settings.models.background = { ...own, baseUrl: own.baseUrl ?? main.baseUrl, apiKeySet: secrets.background !== null || main.apiKeySet };
+        settings.models.background = {
+          ...own,
+          baseUrl: own.baseUrl ?? main.baseUrl,
+          apiKeySet: secrets.background !== null || main.apiKeySet,
+          effort: own.effort ?? main.effort ?? null,
+        };
       }
       refreshReady();
     }
@@ -233,6 +251,28 @@ export function createFakeDaemon() {
     const id = (fields.id as string | undefined) ?? saved.id;
     if (id === "broken-model") return [200, { ok: false, error: "the endpoint refused the API key (HTTP 401)" }];
     return [200, { ok: true, ms: 840 }];
+  };
+  /** POST /settings/models/list: an endpoint whose address has "down" in it cannot be reached; any other lists `endpointModels`. */
+  const listModels = (body: unknown): [number, unknown] => {
+    if (!isObject(body)) return [400, { error: "send a JSON object", field: "" }];
+    if (body.which !== "main" && body.which !== "background") return [400, { error: 'which must be "main" or "background"', field: "which" }];
+    const { which: _w, ...fields } = body;
+    const bad = only(fields, ["baseUrl", "apiKey"], "") ?? checkModel(fields, "");
+    if (bad) return [400, { error: bad.error.replace(/^\./, ""), field: bad.field.replace(/^\./, "") }];
+    const saved = body.which === "background" ? (settings.models.background ?? settings.models.main) : settings.models.main;
+    const baseUrl = (fields.baseUrl as string | undefined) ?? saved.baseUrl;
+    if (baseUrl?.includes("down")) return [200, { ok: false, error: "could not reach the endpoint: Unable to connect" }];
+    return [200, { ok: true, models: endpointModels }];
+  };
+
+  /** The view as a daemon from before efforts shows it. */
+  const withoutEfforts = (view: SettingsView): SettingsView => {
+    const strip = (model: ModelView): ModelView => {
+      const { effort: _e, ...rest } = model;
+      return rest;
+    };
+    const { efforts: _e, ...models } = view.models;
+    return { ...view, models: { ...models, main: strip(models.main), background: models.background ? strip(models.background) : null } };
   };
 
   const fetchImpl: HttpFetch = async (url, request) => {
@@ -288,16 +328,18 @@ export function createFakeDaemon() {
     if (path === "/memory/messages") {
       return json(200, { session: "s0", messages: [{ n: 1, role: "user", text: "我护照明年 3 月就到期了。", at: iso(2, 19) }] });
     }
-    if (path === "/settings" || path === "/settings/models/test") {
+    if (path === "/settings" || path === "/settings/models/test" || path === "/settings/models/list") {
       if (state.noSettings) return json(404, { error: `no route ${path}` });
-      if (path === "/settings" && request.method === "GET") return json(200, settings);
+      if ((state.noModelList || state.listGone) && path === "/settings/models/list") return json(404, { error: `no route ${path}` });
+      if (path === "/settings" && request.method === "GET") return json(200, state.noModelList ? withoutEfforts(settings) : settings);
       const body: unknown = request.body ? JSON.parse(request.body) : undefined;
       calls[calls.length - 1] = `${request.method} ${path} ${redact(request.body ?? "")}`;
       if (path === "/settings/models/test") return json(...testModel(body));
+      if (path === "/settings/models/list") return json(...listModels(body));
       const refused = patchSettings(body);
       if (refused) return json(400, refused);
       setTimeout(() => push({ type: "settings" }), 0);
-      return json(200, settings);
+      return json(200, state.noModelList ? withoutEfforts(settings) : settings);
     }
     if (path === "/session/new") {
       if (state.refuseNewSession) return json(409, { started: false, code: state.refuseNewSession, reason: "A task is still running." });

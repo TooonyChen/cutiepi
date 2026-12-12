@@ -568,6 +568,54 @@ export const s = {
   get testUnsaved() {
     return t("app.testUnsaved");
   },
+  get fetchModels() {
+    return t("app.fetchModels");
+  },
+  get chooseModel() {
+    return t("app.chooseModel");
+  },
+  get searchModels() {
+    return t("app.searchModels");
+  },
+  get typeModelByHand() {
+    return t("app.typeModelByHand");
+  },
+  get pickModelFromList() {
+    return t("app.pickModelFromList");
+  },
+  modelsListed: (n: string | number) => t("app.modelsListed", { n }),
+  listFailed: (why: string | number) => t("app.listFailed", { why }),
+  get effort() {
+    return t("app.effort");
+  },
+  get effortHint() {
+    return t("app.effortHint");
+  },
+  get effortHintBackground() {
+    return t("app.effortHintBackground");
+  },
+  get effortDefault() {
+    return t("app.effortDefault");
+  },
+  /** An effort's name in the app's language; one the app does not know keeps the daemon's name. */
+  effortName: (effort: string): string => {
+    switch (effort) {
+      case "minimal":
+        return t("app.effortMinimal");
+      case "low":
+        return t("app.effortLow");
+      case "medium":
+        return t("app.effortMedium");
+      case "high":
+        return t("app.effortHigh");
+      case "xhigh":
+        return t("app.effortXhigh");
+      case "max":
+        return t("app.effortMax");
+      default:
+        return effort;
+    }
+  },
   get searchGroup() {
     return t("app.searchGroup");
   },
@@ -730,6 +778,8 @@ export const s = {
         return t("app.errContextWindow");
       case "maxTokens":
         return t("app.errMaxTokens");
+      case "effort":
+        return t("app.errEffort");
       case "token":
         return t("app.errTelegramToken");
       case "chatId":
