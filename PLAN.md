@@ -1,0 +1,66 @@
+# PLAN.md
+
+Build order for cutiepi. Each milestone ends with something that runs. Architecture rules are in AGENTS.md.
+
+## M0. Spike: confirm three assumptions (half a day)
+
+Nothing here is kept as production code. The goal is to turn guesses about Pi into facts, written to `docs/pi-facts.md`.
+
+Setup: TypeScript project, Pi pinned to an exact version, one script that creates a session through the SDK and logs every outgoing model request.
+
+Confirm:
+
+1. How to give an SDK session a fully custom system prompt, and what Pi still adds to it.
+2. What role a custom message from `pi.sendMessage` has when it reaches the model, and whether `customType` is visible to the model.
+3. That `pi.sendMessage` with `triggerTurn: true` wakes an idle session and produces a reply with no user input.
+
+Done when: `docs/pi-facts.md` answers all three with a pasted request log as evidence.
+
+## M1. One session, always on
+
+- Long-running process (the daemon) hosting one front session with the custom prompt and no file or shell tools.
+- One user channel. Start with a local WebSocket or stdin so there are no third-party tokens to manage. Add Telegram after M2.
+- Raw transcript persisted to disk.
+
+Done when: restart the daemon, send a message, and the session answers with the earlier conversation intact.
+
+## M2. Peers, bus, ledger
+
+- Task ledger: id, requester, assignee, status, brief, result path, timestamps, token spend.
+- Message bus with the three types: task, question, result.
+- Tools: `delegate`, `ask`, `reply`, `report`, built as one extension.
+- Background sessions use Pi's default prompt and tools, and write full results to a file. Only a summary travels over the bus.
+- Runtime limits: per-session timeout, token budget, max live sessions.
+
+Done when: the user asks the front session something that needs file or web work, a background session does it, asks one clarifying question, reports back, and the user sees only the front session's words. Kill a background session mid-task and the ledger shows it failed.
+
+## M3. Memory
+
+- Durable notes with versioned writes.
+- Handoff writer, run on token threshold or idle, generated from raw transcript with pointers.
+- Session rotation: new front session seeded with notes, latest handoff, last dozen raw turns.
+- Recall: per-message retrieval plus a search tool plus a handoff index in the system prompt.
+
+Done when: after a forced rotation, "what did we decide about X yesterday" is answered correctly, and a detail that is not in the handoff is found through the pointer to the raw transcript.
+
+## M4. Triggers and proactive messages
+
+- Cron and webhook triggers. Each firing starts a fresh background session with notes and a task brief. It does not append to an existing session.
+- Outbox with dedupe and quiet hours. The front session decides whether a result is worth a message.
+- Telegram (or similar) as the real user channel.
+
+Done when: a scheduled morning check runs with the laptop closed and one useful message arrives, and a noisy trigger firing ten times produces at most one message.
+
+## M5. Evals
+
+- A small fixed set of scripted conversations covering: delegation quality (was the brief sufficient), recall after rotation, interruption judgment (was the proactive message warranted).
+- Run on every change to prompts or the rotation logic.
+
+Done when: one command prints a score per category and a prompt change can be judged by the numbers.
+
+## Later, not now
+
+- Relevance-based pruning of the front session's context (stub plus recall). Only worth doing once M3 shows the front window still fills too fast.
+- Sandboxed background sessions through `pi --mode rpc` in a container.
+- Web or mobile frontend with a task status view.
+- CLA for outside contributors if dual licensing is ever wanted.
