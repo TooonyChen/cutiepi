@@ -104,7 +104,9 @@ Limits: Linux only for now, since the display is Xvfb. Playwright MCP is pinned 
 
 ## Frontend
 
-Not built yet. What exists is the component kit it will be made of, in [`app/`](app/README.md): the components of [Beautiful UI](https://www.beautifului.dev) (MIT) ported to [NSH](https://nsh.dev) 0.9.0, with a gallery, tests and screenshots. The app is designed around one assistant and one conversation that never ends, with one pane beside it at a time: activity, the browser, or memory. It talks to the daemon through the API in [docs/api.md](docs/api.md).
+The app is in [`app/`](app/README.md), written with [NSH](https://nsh.dev) 0.9.0 on components ported from [Beautiful UI](https://www.beautifului.dev) (MIT). It has one assistant and one conversation that never ends: no list of chats and no "new chat". Tasks show as status lines in the conversation, a question from a task as a card, and the browser as a live view in the conversation with a bar to take over and hand back. Activity (doing, watching, done) and memory (search, notes, summaries) are pages of their own. It talks to the daemon through the API in [docs/api.md](docs/api.md). Only the web build has been run so far; the desktop and phone builds are not made yet.
+
+![The conversation](app/docs/screenshots/app-chat-1440.png)
 
 The daemon can serve the web build itself: run `nsh package . --target web` in `app/`, set `CUTIEPI_APP_DIR` to the folder it writes (`app/.nsh/out/<app name>/`), and open the daemon's address in a browser, on the same machine or, with `CUTIEPI_HOST` set to a private network address, on a phone.
 
