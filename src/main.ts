@@ -5,7 +5,7 @@ import { startDaemon } from "./daemon.ts";
 
 try {
 	const config = loadConfig();
-	const daemon = await startDaemon(config);
+	const daemon = await startDaemon(config, (line) => console.log(line));
 	console.log(`cutiepi daemon listening on ws://${config.host}:${daemon.port}`);
 	console.log(`front session ${daemon.frontSessionId}`);
 	console.log(`transcript ${daemon.frontSessionFile ?? "(not persisted)"}`);

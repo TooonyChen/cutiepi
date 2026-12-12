@@ -32,6 +32,20 @@ export interface Config {
 		/** Input plus output tokens one task may spend. */
 		taskTokenBudget: number;
 	};
+	rotation: {
+		/** Rotate the front session once its context holds this many tokens. */
+		atTokens: number;
+		/** Nothing is rotated until the conversation has been quiet for this long. */
+		quietMs: number;
+		/** Rotate after this much time without any activity. */
+		idleMs: number;
+		/** Local hour (0 to 23) of the nightly fallback. -1 turns it off. */
+		nightlyHour: number;
+		/** How often the daemon checks whether to rotate. 0 turns automatic rotation off. */
+		checkIntervalMs: number;
+		/** How many raw messages of the previous session the new one starts with. */
+		recentTurns: number;
+	};
 }
 
 export class ConfigError extends Error {}
@@ -42,16 +56,17 @@ function required(env: Record<string, string | undefined>, name: string): string
 	return value;
 }
 
-function integer(env: Record<string, string | undefined>, name: string, fallback: number): number {
+function integer(env: Record<string, string | undefined>, name: string, fallback: number, min = 0): number {
 	const raw = env[name]?.trim();
 	if (!raw) return fallback;
 	const value = Number(raw);
-	if (!Number.isInteger(value) || value < 0) throw new ConfigError(`${name} must be a non-negative integer, got "${raw}".`);
+	if (!Number.isInteger(value) || value < min) throw new ConfigError(`${name} must be an integer of at least ${min}, got "${raw}".`);
 	return value;
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
 	const dataDir = resolve(env.CUTIEPI_DATA_DIR?.trim() || join(homedir(), ".cutiepi"));
+	const contextWindow = integer(env, "CUTIEPI_CONTEXT_WINDOW", 128_000);
 	return {
 		dataDir,
 		host: env.CUTIEPI_HOST?.trim() || "127.0.0.1",
@@ -60,7 +75,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 			baseUrl: required(env, "OPENAI_BASE_URL"),
 			apiKey: required(env, "OPENAI_API_KEY"),
 			id: required(env, "CUTIEPI_MODEL"),
-			contextWindow: integer(env, "CUTIEPI_CONTEXT_WINDOW", 128_000),
+			contextWindow,
 			maxTokens: integer(env, "CUTIEPI_MAX_TOKENS", 8192),
 		},
 		logRequests: env.CUTIEPI_LOG_REQUESTS === "1",
@@ -70,6 +85,14 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 			taskTimeoutMs: integer(env, "CUTIEPI_TASK_TIMEOUT_S", 1800) * 1000,
 			askTimeoutMs: integer(env, "CUTIEPI_ASK_TIMEOUT_S", 900) * 1000,
 			taskTokenBudget: integer(env, "CUTIEPI_TASK_TOKEN_BUDGET", 2_000_000),
+		},
+		rotation: {
+			atTokens: integer(env, "CUTIEPI_ROTATE_AT_TOKENS", Math.round(contextWindow * 0.6)),
+			quietMs: integer(env, "CUTIEPI_ROTATE_QUIET_S", 120) * 1000,
+			idleMs: integer(env, "CUTIEPI_ROTATE_IDLE_S", 7200) * 1000,
+			nightlyHour: integer(env, "CUTIEPI_ROTATE_NIGHTLY_HOUR", 4, -1),
+			checkIntervalMs: integer(env, "CUTIEPI_ROTATE_CHECK_S", 30) * 1000,
+			recentTurns: integer(env, "CUTIEPI_RECENT_TURNS", 12),
 		},
 	};
 }
@@ -86,6 +109,10 @@ export function dataPaths(dataDir: string) {
 		logsDir: join(dataDir, "logs"),
 		stateFile: join(dataDir, "state.json"),
 		ledgerFile: join(dataDir, "ledger.json"),
+		/** Durable notes, with every earlier version. */
+		notesDir: join(dataDir, "notes"),
+		/** One handoff document per finished front session. */
+		handoffsDir: join(dataDir, "handoffs"),
 		/** Full results of delegated tasks, one file per task. */
 		resultsDir: join(dataDir, "results"),
 		channelTokenFile: join(dataDir, "channel-token"),

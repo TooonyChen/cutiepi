@@ -25,6 +25,10 @@ export interface SessionSpec {
 	contextFiles: boolean;
 	/** Existing transcript to continue. A new one is created when missing. */
 	resumeFile?: string;
+	/** False keeps the session in memory only. For throwaway model calls that are not conversations. */
+	persist?: boolean;
+	/** False turns off Pi's automatic compaction. The front session is rotated by us instead. */
+	compaction?: boolean;
 	extensions?: ExtensionFactory[];
 }
 
@@ -56,9 +60,11 @@ export async function createSession(deps: SessionFactoryDeps, spec: SessionSpec)
 	await resourceLoader.reload();
 
 	const sessionManager =
-		spec.resumeFile && existsSync(spec.resumeFile)
-			? SessionManager.open(spec.resumeFile, deps.sessionsDir)
-			: SessionManager.create(spec.cwd, deps.sessionsDir);
+		spec.persist === false
+			? SessionManager.inMemory(spec.cwd)
+			: spec.resumeFile && existsSync(spec.resumeFile)
+				? SessionManager.open(spec.resumeFile, deps.sessionsDir)
+				: SessionManager.create(spec.cwd, deps.sessionsDir);
 
 	const { session } = await createAgentSession({
 		cwd: spec.cwd,
@@ -69,7 +75,7 @@ export async function createSession(deps: SessionFactoryDeps, spec: SessionSpec)
 		resourceLoader,
 		sessionManager,
 		// In memory, so no settings file on this machine can change how the daemon behaves.
-		settingsManager: SettingsManager.inMemory(),
+		settingsManager: SettingsManager.inMemory(spec.compaction === false ? { compaction: { enabled: false } } : {}),
 		...(spec.tools === undefined ? {} : spec.tools.length === 0 ? { noTools: "all" as const } : { tools: spec.tools }),
 	});
 	await session.bindExtensions({});

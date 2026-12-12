@@ -5,7 +5,12 @@ import type { ClientMessage, ServerMessage } from "../../src/channel.ts";
 import { type Config, dataPaths } from "../../src/config.ts";
 import type { FakeLlm } from "./fake-llm.ts";
 
-export function testConfig(dataDir: string, llm: FakeLlm, limits: Partial<Config["limits"]> = {}): Config {
+export function testConfig(
+	dataDir: string,
+	llm: FakeLlm,
+	limits: Partial<Config["limits"]> = {},
+	rotation: Partial<Config["rotation"]> = {},
+): Config {
 	return {
 		dataDir,
 		host: "127.0.0.1",
@@ -14,6 +19,8 @@ export function testConfig(dataDir: string, llm: FakeLlm, limits: Partial<Config
 		logRequests: true,
 		workspaceDir: `${dataDir}/workspace`,
 		limits: { maxLiveSessions: 4, taskTimeoutMs: 30_000, askTimeoutMs: 30_000, taskTokenBudget: 1_000_000, ...limits },
+		// Automatic rotation is off in tests unless a test turns it on.
+		rotation: { atTokens: 60_000, quietMs: 0, idleMs: 3_600_000, nightlyHour: -1, checkIntervalMs: 0, recentTurns: 12, ...rotation },
 	};
 }
 

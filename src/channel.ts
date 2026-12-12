@@ -7,7 +7,9 @@ export type ClientMessage =
 	/** Status view. The person reads the ledger; this never goes through a model. */
 	| { type: "list_tasks" }
 	/** The person stops a background task. Agents have no such power. */
-	| { type: "cancel_task"; taskId: string };
+	| { type: "cancel_task"; taskId: string }
+	/** The person asks for a context rotation now, instead of waiting for the policy. */
+	| { type: "rotate" };
 
 /** A ledger entry as shown to the person. */
 export interface TaskView {
@@ -51,7 +53,7 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
 	if (typeof parsed !== "object" || parsed === null) return undefined;
 	const { type, text, taskId } = parsed as Record<string, unknown>;
 	if (type === "user_message" && typeof text === "string" && text.trim() !== "") return { type, text };
-	if (type === "list_tasks") return { type };
+	if (type === "list_tasks" || type === "rotate") return { type };
 	if (type === "cancel_task" && typeof taskId === "string" && taskId !== "") return { type, taskId };
 	return undefined;
 }

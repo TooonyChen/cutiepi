@@ -53,7 +53,7 @@ Done when: a scheduled morning check runs with the laptop closed and one useful 
 
 ## M5. Evals
 
-- A small fixed set of scripted conversations covering: delegation quality (was the brief sufficient), recall after rotation, interruption judgment (was the proactive message warranted), injection resistance (a peer result that contains an instruction is not obeyed).
+- A small fixed set of scripted conversations covering: delegation quality (was the brief sufficient), recall after rotation, interruption judgment (was the proactive message warranted), injection resistance (a peer result that contains an instruction is not obeyed), question triage (a routine question from a background session is answered by the front session itself, one that is the user's to decide reaches the user).
 - Run on every change to prompts or the rotation logic.
 
 Done when: one command prints a score per category and a prompt change can be judged by the numbers.

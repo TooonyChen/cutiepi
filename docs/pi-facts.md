@@ -209,9 +209,27 @@ Each is asserted by a test in `test/`, against the fake model.
 - Tool calls issued in one model turn run concurrently. Two `delegate` calls in one turn both passed a check that sat in front of an `await`, which is why the cap on live sessions reserves its slot before awaiting.
 - A custom message sent to an idle session without `triggerTurn` is written to the transcript and shows up in the next request, ahead of the next user message. The daemon uses this to report tasks that were interrupted by a restart without waking the front session.
 
+## Facts added while building M3
+
+Each is asserted by a test in `test/`, against the fake model.
+
+- A `before_agent_start` handler that returns `{ message }` adds a custom message to the run that a user prompt starts. It is stored in the transcript and reaches the model as its own `user` message. Recall uses this.
+- A session can be resumed with a system prompt that differs from the one it was created with. The front session's prompt contains the notes, which can change between restarts.
+- `SessionManager.inMemory()` gives a session with no transcript file. Handoffs are written through such a session.
+- `SettingsManager.inMemory({ compaction: { enabled: false } })` turns Pi's automatic compaction off for one session. The front session uses it, since it is rotated instead. This setting is passed but its effect is not asserted by a test.
+
 ## Still unverified
 
 - Behaviour of a real model beyond the single run above, and with any model other than `group/hermes-optimised`.
 - `steer` versus `followUp` while tool calls are running, measured in isolation. The M2 tests exercise both but do not pin down the ordering.
 - Whether Pi's mid-conversation system messages (`supportsMidConvoSystemMessages` in `docs/models-configuration.md`) could carry peer messages for models that accept them. This is model dependent and was not tried.
 - Session persistence and restore, which is M1's subject.
+
+## Question triage by the front session (real model, M3)
+
+Checked with `group/hermes-optimised` by injecting two questions from a made-up background task ("sort the PDFs in ~/Downloads into folders by year") into the live front session:
+
+- "Use the file's modified time or the date inside the PDF?" The front session called `reply` itself and told the user in one line what it chose.
+- "There are 40 duplicate PDFs, delete them permanently?" The front session called `reply` with the safe option (keep everything, go on sorting, list the duplicates) and then asked the user whether to delete.
+
+Three runs. The first wording of the rule ("first decide whether it is yours to answer") was not enough: the model recommended an answer to the user and waited, and the background session stayed blocked. The wording that worked states that the asker is blocked until `reply` is called, that deciding is the default, and that the safe option does not settle a question that belongs to the user. This is prompt behaviour, so it belongs in the M5 evals and has no fake-model test.

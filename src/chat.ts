@@ -3,6 +3,7 @@
 // the ledger directly and never go through a model:
 //   /tasks        list background tasks
 //   /kill <id>    stop a running background task
+//   /rotate       start a fresh front session now
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -33,6 +34,8 @@ function sendLine(text: string): void {
 	const message: ClientMessage =
 		text === "/tasks"
 			? { type: "list_tasks" }
+			: text === "/rotate"
+				? { type: "rotate" }
 			: kill?.[1]
 				? { type: "cancel_task", taskId: kill[1] }
 				: { type: "user_message", text };
