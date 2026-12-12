@@ -20,8 +20,8 @@ export type ShellAction = {
   label: string;
   /** Shown as on. */
   active?: boolean;
-  /** Renders the button itself (a menu's trigger, say) in place of a plain one. */
-  render?: (button: JSX.Element) => JSX.Element;
+  /** Wraps the button's look in something that takes the press itself (a menu's trigger). */
+  render?: (look: JSX.Element) => JSX.Element;
 };
 
 export type AppShellProps = {
@@ -103,10 +103,19 @@ export function AppShell(props: AppShellProps) {
       </View>
       <View class="flex-row items-center gap-0.5">
         {(props.actions ?? []).map((a) => {
-          const button = (
-            <HeaderButton glyph={a.glyph} label={a.label} active={a.active} onPress={() => props.onAction?.(a.key)} />
-          );
-          return a.render ? a.render(button) : button;
+          if (a.render) {
+            // A menu's trigger takes the press itself: hand it a look, not a button.
+            return a.render(
+              <View
+                role="button"
+                accessibilityLabel={a.label}
+                class="size-7 items-center justify-center rounded-[7px] text-ink-3 transition-colors duration-100 hover:bg-hover hover:text-ink aria-expanded:bg-hover-2 aria-expanded:text-ink"
+              >
+                <Icon glyph={a.glyph} size={15} strokeWidth={1.8} />
+              </View>,
+            );
+          }
+          return <HeaderButton glyph={a.glyph} label={a.label} active={a.active} onPress={() => props.onAction?.(a.key)} />;
         })}
       </View>
     </View>

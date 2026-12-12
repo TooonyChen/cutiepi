@@ -123,7 +123,7 @@ export function Main(props: {
               popupClass={`w-48 rounded-[12px] bg-surface p-1 ${shadow.overlay} transition-all duration-150 ease-out-strong`}
               popupStartingClass="opacity-0 scale-95"
               popupEndingClass="opacity-0 scale-95"
-              trigger={<View accessibilityLabel={s.more}>{button}</View>}
+              trigger={<View>{button}</View>}
             >
               {menuRow(s.tidyContext, "menu-tidy", () => void tidy())}
               {menuRow(s.connectionSettings, "menu-settings", () => {

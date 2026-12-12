@@ -2,7 +2,12 @@
 // data directory, on a fixed port, answered by a scripted fake model. Run from
 // the repository root:
 //
-//   bun run app/dev/daemon.ts [--port 4718] [--origin http://localhost:8766] [--browser]
+//   bun run app/dev/daemon.ts [--port 4718] [--origin http://localhost:8766] [--app dir] [--browser]
+//
+// --app serves a web build of the app from the daemon itself, the way
+// CUTIEPI_APP_DIR does (nsh package . --target web writes app/.nsh/out/cutiepi).
+// --browser needs DEV_CAMOUFOX (the Camoufox executable) and DEV_VOXL (the voxl
+// binary) in the environment.
 //
 // What the script does:
 // - a plain message gets a short Markdown reply after a moment;
@@ -18,7 +23,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { BrowserConfig } from "../../src/browser.ts";
 import { type Daemon, startDaemon } from "../../src/daemon.ts";
 import { FRONT_SYSTEM_PROMPT } from "../../src/front-prompt.ts";
@@ -37,8 +42,13 @@ const origins = (flag("origin") ?? "http://localhost:8766,http://127.0.0.1:8766,
 	.map((o) => o.trim())
 	.filter(Boolean);
 const withBrowser = process.argv.includes("--browser");
-const camoufox = process.env.DEV_CAMOUFOX ?? "/tmp/claude-0/s/520385015768/scratchpad/camou/browser/camoufox-bin";
-const voxl = process.env.DEV_VOXL ?? "/tmp/claude-0/s/520385015768/scratchpad/voxl-src/target/release/voxl";
+const appDir = flag("app");
+const camoufox = process.env.DEV_CAMOUFOX;
+const voxl = process.env.DEV_VOXL;
+if (withBrowser && (!camoufox || !voxl)) {
+	console.error("--browser needs DEV_CAMOUFOX and DEV_VOXL set to the Camoufox executable and the voxl binary");
+	process.exit(1);
+}
 
 async function freePort(): Promise<number> {
 	return new Promise((resolve) => {
@@ -157,7 +167,8 @@ llm.setResponder((request) => {
 	return isFront(request) ? front(last) : worker(last, request);
 });
 
-const browser: BrowserConfig | undefined = withBrowser
+const browser: BrowserConfig | undefined =
+	withBrowser && camoufox && voxl
 	? {
 			executable: camoufox,
 			voxl,
@@ -173,6 +184,7 @@ const config = {
 	...testConfig(dataDir, llm, { taskTimeoutMs: 3_600_000, askTimeoutMs: 3_600_000 }),
 	port,
 	allowedOrigins: origins,
+	...(appDir ? { appDir: resolve(appDir) } : {}),
 	...(browser ? { browser } : {}),
 };
 
@@ -197,6 +209,7 @@ console.log("");
 console.log(`cutiepi dev daemon at ${base}`);
 console.log(`token: ${token}`);
 console.log(`allowed origins: ${origins.join(", ")}`);
+console.log(`app: ${appDir ? `served at ${base}/ from ${resolve(appDir)}` : "not served (start with --app dir)"}`);
 console.log(`browser: ${browser ? `on, live view on port ${browser.viewPort}` : "off (start with --browser)"}`);
 console.log(`data: ${dataDir}`);
 

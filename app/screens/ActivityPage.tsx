@@ -72,7 +72,9 @@ function Section(props: { title: string; count: number; empty: string; children:
           <Text class="text-[11.5px] font-medium tabular-nums text-ink-2">{String(props.count)}</Text>
         </View>
       </View>
-      {props.count === 0 ? <Text class="px-0.5 text-[12.5px] text-ink-3">{props.empty}</Text> : props.children}
+      <If when={props.count > 0} else={<Text class="px-0.5 text-[12.5px] text-ink-3">{props.empty}</Text>}>
+        {props.children}
+      </If>
     </View>
   );
 }

@@ -81,8 +81,8 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
       parsed = undefined;
     }
     if (response.status >= 400) {
-      const message =
-        parsed && typeof parsed === "object" && "error" in parsed ? String((parsed as { error: unknown }).error) : text;
+      const body = (parsed && typeof parsed === "object" ? parsed : {}) as { error?: unknown; reason?: unknown };
+      const message = body.error !== undefined ? String(body.error) : body.reason !== undefined ? String(body.reason) : text;
       throw new ApiError(response.status, message);
     }
     return parsed as T;

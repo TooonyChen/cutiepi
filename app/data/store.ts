@@ -96,6 +96,8 @@ export function createStore(options: StoreOptions) {
   const searchQuery = signal("");
   const searching = signal(false);
   const searchResults = signal<SearchHit[] | null>(null);
+  /** The front session now, as the socket last said. */
+  const sessionId = signal<string | null>(null);
 
   let socket: SocketHandle | null = null;
   let open = false;
@@ -209,6 +211,7 @@ export function createStore(options: StoreOptions) {
   function handle(event: ServerEvent) {
     switch (event.type) {
       case "ready":
+        sessionId.set(event.sessionId);
         attempt = 0;
         open = true;
         connection.set("open");
@@ -329,8 +332,16 @@ export function createStore(options: StoreOptions) {
     }
     searching.set(true);
     try {
-      const { results } = await api.search(query.trim());
-      if (seq === searchSeq) searchResults.set(results);
+      const [{ results }, list] = await Promise.all([api.search(query.trim()), api.conversations()]);
+      conversations.set(list.conversations);
+      // The search also reaches background sessions' working transcripts, which
+      // the user never saw. Keep raw messages of the conversation the user had:
+      // the front sessions, the current one and those an earlier summary names.
+      const front = new Set(list.conversations.map((c) => c.session));
+      const current = sessionId();
+      if (current) front.add(current);
+      const shown = results.filter((hit) => hit.kind === "summary" || front.has(hit.session));
+      if (seq === searchSeq) searchResults.set(shown);
     } catch (error) {
       if (seq === searchSeq) searchResults.set([]);
       fail(error);
@@ -362,6 +373,7 @@ export function createStore(options: StoreOptions) {
     browser,
     notes,
     conversations,
+    sessionId,
     searchQuery,
     searching,
     searchResults,

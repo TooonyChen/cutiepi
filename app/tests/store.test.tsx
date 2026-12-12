@@ -45,7 +45,16 @@ function fakeDaemon() {
     }
     if (path === "/triggers") return json(200, { triggers: [] });
     if (path === "/browser") return json(200, { enabled: true, control: "nobody" });
-    if (path === "/memory/search") return json(200, { results: [{ kind: "message", role: "user", text: `hit ${u.searchParams.get("q")}`, session: "s", n: 1, at: at(1) }] });
+    if (path === "/memory/search") {
+      return json(200, {
+        results: [
+          { kind: "message", role: "user", text: `hit ${u.searchParams.get("q")}`, session: "s1", n: 1, at: at(1) },
+          { kind: "message", role: "user", text: "You are a background session.", session: "worker", n: 1, at: at(1) },
+          { kind: "summary", text: "summary", title: "t", session: "old", from: 1, to: 2, at: at(1) },
+        ],
+      });
+    }
+    if (path === "/memory/conversations") return json(200, { conversations: [] });
     return json(404, { error: "no route" });
   };
   return { history, requests, tasks, posted, fetchImpl };
@@ -265,15 +274,18 @@ test("a rejected token stops reconnecting", async () => {
   expect(sockets.opened).toHaveLength(1);
 });
 
-test("memory search waits for typing to pause and keeps only the latest answer", async () => {
-  const { daemon, clock, store } = setup();
+test("memory search waits for typing to pause, keeps the latest answer and only the user's conversation", async () => {
+  const { daemon, clock, sockets, store } = setup();
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
   store.search("护");
   store.search("护照");
   expect(store.searching()).toBe(true);
   clock.advance(300);
   await flush();
   expect(daemon.requests.filter((r) => r.includes("/memory/search"))).toEqual(["GET /api/v1/memory/search?q=%E6%8A%A4%E7%85%A7&limit=12"]);
-  expect(store.searchResults()?.[0]?.text).toBe("hit 护照");
+  expect(store.searchResults()?.map((h) => h.text)).toEqual(["hit 护照", "summary"]);
   expect(store.searching()).toBe(false);
   store.search("");
   expect(store.searchResults()).toBe(null);

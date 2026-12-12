@@ -307,7 +307,7 @@ export function PromptBar(props: PromptBarProps) {
           props.tall ? "gap-2.5 p-3.5" : "gap-1.5 p-1.5"
         } ${radius()}`}
       >
-        <If when={shadersAvailable()}>
+        <If when={shadersAvailable() && (props.models ?? []).some((m) => m.celebrate)}>
           <Shader
             source={SWEEP}
             uniforms={{ progress: sweep }}

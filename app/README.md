@@ -1,41 +1,102 @@
-# cutiepi UI kit
+# cutiepi app
 
-A presentational component kit for the cutiepi frontend, written in NSH 0.9.0 TSX. The components are ports of
-[Beautiful UI](https://www.beautifului.dev) (MIT, (c) 2026 Shane Levine; license in
-`third-party/beautiful-ui/LICENSE`). They take props and report callbacks; they hold no data, fetch nothing and store
-nothing. Sample content lives in `gallery/data.ts`, which only the gallery and the test fixtures import.
-
-What changed from the originals, and why, is in `PORTING.md`.
+The screen of cutiepi, the always-on personal assistant: one conversation that never ends, an activity page and a
+memory page. It is written in NSH 0.9.0 TSX on a component kit ported from [Beautiful UI](https://www.beautifului.dev)
+(MIT, (c) 2026 Shane Levine; license in `third-party/beautiful-ui/LICENSE`). It talks to the daemon in `../src`
+through the client API described in `../docs/api.md` and nothing else. What changed from the kit's originals is in
+`PORTING.md`; the approved design is in `../docs/design/`.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `nsh.json` | App manifest: entry `Gallery.tsx`, theme file, Tailwind extensions (radii, shadows, easings) |
-| `theme/theme.json` | Design tokens (shadcn `cssVars` format), light and dark |
-| `theme/tokens.ts` | Shadow class pairs, base text classes, easing curves; imports the fonts |
-| `theme/motion.ts` | The foundation's fade-up, pop-in and fade-in as motion specs |
-| `theme/fonts/` | Inter 4.1 (400, 500, 600) and JetBrains Mono 2.304 (400, 500), WOFF2 |
-| `components/` | One component per file, plus `icons.ts` (path data) |
-| `Gallery.tsx`, `gallery/data.ts` | The gallery entry and its sample data |
-| `tests/` | Headless tests (`*.test.tsx`) and the fixture entries they open (`tests/fixtures/`) |
-| `third-party/` | Licenses: Beautiful UI (MIT), shadow-plugin (MIT, shadow values), Inter and JetBrains Mono (OFL 1.1) |
-| `docs/screenshots/` | Gallery screenshots (web target) |
+| `nsh.json` | App manifest: name `cutiepi`, entry `App.tsx`, theme file, Tailwind extensions. No `capabilities`, so the app may reach the address the user types (a declared list could not know it) |
+| `App.tsx` | The entry: first-run screen, or the main screen once a connection is saved |
+| `strings.ts` | Every word the app shows (Chinese), in one place |
+| `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `format.ts` (dates, schedules, durations in words), `types.ts` |
+| `screens/` | `Main` (shell, sidebar, header status, 更多 menu), `ChatPage`, `BrowserBlock`, `ActivityPage`, `MemoryPage`, `ConnectForm` |
+| `components/` | The kit: one component per file, plus `icons.ts` |
+| `theme/` | Design tokens, fonts, motion |
+| `Gallery.tsx`, `gallery/data.ts` | The component gallery, a second entry |
+| `dev/daemon.ts` | A daemon to develop against (below) |
+| `tests/` | Headless tests and the fixture entries they open |
+| `docs/screenshots/` | `app-<screen>-<width>.png` (dark unless named light) and the gallery |
 
-## Run, test, build
+## Run the app
 
-Put NSH on the path first: `export PATH="$HOME/.nsh/bin:$PATH"`. From this directory:
+Put NSH on the path first: `export PATH="$HOME/.nsh/bin:$PATH"`. Then, from the repository root, start a daemon to
+talk to (or use the real one):
 
 ```sh
-nsh run . --target web          # the gallery in a browser (also: linux, macos, tui, ...)
-nsh test .                      # headless tests (29)
-NSH_TSC=../node_modules/.bin/tsc nsh check .   # type check with TypeScript 7
-nsh package . --target web      # static site in .nsh/out/cutiepi-ui/
-nsh test . --target tui         # the same tests in the terminal host (see PORTING.md for the 4 that differ)
+bun run app/dev/daemon.ts                 # prints the address and the token
+bun run app/dev/daemon.ts --browser       # also a real browser and its live view (Camoufox and voxl)
 ```
 
-The web build needs to be served over HTTP (it loads WebAssembly), for example
-`python3 -m http.server -d .nsh/out/cutiepi-ui 8766`.
+and from `app/`:
+
+```sh
+nsh run . --target web                    # the app in a browser (also: linux, macos, ios, android, tui)
+nsh run Gallery.tsx --target web          # the component gallery
+nsh package . --target web                # a static site in .nsh/out/cutiepi/
+```
+
+The first run asks for the daemon's address and token. On the web the address starts as the page's own origin, as
+the daemon will serve the app itself; type another one to reach a daemon elsewhere. A page from another origin must
+be listed in the daemon's `CUTIEPI_ALLOWED_ORIGINS` (the dev daemon allows `http://localhost:8766`,
+`http://127.0.0.1:8766` and `http://localhost:5173`; `--origin a,b` replaces them). The address and the token are
+kept with NSH's `Storage`; the token is never shown or logged. "连接设置" changes or forgets them.
+
+### The dev daemon
+
+`dev/daemon.ts` starts the real daemon (`startDaemon`) in a temporary data directory on port 4718 (`--port`), with
+the fake model of `test/support/fake-llm.ts` scripted so the app has something to show:
+
+| Say | What happens |
+|---|---|
+| anything | a short Markdown reply after a moment |
+| something with 任务 | the front session delegates; the background session writes a result and reports |
+| something with 提问 | the background session asks "要订带早餐的房间吗？" and waits; your next message answers it |
+| something with 浏览器 (with `--browser`) | the background session opens a local login page in the real browser, then asks "要现在登录 X 吗？", so the browser stays in its hands until you answer |
+| 整理上下文 (or `POST /session/new`) | the handoff writer answers with a title and two points with pointers, which the memory page shows and searches |
+
+Two triggers and two notes are seeded at start. With `--browser` it uses the Camoufox and voxl builds named by
+`DEV_CAMOUFOX` and `DEV_VOXL` (defaults point at this machine's scratch builds) on X display 97. A real model and API
+keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/tsc --noEmit -p tsconfig.json`.
+
+## Test
+
+```sh
+nsh test .                                          # 47 headless tests
+NSH_TSC=../node_modules/.bin/tsc nsh check .        # type check (TypeScript 7)
+```
+
+- `tests/store.test.tsx`: the data layer on a fake daemon and a manual clock: first page and scrolling back,
+  reconnect with backoff and catch-up after a gap, a message pushed twice, streaming pieces replaced by the final
+  message, a sent message settled by its echo, sending over HTTP while disconnected, task events, a refused token,
+  the memory search's debounce and filter.
+- `tests/app.test.tsx`: each screen on an in-memory daemon (`tests/fixtures/fakeDaemon.ts`): the conversation, task
+  lines and the question card, the browser block, the activity page's actions, memory, the 更多 menu, the phone
+  drawer. `tests/firstrun.test.tsx`: the real entry's first run with the network stubbed.
+- The other files test the kit's components.
+
+## Screens
+
+- **对话**: the history with day separators (今天, 昨天, then dates); older messages load when you scroll to the
+  top. Assistant text is streaming Markdown; errors are quiet rows of their own. A message shows at once and is
+  settled by the daemon's echo. Return sends, Shift+Return breaks the line. Each task that started within the shown
+  history is a status line at the time it was created, with an icon by state; opened, it shows the brief, the
+  questions and answers, and the result. A task waiting for an answer adds a question card: "回复" focuses the
+  composer, "其他做法" offers "停止任务". While a task or the user holds the browser, the browser block shows at the
+  end: who holds it, a full-window button, and "接管" / "完成，交还".
+- **活动**: 正在做 (running tasks, with 停止), 在留意 (triggers with their schedule in words, 立即运行, and 删除 after
+  a confirmation), 已完成 (newest first, 20 at a time). A row opens to its detail.
+- **记忆**: a search over earlier conversations (debounced; it takes seconds and says so), 长期笔记, 以前的摘要. A
+  result or a summary opens the raw messages behind it.
+- **Header**: "cutiepi", a status (the first that applies: 已断开，正在重连 / 你在操作浏览器 / 正在用浏览器 /
+  N 件事在等你 / 正在回复 / 空闲) and 更多 (整理上下文 after a confirmation, 连接设置).
+- On a narrow window (below 1024pt) there is no window chrome; the menu button opens the sidebar as a drawer.
+
+# The component kit
 
 ## Theme
 
@@ -71,7 +132,7 @@ use `self-center` in rows).
 
 ### Conversation
 
-**PromptBar** `variant?` (`rounded` `pill`), `tall?`, `labels?` (`placeholder`, `listening`, `sourcesHint`,
+**PromptBar** `variant?` (`rounded` `pill`), `tall?`, `hideAttach?`, `hideDictation?`, `focusKey?` (a change focuses the field), `labels?` (`placeholder`, `listening`, `sourcesHint`,
 `commandsHint`, `noMatches`, `connect`, `connected`), `value?` + `onChange?(text)` (own), `onSend?(text)`,
 `attachments?` + `onRemoveAttachment?(i)`, `onAttach?()`, `sources?: PromptSource[]` (`@` menu: `key name desc glyph?
 icon? attach? connect? connected?`), `commands?: PromptCommand[]` (`/` menu), `onConnect?(key)`, `models?:
@@ -94,15 +155,17 @@ and `working={false}` it is the shell's one-line status under a reply.
 **LoadingState** `label`, `variant?` (`drive` `dots` `orbit`), `elapsed?` (seconds; counts from mount when left out).
 `LoaderGrid` and `formatElapsed` are exported too.
 
-**Conversation** (the shell's thread) `Conversation` `composer?`, `narrow?`, children; `UserMessage` `text`;
-`AssistantMessage` children (16pt apart: text, status lines, cards); `AssistantText` `children` (string), `lead?`
-(muted); `DateSeparator` `label`. Each takes `narrow?` when inside a side panel.
+**Conversation** (the one thread) `Conversation` `composer?`, `narrow?`, `onReachTop?()` (load older turns; the
+reader's place is kept when they arrive), `bottomInset?`, children; it stays at the bottom while the reader is there.
+`UserMessage` `text`, `pending?`; `AssistantMessage` children (16pt apart); `AssistantText` `children`, `lead?`;
+`AssistantMarkdown` `markdown`, `streaming?`; `NoticeRow` `text`; `DateSeparator` `label`; `Turn` children.
 
 ### Work in progress
 
-**TaskRows** `rows: TaskRow[]` (`key label amount status step? details[]`, status `pending` `running` `failed`
-`done`), `variant?` (`capsules` `list`), `labels?` (`completed`, `failed`), `defaultOpen?` (keys), `onSelect?(key)`
-(row pressed), `onToggleRow?(key, open)`, `onRetry?(key)`, `class?`. Each header has `testID` `task-<key>`.
+**TaskRows** `rows: TaskRow[]` (`key label amount status step? details[] detailText? actions? pillLabel?`, status
+`pending` `running` `failed` `done` `scheduled` (a clock)), `variant?` (`capsules` `list`), `labels?` (`completed`,
+`failed`), `defaultOpen?` (keys), `onSelect?(key)` (row pressed), `onToggleRow?(key, open)`, `onRetry?(key)`,
+`noRetry?`, `onAction?(rowKey, actionKey)` (the buttons of an open row), `class?`. Each header has `testID` `task-<key>`.
 
 **ActivityList** `sections: { key, label, rows: TaskRow[] }[]` (empty sections are left out), `onSelect?`, `onRetry?`.
 
@@ -116,14 +179,15 @@ customPlaceholder sentMessage startOver reopen`), `onSubmit?(answers)` (each `{ 
 
 **RecommendationCard** `options: RecommendationOption[]` (`key`, `body` parts: string, `{ entity }`, `{ value, tone? }`
 or `{ strong }`, `short`, `signal` 0 to 3, `tone` `green` `orange` `neutral`, `label`, `cta`, `ctaVariant?`), `labels`
-(`title` required; `alternatives otherOptions accepted`), `onAccept?(key)`, `onSelect?(key)`.
+(`title` required; `alternatives otherOptions accepted`), `onAccept?(key)`, `onSelect?(key)`, `keepAction?` (the
+primary action keeps its label instead of turning into "accepted").
 
 **ContextCards** `chunks: { title, meta, body, source, badge, badgeClass }[]`, `header`, `count`,
-`onSourcePress?(chunk, i)`. Used for memory cards in the shell.
+`onSourcePress?(chunk, i)`, `wide?`. Used for memory, notes and summaries.
 
-**AgentScreen** children (the picture slot: an image or a live view from the host), `caption`, `aspect?`
-(2964 / 1856), `openLabel?`, `onOpen?()`, `control?: { owner: "agent" | "you", label, action, onToggle? }` (the bar
-above the picture: who has control, and Take over / Hand back).
+**AgentScreen** children (the picture slot: a live view from the host), `controlLabel` (who holds it), `action`
+(the pill: take over or hand back), `actionAccent?`, `onAction?()`, `expanded?`, `expandLabel`, `onExpand?()`,
+`caption?`, `aspect?` (16 / 9), `fill?` (the full-window view).
 
 ### Navigation and layout
 
@@ -135,12 +199,10 @@ label }[]` (a labelled, searchable group), `activeRow?`, `onPick?(id)`, `onFoote
 **SearchList** `items`, `labels` (`placeholder ariaLabel emptyTitle emptyHint`), `query?` + `onQueryChange?` (own),
 `onSelect?(item)`, `initialCount?` (5).
 
-**AppShell** `sidebar?`, `title` (the assistant's name), `status?`, `actions?: { key, glyph, label, active? }[]` +
-`onAction?(key)`, children (the main window), `panel?` (a SidePanel), `compact?` (default: window narrower than
-1024pt, which hides the sidebar and the panel), `class?`.
-
-**SidePanel** `title`, children, `width?` (360), `controls?` (back, forward, menu, close), `onBack?`, `onForward?`,
-`onMenu?`, `onClose?`, `padded?` (true: scrolls with 16pt padding).
+**AppShell** `sidebar?`, `title`, `status?`, `actions?: { key, glyph, label, active?, render? }[]` + `onAction?(key)`
+(`render` wraps the button's look in a menu's trigger), children (the main window), `compact?` (default: window
+narrower than 1024pt: no window chrome, the sidebar becomes a drawer opened by a menu button), `drawerOpen?` +
+`onDrawerOpenChange?`, `menuLabel?`, `class?`.
 
 **RecordsTable** `rows: { id name tags last strength website? }[]` (strength `strong` `weak` `veryweak` `none`),
 `tagColors?` (base CSS colour per tag), `labels?`, `selected?` + `onSelectionChange?` (own), `onRowPress?(id)`,
@@ -152,7 +214,5 @@ by the menus above.
 
 ## Gallery
 
-`Gallery.tsx` shows every component with sample content (sections 1 to 17) and three app shells built from them
-(18 to 20): the thread with the assistant's browser and who has control, the thread with a recommendation and the
-activity pane, and the thread with memory cards. The header switches the appearance (System, Light, Dark). Under each
-section, `event:` shows the last callback.
+`Gallery.tsx` (`nsh run Gallery.tsx`) shows every component with sample content (sections 1 to 17) and the app
+shell with the browser inline (18). Under each section, `event:` shows the last callback.
