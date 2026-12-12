@@ -21,6 +21,17 @@ export interface Config {
 	model: ModelConfig;
 	/** Append every outgoing model request to <dataDir>/logs/requests.jsonl. */
 	logRequests: boolean;
+	/** Directory background sessions work in. */
+	workspaceDir: string;
+	limits: {
+		/** Background sessions that may run at the same time. */
+		maxLiveSessions: number;
+		taskTimeoutMs: number;
+		/** How long a background session waits for an answer to a question. */
+		askTimeoutMs: number;
+		/** Input plus output tokens one task may spend. */
+		taskTokenBudget: number;
+	};
 }
 
 export class ConfigError extends Error {}
@@ -40,8 +51,9 @@ function integer(env: Record<string, string | undefined>, name: string, fallback
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+	const dataDir = resolve(env.CUTIEPI_DATA_DIR?.trim() || join(homedir(), ".cutiepi"));
 	return {
-		dataDir: resolve(env.CUTIEPI_DATA_DIR?.trim() || join(homedir(), ".cutiepi")),
+		dataDir,
 		host: env.CUTIEPI_HOST?.trim() || "127.0.0.1",
 		port: integer(env, "CUTIEPI_PORT", 4717),
 		model: {
@@ -52,6 +64,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 			maxTokens: integer(env, "CUTIEPI_MAX_TOKENS", 8192),
 		},
 		logRequests: env.CUTIEPI_LOG_REQUESTS === "1",
+		workspaceDir: resolve(env.CUTIEPI_WORKSPACE_DIR?.trim() || join(dataDir, "workspace")),
+		limits: {
+			maxLiveSessions: integer(env, "CUTIEPI_MAX_LIVE_SESSIONS", 4),
+			taskTimeoutMs: integer(env, "CUTIEPI_TASK_TIMEOUT_S", 1800) * 1000,
+			askTimeoutMs: integer(env, "CUTIEPI_ASK_TIMEOUT_S", 900) * 1000,
+			taskTokenBudget: integer(env, "CUTIEPI_TASK_TOKEN_BUDGET", 2_000_000),
+		},
 	};
 }
 
@@ -66,6 +85,9 @@ export function dataPaths(dataDir: string) {
 		frontCwd: join(dataDir, "front"),
 		logsDir: join(dataDir, "logs"),
 		stateFile: join(dataDir, "state.json"),
+		ledgerFile: join(dataDir, "ledger.json"),
+		/** Full results of delegated tasks, one file per task. */
+		resultsDir: join(dataDir, "results"),
 		channelTokenFile: join(dataDir, "channel-token"),
 	};
 }

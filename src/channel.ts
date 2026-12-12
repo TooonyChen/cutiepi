@@ -2,13 +2,29 @@
 // No Pi imports here.
 
 /** Sent by a client. */
-export type ClientMessage = { type: "user_message"; text: string };
+export type ClientMessage =
+	| { type: "user_message"; text: string }
+	/** Status view. The person reads the ledger; this never goes through a model. */
+	| { type: "list_tasks" }
+	/** The person stops a background task. Agents have no such power. */
+	| { type: "cancel_task"; taskId: string };
+
+/** A ledger entry as shown to the person. */
+export interface TaskView {
+	id: string;
+	status: "running" | "done" | "failed";
+	brief: string;
+	failure?: string;
+	tokens: number;
+}
 
 /** Sent by the daemon. */
 export type ServerMessage =
 	| { type: "ready"; sessionId: string }
 	| { type: "assistant_delta"; text: string }
 	| { type: "assistant_message"; text: string }
+	| { type: "tasks"; tasks: TaskView[] }
+	| { type: "notice"; text: string }
 	| { type: "error"; message: string };
 
 export interface UserChannel {
@@ -19,7 +35,8 @@ export interface UserChannel {
 }
 
 export interface UserChannelHandlers {
-	onUserMessage(text: string): void;
+	/** `respond` answers only the client that sent the message. */
+	onClientMessage(message: ClientMessage, respond: (message: ServerMessage) => void): void;
 	/** First message a client receives after connecting. */
 	greeting(): ServerMessage;
 }
@@ -32,7 +49,9 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
 		return undefined;
 	}
 	if (typeof parsed !== "object" || parsed === null) return undefined;
-	const { type, text } = parsed as Record<string, unknown>;
+	const { type, text, taskId } = parsed as Record<string, unknown>;
 	if (type === "user_message" && typeof text === "string" && text.trim() !== "") return { type, text };
+	if (type === "list_tasks") return { type };
+	if (type === "cancel_task" && typeof taskId === "string" && taskId !== "") return { type, taskId };
 	return undefined;
 }

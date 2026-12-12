@@ -200,9 +200,18 @@ Nothing in AGENTS.md was impossible. One section described a guarantee that Pi d
 2. "Front session stays thin." Add that the front session must be created with `noContextFiles: true` and an explicit tool selection. Otherwise it gets the `AGENTS.md` of whatever directory the daemon runs in, plus the four file and shell tools. Background sessions should keep context files, since those describe the project they are working in.
 3. "It uses a custom system prompt." Add that Pi appends `<model>` and `<cwd>` sections to a custom prompt. That looks harmless for the front session. If an exact prompt is ever needed, `before_agent_start` can force one.
 
+## Facts added while building M2
+
+Each is asserted by a test in `test/`, against the fake model.
+
+- A `tools` allowlist passed to `createAgentSession` applies to extension tools too. The front session is created with `tools: ["delegate", "reply", "tasks"]` and its requests declare exactly those three, although the same extension registers five.
+- A tool result with `terminate: true` ends the run. After `report` returns it, Pi makes no further model request for that session.
+- Tool calls issued in one model turn run concurrently. Two `delegate` calls in one turn both passed a check that sat in front of an `await`, which is why the cap on live sessions reserves its slot before awaiting.
+- A custom message sent to an idle session without `triggerTurn` is written to the transcript and shows up in the next request, ahead of the next user message. The daemon uses this to report tasks that were interrupted by a restart without waking the front session.
+
 ## Still unverified
 
 - Behaviour of a real model beyond the single run above, and with any model other than `group/hermes-optimised`.
-- `steer` versus `followUp` while tool calls are running.
+- `steer` versus `followUp` while tool calls are running, measured in isolation. The M2 tests exercise both but do not pin down the ordering.
 - Whether Pi's mid-conversation system messages (`supportsMidConvoSystemMessages` in `docs/models-configuration.md`) could carry peer messages for models that accept them. This is model dependent and was not tried.
 - Session persistence and restore, which is M1's subject.

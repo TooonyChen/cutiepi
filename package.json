@@ -12,7 +12,8 @@
     "spike:real": "bun run spike/real-model.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.10.0"
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "typebox": "1.3.27"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",

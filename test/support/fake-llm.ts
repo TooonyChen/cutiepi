@@ -1,6 +1,6 @@
 // Test support. A fake model server that speaks two wire protocols
 // (OpenAI chat completions and Anthropic messages), records every request
-// body it receives, and streams back a canned reply.
+// body it receives, and streams back a canned or scripted reply.
 
 export type WireApi = "openai" | "anthropic";
 
@@ -11,25 +11,56 @@ export interface RecordedRequest {
 	body: Record<string, unknown>;
 }
 
+/** What the fake model answers. Tool calls are only supported on the OpenAI wire. */
+export interface FakeReply {
+	text?: string;
+	toolCalls?: Array<{ name: string; args: Record<string, unknown> }>;
+	usage?: { input: number; output: number };
+	/** Wait this long before answering. */
+	delayMs?: number;
+	/** Never answer. The request stays open until the client gives up or the server stops. */
+	hang?: boolean;
+}
+
+export type Responder = (request: RecordedRequest) => FakeReply | undefined;
+
 export interface FakeLlm {
 	url: string;
 	requests: RecordedRequest[];
 	/** Delay before the reply is streamed, to keep a session busy on purpose. */
 	setDelayMs(ms: number): void;
+	/** Decides the reply per request. Returning undefined falls back to "fake reply #N". */
+	setResponder(responder: Responder | undefined): void;
 	stop(): Promise<void>;
 }
 
 const sse = (event: string | undefined, data: unknown): string =>
 	`${event ? `event: ${event}\n` : ""}data: ${typeof data === "string" ? data : JSON.stringify(data)}\n\n`;
 
-function openAiStream(model: string, text: string): string {
+function openAiStream(model: string, seq: number, reply: FakeReply): string {
 	const base = { id: "chatcmpl-fake", object: "chat.completion.chunk", created: 0, model };
+	const toolCalls = reply.toolCalls?.map((call, index) => ({
+		index,
+		id: `call_${seq}_${index}`,
+		type: "function",
+		function: { name: call.name, arguments: JSON.stringify(call.args) },
+	}));
+	const usage = reply.usage ?? { input: 10, output: 5 };
 	return [
-		sse(undefined, { ...base, choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] }),
 		sse(undefined, {
 			...base,
-			choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-			usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+			choices: [
+				{
+					index: 0,
+					delta: { role: "assistant", content: reply.text ?? null, ...(toolCalls ? { tool_calls: toolCalls } : {}) },
+					finish_reason: null,
+				},
+			],
+		}),
+		sse(undefined, {
+			...base,
+			choices: [{ index: 0, delta: {}, finish_reason: toolCalls ? "tool_calls" : "stop" }],
+			usage: { prompt_tokens: usage.input, completion_tokens: usage.output, total_tokens: usage.input + usage.output },
 		}),
 		sse(undefined, "[DONE]"),
 	].join("");
@@ -64,11 +95,14 @@ function anthropicStream(model: string, text: string): string {
 
 export function startFakeLlm(): FakeLlm {
 	const requests: RecordedRequest[] = [];
+	const hanging = new Set<() => void>();
 	let delayMs = 0;
+	let responder: Responder | undefined;
 
 	const server = Bun.serve({
 		port: 0,
 		hostname: "127.0.0.1",
+		idleTimeout: 0,
 		async fetch(req) {
 			const path = new URL(req.url).pathname;
 			if (req.method !== "POST") return new Response("not found", { status: 404 });
@@ -81,14 +115,23 @@ export function startFakeLlm(): FakeLlm {
 
 			const body = (await req.json()) as Record<string, unknown>;
 			const seq = requests.length + 1;
-			requests.push({ seq, api, path, body });
+			const recorded: RecordedRequest = { seq, api, path, body };
+			requests.push(recorded);
 			if (delayMs > 0) await Bun.sleep(delayMs);
 
+			const reply = responder?.(recorded) ?? { text: `fake reply #${seq}` };
+			if (reply.delayMs) await Bun.sleep(reply.delayMs);
+			if (reply.hang) {
+				await new Promise<void>((resolve) => {
+					hanging.add(resolve);
+					req.signal.addEventListener("abort", () => resolve(), { once: true });
+				});
+				return new Response("gone", { status: 499 });
+			}
+
 			const model = typeof body.model === "string" ? body.model : "fake";
-			const text = `fake reply #${seq}`;
-			return new Response(api === "openai" ? openAiStream(model, text) : anthropicStream(model, text), {
-				headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
-			});
+			const stream = api === "openai" ? openAiStream(model, seq, reply) : anthropicStream(model, reply.text ?? "");
+			return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
 		},
 	});
 
@@ -98,6 +141,52 @@ export function startFakeLlm(): FakeLlm {
 		setDelayMs(ms) {
 			delayMs = ms;
 		},
-		stop: () => server.stop(true),
+		setResponder(next) {
+			responder = next;
+		},
+		async stop() {
+			for (const release of hanging) release();
+			await server.stop(true);
+		},
 	};
+}
+
+// ---------- helpers for reading a recorded OpenAI request ----------
+
+interface WireMessage {
+	role: string;
+	content: string | Array<{ text?: string }> | null;
+	tool_calls?: Array<{ function: { name: string; arguments: string } }>;
+}
+
+function textOf(message: WireMessage | undefined): string {
+	if (!message?.content) return "";
+	return typeof message.content === "string" ? message.content : message.content.map((b) => b.text ?? "").join("");
+}
+
+export function wireMessages(request: RecordedRequest): WireMessage[] {
+	return (request.body.messages ?? []) as WireMessage[];
+}
+
+export function systemPromptOf(request: RecordedRequest): string {
+	return textOf(wireMessages(request).find((m) => m.role === "system" || m.role === "developer"));
+}
+
+/** The last message of the request: its role and text. */
+export function lastMessageOf(request: RecordedRequest): { role: string; text: string } {
+	const messages = wireMessages(request);
+	const last = messages[messages.length - 1];
+	return { role: last?.role ?? "", text: textOf(last) };
+}
+
+/** The non-system messages as [role, text] pairs. */
+export function conversationOf(request: RecordedRequest): Array<[string, string]> {
+	return wireMessages(request)
+		.filter((m) => m.role !== "system" && m.role !== "developer")
+		.map((m) => [m.role, textOf(m)]);
+}
+
+export function toolNamesOf(request: RecordedRequest): string[] {
+	const tools = (request.body.tools ?? []) as Array<{ function?: { name?: string } }>;
+	return tools.map((t) => t.function?.name ?? "?");
 }

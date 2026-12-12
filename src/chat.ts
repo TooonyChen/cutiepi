@@ -1,4 +1,8 @@
 // Minimal terminal client for the user channel. Run: bun run chat
+// Besides plain messages it understands two commands, which read and act on
+// the ledger directly and never go through a model:
+//   /tasks        list background tasks
+//   /kill <id>    stop a running background task
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -24,8 +28,15 @@ let streaming = false;
 /** Lines typed before the daemon said it is ready. */
 let pending: string[] | undefined = [];
 
-function sendUserMessage(text: string): void {
-	ws.send(JSON.stringify({ type: "user_message", text } satisfies ClientMessage));
+function sendLine(text: string): void {
+	const kill = text.match(/^\/kill\s+(\S+)$/);
+	const message: ClientMessage =
+		text === "/tasks"
+			? { type: "list_tasks" }
+			: kill?.[1]
+				? { type: "cancel_task", taskId: kill[1] }
+				: { type: "user_message", text };
+	ws.send(JSON.stringify(message));
 }
 
 ws.addEventListener("message", (event) => {
@@ -33,7 +44,7 @@ ws.addEventListener("message", (event) => {
 	switch (message.type) {
 		case "ready":
 			console.log(`connected to front session ${message.sessionId}`);
-			for (const text of pending ?? []) sendUserMessage(text);
+			for (const text of pending ?? []) sendLine(text);
 			pending = undefined;
 			rl.prompt();
 			break;
@@ -46,6 +57,18 @@ ws.addEventListener("message", (event) => {
 			if (!streaming) process.stdout.write(`\ncutiepi> ${message.text}`);
 			streaming = false;
 			process.stdout.write("\n");
+			rl.prompt();
+			break;
+		case "tasks":
+			if (message.tasks.length === 0) console.log("\nno tasks yet");
+			for (const task of message.tasks) {
+				const failure = task.failure ? ` (${task.failure})` : "";
+				console.log(`\n${task.id} [${task.status}]${failure} ${task.tokens} tokens: ${task.brief.slice(0, 100).replace(/\s+/g, " ")}`);
+			}
+			rl.prompt();
+			break;
+		case "notice":
+			console.log(`\n${message.text}`);
 			rl.prompt();
 			break;
 		case "error":
@@ -68,6 +91,6 @@ rl.on("line", (line) => {
 	const text = line.trim();
 	if (!text) rl.prompt();
 	else if (pending) pending.push(text);
-	else sendUserMessage(text);
+	else sendLine(text);
 });
 rl.on("close", () => ws.close());

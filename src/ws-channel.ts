@@ -55,7 +55,7 @@ export function startWsChannel(
 					ws.send(JSON.stringify({ type: "error", message: "unrecognised message" } satisfies ServerMessage));
 					return;
 				}
-				handlers.onUserMessage(message.text);
+				handlers.onClientMessage(message, (response) => ws.send(JSON.stringify(response)));
 			},
 			close(ws) {
 				clients.delete(ws);

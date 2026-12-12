@@ -17,7 +17,9 @@ export interface SessionSpec {
 	cwd: string;
 	/** Replaces Pi's default coding prompt when set. */
 	systemPrompt?: string;
-	/** Tool names to enable. An empty list enables none. Omit for Pi's defaults. */
+	/** Added after Pi's default coding prompt. Ignored when systemPrompt is set. */
+	appendSystemPrompt?: string;
+	/** Tool names to enable, extension tools included. An empty list enables none. Omit for everything. */
 	tools?: string[];
 	/** Whether Pi injects AGENTS.md files found from cwd upward. */
 	contextFiles: boolean;
@@ -36,7 +38,7 @@ export async function createSession(deps: SessionFactoryDeps, spec: SessionSpec)
 	mkdirSync(spec.cwd, { recursive: true });
 	mkdirSync(deps.sessionsDir, { recursive: true });
 
-	const systemPrompt = spec.systemPrompt;
+	const { systemPrompt, appendSystemPrompt } = spec;
 	const resourceLoader = new DefaultResourceLoader({
 		cwd: spec.cwd,
 		agentDir: deps.piAgentDir,
@@ -45,9 +47,11 @@ export async function createSession(deps: SessionFactoryDeps, spec: SessionSpec)
 		noPromptTemplates: true,
 		noThemes: true,
 		extensionFactories: spec.extensions ?? [],
-		...(systemPrompt === undefined
-			? {}
-			: { systemPromptOverride: () => systemPrompt, appendSystemPromptOverride: () => [] }),
+		...(systemPrompt !== undefined
+			? { systemPromptOverride: () => systemPrompt, appendSystemPromptOverride: () => [] }
+			: appendSystemPrompt !== undefined
+				? { appendSystemPromptOverride: (base: string[]) => [...base, appendSystemPrompt] }
+				: {}),
 	});
 	await resourceLoader.reload();
 
