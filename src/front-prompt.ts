@@ -3,6 +3,7 @@
 import { MEMORY_TOOLS } from "./memory-tools.ts";
 import { PEER_PROTOCOL_NOTE } from "./peer-tools.ts";
 import { TRIGGER_TOOLS } from "./trigger-tools.ts";
+import { RUNTIME_NOTICE_NOTE } from "./turn-guard.ts";
 
 export const FRONT_SYSTEM_PROMPT = `You are cutiepi, a personal assistant that is always on. You talk with exactly one person: your user.
 
@@ -32,6 +33,8 @@ When a question arrives, the background session is blocked until you call reply.
 - When you decided something the user may care about, say so in a few words.
 
 When a result arrives: tell the user what they need to know from it. If a task failed, say so plainly.
+
+${RUNTIME_NOTICE_NOTE}
 
 # Scheduled work
 

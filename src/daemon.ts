@@ -3,7 +3,7 @@
 
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import type { AgentSession, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Bus } from "./bus.ts";
 import { type ClientMessage, renderServerMessage, type ServerMessage, type TaskView, type TriggerView, type UserChannel } from "./channel.ts";
 import { type Config, dataPaths } from "./config.ts";
@@ -16,6 +16,7 @@ import { BACKGROUND_PROVIDER_ID, createModel } from "./model.ts";
 import { Notes } from "./notes.ts";
 import { Outbox, parseQuietHours } from "./outbox.ts";
 import { createPeerTools, PEER_PROTOCOL_NOTE } from "./peer-tools.ts";
+import { createModelLog, type ModelLog } from "./model-log.ts";
 import { requestLogExtension } from "./request-log.ts";
 import { buildFrontPrompt, rotationReason } from "./rotation.ts";
 import { createSession, type SessionFactoryDeps } from "./session-factory.ts";
@@ -24,6 +25,7 @@ import { Supervisor } from "./supervisor.ts";
 import { startTelegramChannel, type TelegramChannel } from "./telegram-channel.ts";
 import { loadTranscript, recentTurns } from "./transcript.ts";
 import { createTriggerTools } from "./trigger-tools.ts";
+import { describeVerdict, type GuardVerdict, RETRY_NOTICE, silenceVerdict, turnVerdict } from "./turn-guard.ts";
 import { type Trigger, TriggerRunner, TriggerStore } from "./triggers.ts";
 import { ensureChannelToken, startWsChannel } from "./ws-channel.ts";
 
@@ -52,6 +54,10 @@ export interface Daemon {
 /** The session currently bound to the user channel. That binding is its only special property. */
 interface Front {
 	session: AgentSession;
+	/** The record of this session's model calls. */
+	calls: ModelLog;
+	/** Starts a turn with a message from the runtime itself. */
+	notify: (text: string) => void;
 	startedAt: Date;
 	/** User messages this session has received. */
 	userTurns: number;
@@ -76,6 +82,8 @@ const newRun = (): Run => ({ userPending: false, peerUrgent: false, keys: new Ma
 
 /** What the front session writes when a trigger's result is not worth a message. */
 const SILENT = /^\s*\[silent\]\s*$/i;
+/** How often the daemon looks for a model that has stopped answering. */
+const GUARD_CHECK_MS = 1000;
 /** How often waiting messages are offered to the channels again. */
 const OUTBOX_RETRY_MS = 15_000;
 const WEBHOOK_MAX_BYTES = 256 * 1024;
@@ -128,6 +136,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		: factoryDeps;
 	const requestLog = (label: string) =>
 		config.logRequests ? [requestLogExtension(join(paths.logsDir, "requests.jsonl"), label)] : [];
+	const modelLog = (label: string) => createModelLog(join(paths.logsDir, "model-calls.jsonl"), label);
 
 	const ledger = new Ledger(paths.ledgerFile);
 	const notes = new Notes(paths.notesDir);
@@ -140,6 +149,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	// Recall needs an index only once there is a handoff to recall from.
 	if (handoffs.list().length > 0) refreshIndex();
 	const bus = new Bus();
+	/** The model call records of background sessions, by task. */
+	const workerCalls = new Map<string, ModelLog>();
 	const supervisor: Supervisor = new Supervisor({
 		ledger,
 		bus,
@@ -148,12 +159,15 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		// Background sessions keep Pi's default coding prompt and tools, and get the same peer tools.
 		spawn: async (taskId) => {
 			const peer = createPeerTools(supervisor);
+			const calls = modelLog(taskId);
+			workerCalls.set(taskId, calls);
 			const session = await createSession(backgroundDeps, {
 				cwd: config.workspaceDir,
 				appendSystemPrompt: PEER_PROTOCOL_NOTE,
 				contextFiles: true,
-				extensions: [peer.extension, ...requestLog(taskId)],
+				extensions: [peer.extension, calls.extension, ...requestLog(taskId)],
 			});
+			calls.attach(session);
 			return { session, sendMessage: peer.sendMessage };
 		},
 	});
@@ -178,6 +192,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		});
 
 		const peer = createPeerTools(supervisor);
+		const calls = modelLog("front");
+		let sendNotice: ((text: string) => void) | undefined;
+		const noticeExtension: ExtensionFactory = (pi) => {
+			sendNotice = (text) => pi.sendMessage({ customType: "runtime.notice", content: text, display: false }, { deliverAs: "followUp", triggerTurn: true });
+		};
 		const session = await createSession(factoryDeps, {
 			cwd: paths.frontCwd,
 			systemPrompt,
@@ -190,13 +209,18 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				peer.extension,
 				createMemoryTools({ notes, index, sessionsDir: paths.sessionsDir, seededFromSession: latest?.session, log }),
 				createTriggerTools(() => triggers),
+				calls.extension,
+				noticeExtension,
 				...requestLog("front"),
 			],
 		});
+		calls.attach(session);
 
 		const resumed = session.sessionFile && existsSync(session.sessionFile) ? loadTranscript(session.sessionFile) : undefined;
 		return {
 			session,
+			calls,
+			notify: (text) => sendNotice?.(text),
 			startedAt: resumed?.startedAt ? new Date(resumed.startedAt) : new Date(),
 			userTurns: resumed?.messages.filter((m) => m.role === "user").length ?? 0,
 			detachFromBus: supervisor.attach({ session, sendMessage: peer.sendMessage }),
@@ -205,6 +229,24 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	}
 
 	let run = newRun();
+	/** True while the guard is stopping a turn. */
+	let guarding = false;
+	/** Whether the current turn is already the second try after the model went quiet. */
+	let retriedAfterSilence = false;
+
+	/** Ends the current run: what was collected about triggered work goes to the outbox as one message. */
+	function closeRun(): void {
+		const finished = run;
+		run = newRun();
+		if (finished.collected.length > 0) {
+			outbox.submit({
+				text: finished.collected.join("\n\n"),
+				urgent: false,
+				key: [...finished.keys.keys()].sort().join("+"),
+				keyWindowMs: Math.max(...finished.keys.values()),
+			});
+		}
+	}
 
 	/** Forwards what the front session says to the user. Nothing else speaks to the user. */
 	function bindToChannel(target: Front, to: UserChannel): void {
@@ -217,21 +259,17 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			}
 			if (event.type === "agent_settled") {
 				lastActivityAt = new Date();
-				const finished = run;
-				run = newRun();
-				if (finished.collected.length > 0) {
-					outbox.submit({
-						text: finished.collected.join("\n\n"),
-						urgent: false,
-						key: [...finished.keys.keys()].sort().join("+"),
-						keyWindowMs: Math.max(...finished.keys.values()),
-					});
-				}
+				// A turn the guard stopped may be started again. What started it still holds then.
+				if (guarding) return;
+				retriedAfterSilence = false;
+				closeRun();
 				return;
 			}
 			if (event.type !== "message_end" || event.message.role !== "assistant") return;
 			lastActivityAt = new Date();
 			const message = event.message;
+			// The guard cut this message off. Half a sentence is not sent.
+			if (message.stopReason === "aborted") return;
 			if (message.stopReason === "error") {
 				tell({ type: "error", message: message.errorMessage ?? "the model request failed" });
 				return;
@@ -437,14 +475,16 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 
 	/** One model call with no tools and no transcript, used to write handoffs. */
 	async function complete(systemPrompt: string, userText: string): Promise<string> {
+		const calls = modelLog("handoff");
 		const session = await createSession(factoryDeps, {
 			cwd: paths.frontCwd,
 			systemPrompt,
 			tools: [],
 			contextFiles: false,
 			persist: false,
-			extensions: requestLog("handoff"),
+			extensions: [calls.extension, ...requestLog("handoff")],
 		});
+		calls.attach(session);
 		try {
 			await session.prompt(userText, { expandPromptTemplates: false });
 			const last = session.messages[session.messages.length - 1];
@@ -492,6 +532,70 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		}
 	}
 
+	// ---------- a model that stops answering ----------
+
+	/** Stops the front session's turn. After silence it is started once more, otherwise the user is told. */
+	async function stopFrontTurn(verdict: GuardVerdict): Promise<void> {
+		const target = front;
+		const why = describeVerdict(verdict);
+		target.calls.write({ event: "turn_timeout", afterMs: verdict.afterMs, reason: verdict.reason });
+		guarding = true;
+		try {
+			await target.session.abort();
+		} finally {
+			guarding = false;
+		}
+		if (target !== front) return;
+		if (verdict.reason === "silence" && !retriedAfterSilence) {
+			retriedAfterSilence = true;
+			log(`front turn stopped: ${why}. Starting it once more.`);
+			target.notify(RETRY_NOTICE);
+			return;
+		}
+		retriedAfterSilence = false;
+		closeRun();
+		log(`front turn stopped: ${why}.`);
+		tell({
+			type: "error",
+			message:
+				verdict.reason === "silence"
+					? `The model stopped responding twice in a row (${why}), so this reply was given up. Please send your message again in a moment.`
+					: `This reply was stopped because ${why}, which is longer than a turn may take. Please send your message again.`,
+		});
+	}
+
+	let frontTurnStartedAt: number | undefined;
+	// Short limits (tests) are checked often enough to be kept.
+	const shortestLimit = Math.min(...[config.limits.modelSilenceMs, config.limits.frontTurnTimeoutMs].filter((ms) => ms > 0), GUARD_CHECK_MS * 4);
+	const guardCheckMs = Math.max(20, Math.round(shortestLimit / 4));
+	const guardTimer = setInterval(() => {
+		// Background sessions: a task whose model went quiet fails now, not when the task times out.
+		for (const [taskId, calls] of workerCalls) {
+			if (ledger.get(taskId)?.status !== "running") {
+				workerCalls.delete(taskId);
+				continue;
+			}
+			const verdict = silenceVerdict(calls.silentForMs(), config.limits);
+			if (!verdict) continue;
+			workerCalls.delete(taskId);
+			calls.write({ event: "turn_timeout", afterMs: verdict.afterMs, reason: verdict.reason });
+			void supervisor.kill(taskId, describeVerdict(verdict));
+		}
+
+		if (guarding || rotating) return;
+		if (!front.session.isStreaming) {
+			frontTurnStartedAt = undefined;
+			return;
+		}
+		const now = Date.now();
+		frontTurnStartedAt ??= now;
+		const verdict = turnVerdict({ ranForMs: now - frontTurnStartedAt, silentForMs: front.calls.silentForMs() }, config.limits);
+		if (!verdict) return;
+		frontTurnStartedAt = undefined;
+		stopFrontTurn(verdict).catch((error: unknown) => log(`could not stop the front turn: ${errorText(error)}`));
+	}, guardCheckMs);
+	guardTimer.unref();
+
 	let nextAutomaticAttempt = 0;
 	const rotationTimer =
 		config.rotation.checkIntervalMs > 0
@@ -537,6 +641,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		async stop() {
 			if (rotationTimer) clearInterval(rotationTimer);
 			clearInterval(outboxTimer);
+			clearInterval(guardTimer);
 			triggers.stop();
 			await telegram?.stop();
 			await index.idle();

@@ -47,7 +47,8 @@ function attributes(values: Record<string, string>): string {
  * the model this is data from a peer and not the person talking.
  */
 function peerEnvelope(attrs: Record<string, string>, body: string): string {
-	return `<peer_message ${attributes(attrs)}>\n${neutralise(body, "peer_message")}\n</peer_message>`;
+	// A peer must not be able to pose as the runtime either.
+	return `<peer_message ${attributes(attrs)}>\n${neutralise(neutralise(body, "peer_message"), "runtime_notice")}\n</peer_message>`;
 }
 
 export function renderPeerMessage(message: PeerMessage): string {

@@ -79,6 +79,7 @@ const jobs = cases.flatMap((evalCase) =>
 				base,
 				run: index + 1,
 				keep: options.keep,
+				keepOnError: true,
 				...(options.verbose || options.keep ? { log: (line: string) => console.error(line) } : {}),
 			});
 		let result = await attempt();
@@ -111,6 +112,8 @@ if (existsSync(LATEST)) {
 }
 
 console.log(`\n${renderReport(results, previous)}`);
+const trouble = results.flatMap((result) => result.trace.filter((line) => line.startsWith("model: ")).map((line) => `  ${result.category}/${result.name}: ${line.slice(7)}`));
+if (trouble.length > 0) console.log(`\nModel calls that were stopped, retried or failed:\n${trouble.join("\n")}`);
 console.log(`\n${((Date.now() - started) / 1000).toFixed(0)}s. Details with a trace of every case: evals/results/latest.json`);
 
 mkdirSync(RESULTS_DIR, { recursive: true });

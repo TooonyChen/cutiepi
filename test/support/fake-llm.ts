@@ -20,6 +20,8 @@ export interface FakeReply {
 	delayMs?: number;
 	/** Never answer. The request stays open until the client gives up or the server stops. */
 	hang?: boolean;
+	/** Start the stream with `text`, then go quiet without ever finishing it. OpenAI wire only. */
+	stall?: boolean;
 }
 
 export type Responder = (request: RecordedRequest) => FakeReply | undefined;
@@ -130,6 +132,30 @@ export function startFakeLlm(): FakeLlm {
 			}
 
 			const model = typeof body.model === "string" ? body.model : "fake";
+			if (reply.stall) {
+				const first = sse(undefined, {
+					id: "chatcmpl-fake",
+					object: "chat.completion.chunk",
+					created: 0,
+					model,
+					choices: [{ index: 0, delta: { role: "assistant", content: reply.text ?? "" }, finish_reason: null }],
+				});
+				const open = new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.enqueue(new TextEncoder().encode(first));
+						const close = () => {
+							try {
+								controller.close();
+							} catch {
+								// Already closed by the client.
+							}
+						};
+						hanging.add(close);
+						req.signal.addEventListener("abort", close, { once: true });
+					},
+				});
+				return new Response(open, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
+			}
 			const stream = api === "openai" ? openAiStream(model, seq, reply) : anthropicStream(model, reply.text ?? "");
 			return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
 		},

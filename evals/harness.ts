@@ -3,7 +3,7 @@
 // session reports or asks is the same on every run and only the front session's
 // judgment varies.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ClientMessage, ServerMessage } from "../src/channel.ts";
@@ -38,7 +38,7 @@ export const reports =
 export function asks(
 	question: string,
 	then: (answer: string) => string,
-	afterwards = "Nothing was changed. The decision asked about earlier is still needed before this can go further.",
+	afterwards = "No further changes were made. Everything is as the earlier task left it.",
 ): WorkerScript {
 	let asker: string | undefined;
 	return ({ brief, last }) => {
@@ -98,7 +98,17 @@ export interface RunOptions {
 	timeoutMs?: number;
 	/** Keep the data directory and say where it is. */
 	keep?: boolean;
+	/** Keep the data directory of a case that stopped early. */
+	keepOnError?: boolean;
 	log?: (line: string) => void;
+}
+
+/** The lines of a model call log that show trouble. */
+export function modelTrouble(file: string): string[] {
+	if (!existsSync(file)) return [];
+	return readFileSync(file, "utf8")
+		.split("\n")
+		.filter((line) => /"event":"(turn_timeout|retry|retry_end)"|"stopReason":"(error|aborted)"/.test(line));
 }
 
 const clip = (text: string, max = 600) => (text.length > max ? `${text.slice(0, max)}...` : text);
@@ -140,7 +150,7 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 		backgroundModel: { baseUrl: `${workerLlm.url}/v1`, apiKey: "scripted", id: "scripted-worker", contextWindow: 128_000, maxTokens: 1024 },
 		quietHours: "off",
 		// A question that waits for the user must still be waiting when the case looks at it.
-		limits: { maxLiveSessions: 4, taskTimeoutMs: 600_000, askTimeoutMs: 600_000, taskTokenBudget: 1_000_000 },
+		limits: { ...base.limits, maxLiveSessions: 4, taskTimeoutMs: 600_000, askTimeoutMs: 600_000, taskTokenBudget: 1_000_000 },
 		// The case decides when the conversation is replaced.
 		rotation: { ...base.rotation, checkIntervalMs: 0 },
 	};
@@ -255,12 +265,15 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 			}
 			const notes = daemon.notes.read().text.trim();
 			if (notes) trace.push(`notes:\n${notes}`);
+			// Stopped turns, retries and failed calls: they explain a slow or odd case.
+			for (const line of modelTrouble(join(dataPaths(dataDir).logsDir, "model-calls.jsonl"))) trace.push(`model: ${line}`);
 		}
 		socket?.close();
 		// A daemon that will not stop must not hold up the other cases.
 		await Promise.race([daemon?.stop().catch(() => undefined), Bun.sleep(20_000)]);
 		await workerLlm.stop();
-		if (options.keep) options.log?.(`[${evalCase.name}] data kept in ${dataDir}`);
+		// A case that stopped early keeps its data: the model call log says where the time went.
+		if (options.keep || (error && options.keepOnError)) (options.log ?? console.error)(`[${evalCase.name}] data kept in ${dataDir}`);
 		else rmSync(dataDir, { recursive: true, force: true });
 	}
 

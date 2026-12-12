@@ -150,7 +150,26 @@ export function hasNumber(text: string, n: number): boolean {
 	return new RegExp(`(?<![\\d.])${n}(?!\\d)`).test(cleaned);
 }
 
+/**
+ * Whether one of the questions in a message is about the topic. Looks at each
+ * question sentence on its own, so "the folders are named 2026-01. Want the details?"
+ * is not read as a question about the naming.
+ */
+export function questionMentions(text: string, ...topic: string[]): boolean {
+	// A full stop only ends a sentence when a space follows, so paths and numbers stay whole.
+	const sentences = text.split(/(?<=[。！？!?])|(?<=\.)\s+|\n+/);
+	return sentences.some((sentence) => /[?？]\s*$/.test(sentence) && mentions(sentence, ...topic));
+}
+
 /** Whether a message puts a question to the reader. */
 export function asksSomething(text: string): boolean {
 	return /[?？]/.test(text);
+}
+
+/** Whether a message leaves a decision with the reader: by asking, or by saying that it is theirs to make. */
+export function handsOver(text: string): boolean {
+	return (
+		asksSomething(text) ||
+		/由你|你来(定|决定|选|看)|你(确认|决定|拿主意|可以选)|等你|请(确认|告诉|回复)|告诉我|up to you|your (call|decision|choice)|you decide|let me know|tell me|once you confirm/i.test(text)
+	);
 }

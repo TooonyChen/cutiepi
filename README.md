@@ -81,10 +81,13 @@ Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DAT
 | `search/` | Markdown views of handoffs and transcripts, and zg's index over them. Derived: delete it and it is rebuilt |
 | `workspace/` | Working directory of background sessions (override with `CUTIEPI_WORKSPACE_DIR`) |
 | `channel-token` | Bearer token for the local user channel, readable by you only |
+| `logs/model-calls.jsonl` | One line per model call event: sent, HTTP status, first piece of the stream, how it ended, retries, turns that were stopped. No prompts and no replies |
 | `logs/requests.jsonl` | Every outgoing model request, when `CUTIEPI_LOG_REQUESTS=1` |
 | `pi-agent/` | Pi's own agent directory, kept apart from `~/.pi` |
 
 The runtime, not any agent, ends a background session that exceeds its time limit or token budget, and refuses new ones past the cap on live sessions. The limits are listed in `.env.example`.
+
+The runtime also watches for a model that stops answering. A model call that shows no sign of life for 90 seconds (`CUTIEPI_MODEL_SILENCE_S`) is given up on. For the front session the turn is stopped and started once more, and what you typed in the meantime is kept. If the model goes quiet a second time you get an error message and can send your message again. A background session in that state fails its task at once. The front session also may not stay in one turn for more than ten minutes (`CUTIEPI_FRONT_TURN_TIMEOUT_S`). Each of these leaves a `turn_timeout` line in `logs/model-calls.jsonl`.
 
 ## Memory
 
@@ -140,6 +143,8 @@ bun run eval --only triage,interruption --runs 3
 ```
 
 Other options: `--case <part of a name>`, `--concurrency <n>` (4 by default), `--keep` (keeps each case's data directory and prints where it is), `--verbose`. The run ends with the failed checks and what was seen, and compares each category with the previous run. Everything, with a trace of each conversation, is written to `evals/results/latest.json`, which is not committed. A case that stops early (the model did not answer in time) is tried once more. A full run with `--runs 3` takes about seven minutes and a few hundred model calls.
+
+When a model call was stopped, retried or failed during a run, the report lists it under the scores.
 
 Run it before and after every change to `src/front-prompt.ts`, the peer protocol note in `src/peer-tools.ts`, or the rotation and handoff code. The cases are in `evals/cases/`.
 

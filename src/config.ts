@@ -45,6 +45,10 @@ export interface Config {
 		askTimeoutMs: number;
 		/** Input plus output tokens one task may spend. */
 		taskTokenBudget: number;
+		/** A model call that shows no sign of life for this long is given up on. 0 turns the check off. */
+		modelSilenceMs: number;
+		/** The front session may not stay in one turn longer than this. 0 turns the check off. */
+		frontTurnTimeoutMs: number;
 	};
 	rotation: {
 		/** Rotate the front session once its context holds this many tokens. */
@@ -148,6 +152,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 			taskTimeoutMs: integer(env, "CUTIEPI_TASK_TIMEOUT_S", 1800) * 1000,
 			askTimeoutMs: integer(env, "CUTIEPI_ASK_TIMEOUT_S", 900) * 1000,
 			taskTokenBudget: integer(env, "CUTIEPI_TASK_TOKEN_BUDGET", 2_000_000),
+			modelSilenceMs: integer(env, "CUTIEPI_MODEL_SILENCE_S", 90, 0) * 1000,
+			frontTurnTimeoutMs: integer(env, "CUTIEPI_FRONT_TURN_TIMEOUT_S", 600, 0) * 1000,
 		},
 		...backgroundModel(env, contextWindow),
 		searchModel: searchModel(env),
