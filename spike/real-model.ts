@@ -17,7 +17,7 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { startFakeLlm } from "./fake-llm.ts";
+import { startFakeLlm } from "../test/support/fake-llm.ts";
 
 const selfTest = process.argv.includes("--self-test");
 const fake = selfTest ? startFakeLlm() : undefined;

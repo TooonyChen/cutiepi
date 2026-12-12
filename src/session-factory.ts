@@ -1,0 +1,73 @@
+// The one place that creates Pi sessions. Front and background sessions come
+// from the same function and differ only in the spec they are given.
+
+import { existsSync, mkdirSync } from "node:fs";
+import {
+	type AgentSession,
+	createAgentSession,
+	DefaultResourceLoader,
+	type ExtensionFactory,
+	SessionManager,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
+import type { ModelHandle } from "./model.ts";
+
+export interface SessionSpec {
+	/** Working directory: where context files are looked up and where file tools operate. */
+	cwd: string;
+	/** Replaces Pi's default coding prompt when set. */
+	systemPrompt?: string;
+	/** Tool names to enable. An empty list enables none. Omit for Pi's defaults. */
+	tools?: string[];
+	/** Whether Pi injects AGENTS.md files found from cwd upward. */
+	contextFiles: boolean;
+	/** Existing transcript to continue. A new one is created when missing. */
+	resumeFile?: string;
+	extensions?: ExtensionFactory[];
+}
+
+export interface SessionFactoryDeps {
+	model: ModelHandle;
+	piAgentDir: string;
+	sessionsDir: string;
+}
+
+export async function createSession(deps: SessionFactoryDeps, spec: SessionSpec): Promise<AgentSession> {
+	mkdirSync(spec.cwd, { recursive: true });
+	mkdirSync(deps.sessionsDir, { recursive: true });
+
+	const systemPrompt = spec.systemPrompt;
+	const resourceLoader = new DefaultResourceLoader({
+		cwd: spec.cwd,
+		agentDir: deps.piAgentDir,
+		noContextFiles: !spec.contextFiles,
+		noSkills: true,
+		noPromptTemplates: true,
+		noThemes: true,
+		extensionFactories: spec.extensions ?? [],
+		...(systemPrompt === undefined
+			? {}
+			: { systemPromptOverride: () => systemPrompt, appendSystemPromptOverride: () => [] }),
+	});
+	await resourceLoader.reload();
+
+	const sessionManager =
+		spec.resumeFile && existsSync(spec.resumeFile)
+			? SessionManager.open(spec.resumeFile, deps.sessionsDir)
+			: SessionManager.create(spec.cwd, deps.sessionsDir);
+
+	const { session } = await createAgentSession({
+		cwd: spec.cwd,
+		agentDir: deps.piAgentDir,
+		model: deps.model.model,
+		modelRuntime: deps.model.modelRuntime,
+		thinkingLevel: "off",
+		resourceLoader,
+		sessionManager,
+		// In memory, so no settings file on this machine can change how the daemon behaves.
+		settingsManager: SettingsManager.inMemory(),
+		...(spec.tools === undefined ? {} : spec.tools.length === 0 ? { noTools: "all" as const } : { tools: spec.tools }),
+	});
+	await session.bindExtensions({});
+	return session;
+}

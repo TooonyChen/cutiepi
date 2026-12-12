@@ -1,4 +1,4 @@
-// M0 spike only. A fake model server that speaks two wire protocols
+// Test support. A fake model server that speaks two wire protocols
 // (OpenAI chat completions and Anthropic messages), records every request
 // body it receives, and streams back a canned reply.
 

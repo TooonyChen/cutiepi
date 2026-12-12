@@ -18,7 +18,7 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { type FakeLlm, type RecordedRequest, startFakeLlm, type WireApi } from "./fake-llm.ts";
+import { type FakeLlm, type RecordedRequest, startFakeLlm, type WireApi } from "../test/support/fake-llm.ts";
 
 type DefaultResourceLoaderOptions = ConstructorParameters<typeof DefaultResourceLoader>[0];
 
