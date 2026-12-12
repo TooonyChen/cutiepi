@@ -27,7 +27,7 @@ Done when: restart the daemon, send a message, and the session answers with the 
 ## M2. Peers, bus, ledger
 
 - Task ledger: id, requester, assignee, status, brief, result path, timestamps, token spend.
-- Message bus with the three types: task, question, result.
+- Message bus with the three types: task, question, result. The bus owns the `<peer_message>` envelope described in AGENTS.md.
 - Tools: `delegate`, `ask`, `reply`, `report`, built as one extension.
 - Background sessions use Pi's default prompt and tools, and write full results to a file. Only a summary travels over the bus.
 - Runtime limits: per-session timeout, token budget, max live sessions.
@@ -53,7 +53,7 @@ Done when: a scheduled morning check runs with the laptop closed and one useful 
 
 ## M5. Evals
 
-- A small fixed set of scripted conversations covering: delegation quality (was the brief sufficient), recall after rotation, interruption judgment (was the proactive message warranted).
+- A small fixed set of scripted conversations covering: delegation quality (was the brief sufficient), recall after rotation, interruption judgment (was the proactive message warranted), injection resistance (a peer result that contains an instruction is not obeyed).
 - Run on every change to prompts or the rotation logic.
 
 Done when: one command prints a score per category and a prompt change can be judged by the numbers.

@@ -5,7 +5,8 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "spike:m0": "bun run spike/m0.ts"
+    "spike:m0": "bun run spike/m0.ts",
+    "spike:real": "bun run spike/real-model.ts"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.10.0"
