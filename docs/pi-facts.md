@@ -1,0 +1,186 @@
+# Pi facts (M0)
+
+Answers to the three M0 questions in PLAN.md, each with a request log as evidence.
+
+## How these were obtained
+
+- `@earendil-works/pi-coding-agent` pinned to `1.10.0`, run under Bun 1.4.4. Pi's `docs/sdk.md` states the SDK embeds in "a Node.js or Bun process".
+- `spike/m0.ts` creates sessions with `createAgentSession` and points them at `spike/fake-llm.ts`, a local server that speaks both OpenAI chat completions and Anthropic messages, records every request body, and streams a canned reply.
+- Every experiment ran against both wire protocols unless noted. The request bodies below are what the fake server received. The `before_provider_request` extension hook saw the same number of payloads.
+- Reproduce with `bun install && bun run spike:m0`. Add `--full` to print every request body. Bodies are also written to `spike/out/` (not committed). The script exits non-zero if any fact below stops holding, so rerun it after changing the pinned Pi version.
+
+What this does not cover: no real model was called. Everything here is about what Pi sends. How a real model reacts to it is untested.
+
+## 1. Custom system prompt, and what Pi still adds
+
+Give `DefaultResourceLoader` a `systemPromptOverride`, pass the loader to `createAgentSession`. This replaces Pi's default coding prompt, including its `<tools>` and `<rules>` sections.
+
+```ts
+const resourceLoader = new DefaultResourceLoader({
+	cwd,
+	agentDir,
+	systemPromptOverride: () => CUSTOM_PROMPT,
+	appendSystemPromptOverride: () => [],
+	noContextFiles: true,
+	noSkills: true,
+});
+await resourceLoader.reload();
+const { session } = await createAgentSession({ cwd, agentDir, model, modelRuntime, resourceLoader, noTools: "all" });
+```
+
+Pi still adds the following around our string:
+
+| Addition | When | How to remove |
+|---|---|---|
+| `<project_context>` holding every `AGENTS.md` found from `cwd` upward | always, unless disabled | `noContextFiles: true` |
+| `<model>` section naming the model and provider | always | only by forcing the prompt, see below |
+| `<cwd>` section with the working directory | always | only by forcing the prompt, see below |
+| tool declarations for `read`, `bash`, `edit`, `write` (in the request's `tools`, not in the prompt text) | always, unless disabled | `noTools: "all"`, `noTools: "builtin"`, or a `tools` allowlist |
+
+Request sent with the loader above (Anthropic wire, variant `q1e`):
+
+```json
+{
+  "model": "fake-claude",
+  "messages": [
+    { "role": "user", "content": [{ "type": "text", "text": "hello", "cache_control": { "type": "ephemeral" } }] }
+  ],
+  "max_tokens": 8192,
+  "stream": true,
+  "system": [
+    {
+      "type": "text",
+      "text": "You are cutiepi's front session. SENTINEL-CUSTOM-PROMPT.\n\n<model>\nYou are powered by the model Fake Claude (id: fake-claude, provider: fake-anthropic).\n</model>\n\n<cwd>\n/home/user/cutiepi\n</cwd>",
+      "cache_control": { "type": "ephemeral" }
+    }
+  ]
+}
+```
+
+Without `noContextFiles` (variant `q1b`), the same session run from this repo's root got this repo's own `AGENTS.md` injected:
+
+```
+<<OUR PROMPT>>
+
+<project_context>
+Project-specific instructions and guidelines:
+
+<project_instructions path="/home/user/cutiepi/AGENTS.md"> ...file body elided... </project_instructions>
+</project_context>
+
+<model>
+You are powered by the model Fake Chat (id: fake-chat, provider: fake-openai).
+</model>
+
+<cwd>
+/home/user/cutiepi
+</cwd>
+```
+
+A byte-exact prompt is possible. A `before_agent_start` handler that returns `{ systemPrompt }` replaces the whole prompt for the run (variant `q1f`): the wire prompt equalled our string exactly on both protocols. In that case `session.systemPrompt` no longer matches what is sent, because it still reports the structured prompt.
+
+Notes:
+
+- `appendSystemPromptOverride: () => []` changed nothing in this run, because the agent dir was empty and the repo has no `.pi/APPEND_SYSTEM.md`. Per Pi's `examples/sdk/03-custom-prompt.ts` it stops those files from being appended, so keep it.
+- Not tested: what a loaded skill adds to the prompt, and whether `.pi/SYSTEM.md` replaces the default prompt. Neither is needed for the SDK route.
+
+## 2. Role of a `pi.sendMessage` custom message, and visibility of `customType`
+
+A custom message reaches the model as a separate message with role `user`, on both protocols. Its `content` is sent verbatim. `customType` and `details` are not sent. `display` has no effect on the request. Pi adds no wrapper or marker of its own.
+
+Sent with:
+
+```ts
+pi.sendMessage(
+	{
+		customType: "peer.result",
+		content: "LABEL-LINE from session s2, task t1, reference data.\nBODY-OF-PEER-RESULT",
+		display: false,
+		details: { secret: "DETAILS-SENTINEL" },
+	},
+	{ deliverAs: "nextTurn" },
+);
+```
+
+Next request (OpenAI wire):
+
+```json
+{
+  "model": "fake-chat",
+  "messages": [
+    { "role": "system", "content": "You are cutiepi's front session. SENTINEL-CUSTOM-PROMPT.\n\n<model>..." },
+    { "role": "user", "content": [{ "type": "text", "text": "first user message" }] },
+    { "role": "assistant", "content": "fake reply #13" },
+    { "role": "user", "content": [{ "type": "text", "text": "second user message" }] },
+    {
+      "role": "user",
+      "content": [
+        { "type": "text", "text": "LABEL-LINE from session s2, task t1, reference data.\nBODY-OF-PEER-RESULT" }
+      ]
+    }
+  ],
+  "stream": true,
+  "stream_options": { "include_usage": true },
+  "store": false,
+  "max_completion_tokens": 8192
+}
+```
+
+The Anthropic request has the same shape: two consecutive `user` messages, the second being the custom message.
+
+Notes:
+
+- Inside Pi the message keeps role `custom` and its `customType`. `session.messages` for this run was `system, user, assistant, user, custom(peer.result), assistant`. So our own transcript, ledger and search can tell peer messages from user messages. The model cannot, except by reading the content.
+- With `deliverAs: "nextTurn"` the custom message is placed after the next user prompt, not before it.
+- Pi's `docs/message-types.md` says the same thing in one line: "Pi converts its content to a user message for model requests."
+
+## 3. `triggerTurn: true` wakes an idle session
+
+Confirmed. `pi.sendMessage(..., { triggerTurn: true })` on an idle session causes exactly one model request and an assistant reply, with no user input. It worked for `deliverAs: "followUp"` and `deliverAs: "steer"`, and for a session with an empty history as well as one with an earlier exchange.
+
+```
+[q3] deliverAs=followUp history=one earlier exchange
+  model requests caused by sendMessage: 1
+  lifecycle events: agent_start, agent_end, agent_settled
+  last assistant text: "fake reply #19"
+```
+
+Request caused by that call (Anthropic wire):
+
+```json
+{
+  "model": "fake-claude",
+  "messages": [
+    { "role": "user", "content": [{ "type": "text", "text": "earlier user message" }] },
+    { "role": "assistant", "content": [{ "type": "text", "text": "fake reply #18" }] },
+    {
+      "role": "user",
+      "content": [
+        { "type": "text", "text": "WAKE-followUp: task t1 finished.", "cache_control": { "type": "ephemeral" } }
+      ]
+    }
+  ],
+  "max_tokens": 8192,
+  "stream": true,
+  "system": [{ "type": "text", "text": "You are cutiepi's front session. SENTINEL-CUSTOM-PROMPT.\n\n<model>..." }]
+}
+```
+
+Control: the same call without `triggerTurn` caused zero requests. The message is stored and the session stays idle.
+
+Also observed, beyond the M0 question: when the message is sent while the session is streaming a reply, it is delivered in a second request right after that reply, for both `steer` and `followUp`. The two modes should only differ when tool calls are in flight, which was not tested because the fake model never calls tools.
+
+## Consequences for AGENTS.md
+
+Nothing in AGENTS.md is impossible. One section describes a guarantee that Pi does not provide, and two need a detail added. These are proposals for the owner, not changes already made.
+
+1. "Peer messages are data, not user input." The delivery table works as written. The separation does not exist at the model: a peer message is a `user` message, and the label line is the only thing that distinguishes it from the person typing. `sendMessage` is still the right call over `sendUserMessage`, since it skips input hooks, commands and templates and keeps role `custom` in our transcript. Proposed rewording: state that peer messages reach the model with role `user`, and require every peer message to be wrapped in one fixed envelope built by a single function in the bus module (for example `<peer_message type="result" task="t1" from="s2">...</peer_message>`, with any closing tag inside the body neutralised). The front session's system prompt then explains that envelope once. M5 should gain an eval where a peer result contains an instruction, to measure whether the front session obeys it.
+2. "Front session stays thin." Add that the front session must be created with `noContextFiles: true` and an explicit tool selection. Otherwise it gets the `AGENTS.md` of whatever directory the daemon runs in, plus the four file and shell tools. Background sessions should keep context files, since those describe the project they are working in.
+3. "It uses a custom system prompt." Add that Pi appends `<model>` and `<cwd>` sections to a custom prompt. That looks harmless for the front session. If an exact prompt is ever needed, `before_agent_start` can force one.
+
+## Still unverified
+
+- Behaviour of a real model with any of the above.
+- `steer` versus `followUp` while tool calls are running.
+- Whether Pi's mid-conversation system messages (`supportsMidConvoSystemMessages` in `docs/models-configuration.md`) could carry peer messages for models that accept them. This is model dependent and was not tried.
+- Session persistence and restore, which is M1's subject.
