@@ -6,6 +6,7 @@
 
 import { batch, computed, signal } from "nsh";
 import { type Api, ApiError } from "./api";
+import { createDaemonSettings } from "./daemonSettings";
 import type {
   BrowserState,
   ClientEvent,
@@ -99,6 +100,8 @@ export function createStore(options: StoreOptions) {
   const searchResults = signal<SearchHit[] | null>(null);
   /** The front session now, as the socket last said. */
   const sessionId = signal<string | null>(null);
+
+  const daemonSettings = createDaemonSettings(api, (error) => fail(error));
 
   let socket: SocketHandle | null = null;
   let open = false;
@@ -221,6 +224,11 @@ export function createStore(options: StoreOptions) {
         void refreshTasks();
         void refreshTriggers();
         void refreshBrowser();
+        void daemonSettings.refresh();
+        return;
+      case "settings":
+        // Changed here, in another client, or the bot's state or waiting list moved.
+        void daemonSettings.refresh();
         return;
       case "user_message":
         merge([{ id: event.id, at: event.at, role: "user", text: event.text }]);
@@ -373,6 +381,8 @@ export function createStore(options: StoreOptions) {
     searchResults,
     waitingTasks,
     replying,
+    /** The daemon's settings: models, history search, Telegram, quiet hours. */
+    daemonSettings,
 
     start() {
       stopped = false;

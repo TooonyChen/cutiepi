@@ -26,6 +26,7 @@ export function statusText(store: Store): string {
   const c = store.connection();
   if (c === "unauthorized") return s.statusUnauthorized;
   if (c !== "open") return s.statusOffline;
+  if (store.daemonSettings.notReady()) return s.statusNoModel;
   const control = store.browser()?.control;
   if (control === "user") return s.statusUserBrowser;
   if (control === "assistant") return s.statusAssistantBrowser;
@@ -51,14 +52,17 @@ export function Main(props: {
   const menuOpen = signal(false);
   const status = computed(() => statusText(store));
   const settingsOpen = signal(props.initialSettings !== undefined);
-  const openSettings = () => {
+  /** The section a jump asked for; null opens where the window was. */
+  const settingsSection = signal<SettingsKey | null>(null);
+  const openSettings = (section: SettingsKey | null = null) => {
     menuOpen.set(false);
     drawer.set(false);
+    settingsSection.set(section);
     settingsOpen.set(true);
   };
   const displayName = () => props.prefs.prefs().name || s.defaultName;
   // The settings shortcut works wherever there is a keyboard.
-  keymap.bind(SETTINGS_KEYS, openSettings, { when: "always" });
+  keymap.bind(SETTINGS_KEYS, () => openSettings(), { when: "always" });
   store.start();
 
   const go = (next: Page) => {
@@ -110,7 +114,7 @@ export function Main(props: {
           address={props.connection.address}
           connected={store.connection() === "open"}
           collapsed={collapsed}
-          onSettings={openSettings}
+          onSettings={() => openSettings()}
           onForget={props.onForget}
         />
       )}
@@ -151,14 +155,14 @@ export function Main(props: {
               trigger={<View>{button}</View>}
             >
               {menuRow(s.tidyContext, "menu-tidy", () => void tidy())}
-              {menuRow(s.settings, "menu-settings", openSettings)}
+              {menuRow(s.settings, "menu-settings", () => openSettings())}
             </Popover>
           ),
         },
       ]}
     >
       <If when={page() === "chat"}>
-        <ChatPage store={store} />
+        <ChatPage store={store} onOpenSettings={(section) => openSettings(section)} />
       </If>
       <If when={page() === "activity"}>
         <ActivityPage store={store} />
@@ -174,6 +178,7 @@ export function Main(props: {
         connection={props.connection}
         compact={windowSize().width < 720}
         {...(props.initialSettings ? { initialSection: props.initialSettings } : {})}
+        section={settingsSection()}
         onSaveConnection={props.onSaveConnection}
         onDisconnect={() => void confirmDisconnect(props.onForget)}
       />

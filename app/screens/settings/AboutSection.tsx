@@ -1,9 +1,12 @@
-// 关于: the app and the daemon's versions, and the licenses.
+// 关于: the app and the daemon's versions, the source code, and the licenses.
 
-import { Text, View, appInfo } from "nsh";
+import { Text, View, appInfo, openUrl } from "nsh";
 import { SettingsRow } from "../../components/SettingsRow";
+import { Button } from "../../components/ui/button";
 import type { Status } from "../../data/types";
 import { s } from "../../strings";
+
+export const REPOSITORY_URL = "https://github.com/TooonyChen/cutiepi";
 
 export function AboutSection(props: { status: Status | null }) {
   return (
@@ -16,6 +19,16 @@ export function AboutSection(props: { status: Status | null }) {
       </SettingsRow>
       <SettingsRow title={s.daemonVersion}>
         <Text class="text-[13px] tabular-nums text-ink-2">{props.status?.version ?? s.unknown}</Text>
+      </SettingsRow>
+      <SettingsRow title={s.repository} description={s.repositoryHint} testID="settings-row-repository">
+        <Button
+          variant="outline"
+          onPress={() => void openUrl(REPOSITORY_URL).catch(() => undefined)}
+          accessibilityLabel={s.fieldOf(s.repository, s.open)}
+          testID="settings-repository"
+        >
+          {s.open}
+        </Button>
       </SettingsRow>
       <SettingsRow title={s.licenses} stacked>
         <View class="gap-1.5">

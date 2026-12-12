@@ -38,7 +38,7 @@ Android, Windows or Linux GTK.
 | recommendation-card | `keepAction`: the primary action keeps its label ("回复" focuses the composer instead of accepting). | The question card. |
 | task-rows | A `scheduled` status (a clock), `detailText`, buttons in an open row (`actions`, `onAction`), `pillLabel`, `noRetry`. | The activity page. |
 | context-cards | `wide`, and keys that let two chunks share a title. | The memory page. |
-| icons | menu, list, book, expand, shrink, stop, pause. | The sidebar and the browser block. |
+| icons | menu, list, book, expand, shrink, stop, pause; send, bell, model. | The sidebar, the browser block and the settings sections. |
 | sidebar-nav | `renderFooter(collapsed)` draws the footer in place of the button, and stays visible when collapsed. | The account row. |
 | new: account-row, settings-row, settings-window | Built for the settings, on shadcn-nsh's Avatar and Dialog and our tokens. | The owner's account menu and settings window. |
 

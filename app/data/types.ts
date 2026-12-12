@@ -106,6 +106,7 @@ export type ServerEvent =
   | { type: "error"; id: number; at: string; message: string }
   | { type: "task"; task: TaskView }
   | { type: "browser"; control: BrowserControl; task?: string }
+  | { type: "settings" }
   | { type: "tasks" | "triggers" | "notice"; [key: string]: unknown };
 
 export type ClientEvent =
@@ -115,3 +116,64 @@ export type ClientEvent =
   | { type: "new_session" }
   | { type: "browser_takeover" }
   | { type: "browser_handback" };
+
+// ---------- settings (GET and PATCH /api/v1/settings) ----------
+
+/** A model as the daemon shows it. The key is never sent back, only whether one is set. */
+export interface ModelView {
+  baseUrl: string | null;
+  id: string | null;
+  apiKeySet: boolean;
+  contextWindow: number;
+  maxTokens: number;
+}
+
+export type TelegramState = "off" | "starting" | "running" | "error";
+
+/** A chat that wrote to the bot while no chat was bound. */
+export interface WaitingChat {
+  chatId: number;
+  name: string;
+  at: string;
+}
+
+export interface SettingsView {
+  models: {
+    main: ModelView;
+    /** null: background sessions run on the main model. */
+    background: ModelView | null;
+    /** false while no usable main model is configured (endpoint, name and key). */
+    ready: boolean;
+  };
+  /** `available` is empty when the daemon could not ask zg. */
+  search: { model: string; available: string[] };
+  telegram: {
+    tokenSet: boolean;
+    chatId: number | null;
+    state: TelegramState;
+    error?: string;
+    bot?: string;
+    waiting: WaitingChat[];
+  };
+  /** "HH:MM-HH:MM" in the daemon's local time, or "off". */
+  quietHours: string;
+}
+
+/** The fields of a model a change may hold. Text sets; null clears (`apiKey`, `baseUrl`, `id`). */
+export interface ModelPatch {
+  baseUrl?: string | null;
+  id?: string | null;
+  apiKey?: string | null;
+  contextWindow?: number;
+  maxTokens?: number;
+}
+
+export interface SettingsPatch {
+  models?: { main?: ModelPatch; background?: ModelPatch | null };
+  search?: { model: string };
+  telegram?: { token?: string | null; chatId?: number | null };
+  quietHours?: string;
+}
+
+/** What POST /api/v1/settings/models/test answers. */
+export type ModelTestResult = { ok: true; ms: number } | { ok: false; error: string };

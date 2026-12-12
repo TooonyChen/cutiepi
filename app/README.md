@@ -15,7 +15,7 @@ through the client API described in `../docs/api.md` and nothing else. What chan
 | `strings.ts`, `locales/app.yml` | Every word the app shows, in Chinese and English: the text is in `locales/app.yml` (nsh/i18n's format) and `strings.ts` reads it with `t()`; screens only use `strings.ts` |
 | `locales/ui.yml` | shadcn-nsh's own words (close, more, ...), trimmed to Chinese and English |
 | `nsh-ui.json`, `lib/ui/`, `components/ui/`, `themes/` | shadcn-nsh 0.19.0, copied in (see `PORTING.md`) |
-| `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations in words), `types.ts` |
+| `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `daemonSettings.ts` (the daemon's own settings: models, search, Telegram, quiet hours), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations in words), `types.ts` |
 | `screens/` | `Main` (shell, sidebar, header status, 更多 menu), `AccountMenu`, `ChatPage`, `BrowserBlock`, `ActivityPage`, `MemoryPage`, `ConnectForm`, `settings/` (the settings window and its sections) |
 | `components/` | The kit: one component per file, plus `icons.ts` |
 | `theme/` | Design tokens, fonts, motion |
@@ -72,7 +72,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 68 headless tests
+nsh test .                                          # 83 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -85,6 +85,15 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   and appearance kept across a restart, the connection section (the token never in a field or the tree), and the
   window on a phone. The app tests pin the system language to Chinese (`locale: "zh-CN"`); `tests/format.test.tsx`
   also checks the English dates and schedules.
+- `tests/daemonSettings.test.tsx`: the daemon's settings on the fake daemon, which answers `GET` and `PATCH /settings`
+  and the model test with the daemon's checks and pushes the `settings` event: 模型 (the saved model shown and the key
+  never, an empty key field sending no key, a new key sent once and gone from the tree, refusals shown under their own
+  field in the app's words, a number refused before sending, 测试连接 passing, failing and refused by field, the
+  background model on the main one or its own with a required name, the search model and the case with no models
+  listed), 渠道 (the bot's state, a refused token, binding a chat from the waiting list, unbinding, a new token sent once,
+  removing it after a question), 通知 (quiet hours on, off, and a wrong time), a change made elsewhere shown at once on
+  the event, the not-ready conversation and its jump to 设置 > 模型 (wide and on a phone), a daemon without settings
+  (404), the repository link, and 模型, 渠道 and 通知 in English. `tests/gallery.test.tsx`: the gallery's settings pieces.
 - `tests/thread.test.tsx`: where tasks go in the conversation (`data/thread.ts`), and that live events and a reload
   give the same order.
 - `tests/app.test.tsx`: each screen on an in-memory daemon (`tests/fixtures/fakeDaemon.ts`): the conversation, task
@@ -123,7 +132,25 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
 - **设置** (a window; full screen with a list of sections first on a phone): 通用 (name, language 跟随系统 / 中文 /
   English, appearance 跟随系统 / 浅色 / 深色; all kept on this device and applied at once), 连接 (state, address,
   token typed masked and never shown, an empty field keeping the saved one; API version, daemon version, browser,
-  断开连接), 关于 (versions and licenses). Escape closes it.
+  断开连接), and the daemon's own settings below. Escape closes it.
+  - **模型**: the main model and the background model, each with 地址, 模型名, API 密钥, 上下文窗口 and 输出上限,
+    测试连接 (one small request with what is typed, nothing saved; the time it took, or why it failed) and 保存. The
+    key is typed masked and never shown or kept: an empty field keeps the saved one, and after a save the field is
+    empty again. An emptied 地址 or 模型名 clears it (no fallback to the environment). The background model runs on the
+    main one (跟主模型一样) or has its own (单独设置), which needs a model name; an empty endpoint or key there is the
+    main model's. 历史搜索: zg's local models only, or the current one alone when the daemon lists none. A refused
+    value is shown under its own field, in the app's words, by the `field` the daemon names.
+  - **渠道**: the Telegram bot's state (没有开启, 正在启动, 在运行 with the bot's name, or the error), its token (as the
+    key above; 移除令牌 asks first) and the chat it serves. Until one is bound, the chats that wrote to the bot are
+    listed with 绑定; once bound, the chat (with the name it had in that list) and 解除绑定.
+  - **通知**: quiet hours, a switch and two times, in the daemon computer's time.
+  - **关于**: versions, the source code (opens https://github.com/TooonyChen/cutiepi) and licenses. The daemon's
+    version shows 不知道 until `/status` reports one.
+  - The daemon's sections follow the `settings` event, so a change made in another client or by the bot shows at once;
+    what is being typed is kept. A daemon too old to have settings (404) gets one plain line instead.
+- **Not ready**: while the daemon says no model is configured (`models.ready` false), the conversation ends with a
+  card that says so and opens 设置 > 模型 directly (also on a phone), and the header says 还没有模型. The daemon's
+  one answer meanwhile ("No model is configured yet...") is shown in the app's language.
 - **Language**: Chinese and English, following the system unless chosen. Dates, durations and schedules follow it;
   what cutiepi says does not change.
 
@@ -269,5 +296,5 @@ pieces use shadcn-nsh.
 
 ## Gallery
 
-`Gallery.tsx` (`nsh run Gallery.tsx`) shows every component with sample content (sections 1 to 17) and the app
-shell with the browser inline (18). Under each section, `event:` shows the last callback.
+`Gallery.tsx` (`nsh run Gallery.tsx`) shows every component with sample content (sections 1 to 17), the app
+shell with the browser inline (18), and the settings pieces: AccountRow (19), SettingsRow (20) and SettingsWindow (21). Under each section, `event:` shows the last callback.
