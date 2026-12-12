@@ -25,6 +25,7 @@ From the daemon:
 | `assistant_message` | `id`, `at`, `text` | A finished message. Replaces the deltas shown so far |
 | `error` | `id`, `at`, `message` | Something the user has to know about, for example a model that stopped answering |
 | `task` | `task` | One task changed: started, asked something, was answered, spent tokens, ended |
+| `browser` | `control`, `task` | Who operates the browser changed: `nobody`, `assistant` (with the task) or `user` |
 | `tasks`, `triggers`, `notice` | | Answers to the commands below |
 
 From the client:
@@ -37,6 +38,7 @@ From the client:
 | `fire_trigger` | `name` | Run a trigger now |
 | `new_session` | | Replace the conversation now |
 | `browser_view` | | Answered with a `notice` that holds the link to the live view |
+| `browser_takeover`, `browser_handback` | | The user operates the browser themselves, then gives it back. Answered with a `notice` |
 
 `id` counts up from 1 over the whole history. A message that is pushed again, because no client was there the first time, has the same `id`, so a client drops what it already shows.
 
@@ -47,7 +49,7 @@ From the client:
 `GET /api/v1/status`
 
 ```json
-{ "api": 1, "sessionId": "…", "busy": false, "runningTasks": 0, "lastMessageId": 4, "heldMessages": 0, "browser": { "enabled": true, "liveView": true }, "time": "2026-12-12T09:00:00.000Z" }
+{ "api": 1, "sessionId": "…", "busy": false, "runningTasks": 0, "lastMessageId": 4, "heldMessages": 0, "browser": { "enabled": true, "liveView": true, "control": "assistant" }, "time": "2026-12-12T09:00:00.000Z" }
 ```
 
 `heldMessages` counts messages that wait for quiet hours to end or for a channel to take them.
@@ -103,10 +105,30 @@ The history is what the user saw. It is not emptied when the assistant's convers
 
 `DELETE /api/v1/triggers/:name` removes one. `POST /api/v1/triggers/:name/fire` runs it now and answers `{"outcome": "started"}` or says why the firing was dropped.
 
-### Notes, browser, conversation
+### Memory
+
+The user sees one conversation that never ends. Underneath, the assistant's context is replaced from time to time, and each replaced stretch leaves a summary. These calls let a client show what the assistant remembers and where it comes from.
 
 - `GET /api/v1/notes` gives `{"version": 3, "text": "…"}`: the assistant's durable notes about the user. Read only.
-- `GET /api/v1/browser` gives `{"enabled": true, "viewLink": "http://…/?token=…"}`. The link signs in to the live view of the browser. Whoever opens it can operate a browser that is logged in as the user, so it is for the user's own devices.
+- `GET /api/v1/memory/conversations` lists the earlier stretches, newest first:
+
+```json
+{ "conversations": [{ "session": "…", "title": "Passport and dentist", "endedAt": "…", "messages": 4, "points": [{ "text": "The passport expires in March 2027", "from": 1, "to": 2 }] }] }
+```
+
+  Each point of a summary names the raw messages it rests on, `m<from>` to `m<to>` of that session.
+- `GET /api/v1/memory/search?q=passport&limit=8` searches summaries and raw messages by words and by meaning. It takes a few seconds. Results are either `{"kind": "summary", "text", "title", "session", "from", "to", "at"}` or `{"kind": "message", "role", "text", "session", "n", "at"}`. The search always returns its closest matches, so a client shows them as candidates, not as answers. `limit` is 1 to 30.
+- `GET /api/v1/memory/messages?session=…&from=1&to=2` returns the raw messages behind a pointer, at most 40 at a time: `{"session": "…", "messages": [{"n": 1, "role": "user", "text": "…", "at": "…"}]}`.
+
+### Browser
+
+- `GET /api/v1/browser` gives `{"enabled": true, "viewLink": "http://…/?token=…", "control": "assistant", "task": "t2"}`. The link signs in to the live view. Whoever opens it can operate a browser that is logged in as the user, so it is for the user's own devices. `control` is `nobody`, `assistant` (a task holds the browser, named in `task`) or `user`.
+- `POST /api/v1/browser/takeover`: the user operates the browser themselves, to log in for example. From then on every browser call of every task waits. Nothing else about the task stops.
+- `POST /api/v1/browser/handback`: the waiting calls go on. A takeover that is not handed back ends by itself after 15 minutes (`CUTIEPI_BROWSER_TAKEOVER_MAX_S`), and the user is told.
+- Both answer `{"browser": {…}}` with the new state, or 409 when the daemon runs without a browser.
+
+### Conversation
+
 - `POST /api/v1/session/new` replaces the assistant's conversation with a fresh one that starts from the notes and a handoff. It answers `{"started": true, "previous": "<title of the handoff>"}`, or 409 when the assistant is busy or nothing has been said yet.
 
 ## Webhooks

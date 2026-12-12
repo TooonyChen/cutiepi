@@ -423,6 +423,63 @@ test("triggers can be made, changed, fired and removed, and a webhook's secret i
 	expect((await api("/api/v1/triggers")).body.triggers.map((trigger: any) => trigger.name)).toEqual(["deploy-done"]);
 });
 
+// ---------- memory ----------
+
+test("earlier conversations can be listed, searched and read back word for word", async () => {
+	// The front session echoes. The handoff writer summarises with pointers to the raw messages.
+	llm.setResponder((request) => {
+		if (systemPromptOf(request).startsWith(HANDOFF_WRITER_PROMPT)) {
+			return { text: "TITLE: Passport and dentist\n\n## Facts and preferences\n- The passport expires in March 2027, renewal planned for February [m1-m2]\n- Dentist appointment on January 9 at 3 pm [m3-m4]" };
+		}
+		return { text: `Reply to: ${lastMessageOf(request).text}` };
+	});
+	const running = await start();
+	const client = await connect(running.port, token());
+	await client.say("My passport expires in March 2027, I want to renew it in February.");
+	await client.say("I booked the dentist for January 9 at 3 pm.");
+	const session = running.frontSessionId;
+	expect((await api("/api/v1/memory/conversations")).body).toEqual({ conversations: [] });
+	await running.rotate("test");
+
+	const list = await api("/api/v1/memory/conversations");
+	expect(list.body.conversations).toHaveLength(1);
+	expect(list.body.conversations[0]).toMatchObject({
+		session,
+		title: "Passport and dentist",
+		messages: 4,
+		points: [
+			{ text: "The passport expires in March 2027, renewal planned for February", from: 1, to: 2 },
+			{ text: "Dentist appointment on January 9 at 3 pm", from: 3, to: 4 },
+		],
+	});
+	expect(Number.isNaN(Date.parse(list.body.conversations[0].endedAt))).toBe(false);
+
+	// A pointer leads to what was actually said.
+	const raw = await api(`/api/v1/memory/messages?session=${session}&from=1&to=2`);
+	expect(raw.body).toEqual({
+		session,
+		messages: [
+			{ n: 1, role: "user", text: "My passport expires in March 2027, I want to renew it in February.", at: expect.any(String) },
+			{ n: 2, role: "assistant", text: "Reply to: My passport expires in March 2027, I want to renew it in February.", at: expect.any(String) },
+		],
+	});
+	expect((await api(`/api/v1/memory/messages?session=${session}&from=3`)).body.messages.map((m: any) => m.n)).toEqual([3]);
+	expect((await api("/api/v1/memory/messages?session=nobody&from=1")).status).toBe(404);
+	expect((await api(`/api/v1/memory/messages?session=${session}`)).status).toBe(400);
+	expect((await api(`/api/v1/memory/messages?session=${session}&from=3&to=1`)).status).toBe(400);
+
+	// The search finds the summary point and the words behind it.
+	const found = await api("/api/v1/memory/search?q=passport%20renewal");
+	expect(found.status).toBe(200);
+	const summaries = found.body.results.filter((hit: any) => hit.kind === "summary");
+	const messages = found.body.results.filter((hit: any) => hit.kind === "message");
+	expect(summaries[0]).toMatchObject({ text: "The passport expires in March 2027, renewal planned for February", title: "Passport and dentist", session, from: 1, to: 2 });
+	expect(messages.some((hit: any) => hit.session === session && hit.n === 1 && hit.role === "user" && hit.text.includes("passport"))).toBe(true);
+	expect((await api("/api/v1/memory/search?q=%20")).status).toBe(400);
+	expect((await api("/api/v1/memory/search?q=passport&limit=99")).status).toBe(400);
+	client.close();
+}, 120_000);
+
 // ---------- the rest ----------
 
 test("notes, the browser and a new conversation are reachable too", async () => {
@@ -431,7 +488,11 @@ test("notes, the browser and a new conversation are reachable too", async () => 
 	running.notes.edit(0, { action: "append", text: "- Prefers short answers." });
 	expect((await api("/api/v1/notes")).body).toEqual({ version: 1, text: "- Prefers short answers.\n" });
 
-	expect((await api("/api/v1/browser")).body).toEqual({ enabled: false });
+	// No browser here: nobody controls one, and it cannot be taken over.
+	expect((await api("/api/v1/browser")).body).toEqual({ enabled: false, control: "nobody" });
+	expect((await api("/api/v1/browser/takeover", { method: "POST" })).status).toBe(409);
+	expect((await api("/api/v1/browser/handback", { method: "POST" })).status).toBe(409);
+	expect((await api("/api/v1/status")).body.browser).toEqual({ enabled: false, liveView: false, control: "nobody" });
 
 	// Nothing has been said yet, so there is nothing to hand off.
 	const early = await api("/api/v1/session/new", { method: "POST" });

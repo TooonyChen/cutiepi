@@ -96,11 +96,15 @@ The Camoufox download is 1.3 GB and takes 2.4 GB on disk. voxl also needs `esbui
 
 `/browser` in the chat client or in Telegram answers with the link to the live view. The link signs you in. The view listens on `127.0.0.1` only, because whoever opens it operates a browser that is logged in as you: reach it through an SSH tunnel or a private network, and set `CUTIEPI_BROWSER_VIEW_ADDR` and `CUTIEPI_BROWSER_VIEW_HOST` for the latter.
 
-Logging in: when a page needs you, the assistant tells you to open the live view. Log in there yourself and say when you are done. The profile is kept in `browser/profile`, so the login is still there after a restart. The assistant never asks for a password in the chat.
+Logging in: when a page needs you, the assistant tells you to open the live view. Send `/takeover` first: from then on the assistant's browser calls wait, so it does not click while you type. Log in, then send `/handback` and say that you are done. A takeover that is forgotten ends by itself after 15 minutes. The profile is kept in `browser/profile`, so the login is still there after a restart. The assistant never asks for a password in the chat.
 
 One task uses the browser at a time. Every client of the tool server works in the same tab, so a second task's first browser call waits until the first task has ended, for up to two minutes (`CUTIEPI_BROWSER_WAIT_S`), and is then told the browser is busy.
 
 Limits: Linux only for now, since the display is Xvfb. Playwright MCP is pinned to 0.0.78 because later versions are built on a Playwright release that Camoufox 0.5.9 does not support, so the two are upgraded together. A voxl binary is distributed under the GPL because it links x264.
+
+## Frontend
+
+Not built yet. What exists is the component kit it will be made of, in [`app/`](app/README.md): the components of [Beautiful UI](https://www.beautifului.dev) (MIT) ported to [NSH](https://nsh.dev) 0.9.0, with a gallery, tests and screenshots. The app is designed around one assistant and one conversation that never ends, with one pane beside it at a time: activity, the browser, or memory. It talks to the daemon through the API in [docs/api.md](docs/api.md).
 
 ## Where things live
 

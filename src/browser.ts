@@ -24,6 +24,8 @@ export interface BrowserConfig {
 	viewHost?: string;
 	/** How long a task waits for the browser while another task is using it. */
 	waitMs: number;
+	/** A takeover by the user ends by itself after this long, so that a forgotten one does not hold a task up for good. */
+	takeoverMaxMs: number;
 }
 
 export interface BrowserPaths {
@@ -64,16 +66,68 @@ The user can watch that browser and operate it themselves in a live view. When a
 export class BrowserLease {
 	private current: string | undefined;
 	private readonly waiting: Array<{ taskId: string; grant: (granted: boolean) => void }> = [];
+	private hold: { released: Promise<void>; release: () => void; timer: ReturnType<typeof setTimeout> } | undefined;
+	private readonly listeners = new Set<() => void>();
 
 	holder(): string | undefined {
 		return this.current;
 	}
 
+	/** True while the user has taken the browser over and has not handed it back. */
+	userHasControl(): boolean {
+		return this.hold !== undefined;
+	}
+
+	/** Calls `listener` whenever the holder or the user's control changes. */
+	onChange(listener: () => void): () => void {
+		this.listeners.add(listener);
+		return () => this.listeners.delete(listener);
+	}
+
+	private changed(): void {
+		for (const listener of this.listeners) listener();
+	}
+
+	/**
+	 * The user operates the browser themselves, to log in for example. Until they hand it
+	 * back, every browser call of every task waits. `maxMs` ends a takeover that was
+	 * forgotten, so a task is not held up for good. Returns false when they already had it.
+	 */
+	takeOver(maxMs: number, onExpire?: () => void): boolean {
+		if (this.hold) return false;
+		let release = () => {};
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const timer = setTimeout(() => {
+			if (this.handBack()) onExpire?.();
+		}, maxMs);
+		this.hold = { released, release, timer };
+		this.changed();
+		return true;
+	}
+
+	/** Returns false when the user did not have the browser. */
+	handBack(): boolean {
+		const hold = this.hold;
+		if (!hold) return false;
+		clearTimeout(hold.timer);
+		this.hold = undefined;
+		hold.release();
+		this.changed();
+		return true;
+	}
+
 	/** Resolves true once `taskId` has the browser, false when it did not get it within `waitMs`. */
-	acquire(taskId: string, waitMs: number): Promise<boolean> {
+	async acquire(taskId: string, waitMs: number): Promise<boolean> {
+		// The user comes first, and their time at the browser does not count against the wait.
+		while (this.hold) await this.hold.released;
 		if (this.current === undefined || this.current === taskId) {
-			this.current = taskId;
-			return Promise.resolve(true);
+			if (this.current !== taskId) {
+				this.current = taskId;
+				this.changed();
+			}
+			return true;
 		}
 		return new Promise((resolve) => {
 			const entry = {
@@ -105,6 +159,7 @@ export class BrowserLease {
 		const next = this.waiting.shift();
 		this.current = next?.taskId;
 		next?.grant(true);
+		this.changed();
 	}
 }
 

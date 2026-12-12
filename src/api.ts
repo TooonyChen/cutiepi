@@ -7,7 +7,7 @@ import { bearerAuth } from "hono/bearer-auth";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
-import type { MessageView, TaskDetail, TaskView, TriggerView } from "./channel.ts";
+import type { BrowserView, ConversationView, MemoryHitView, MessageView, TaskDetail, TaskView, TriggerView } from "./channel.ts";
 import { TriggerError, type TriggerInput } from "./triggers.ts";
 
 export const API_VERSION = 1;
@@ -25,7 +25,7 @@ export interface StatusView {
 	lastMessageId: number;
 	/** Messages held back until quiet hours end or a channel takes them. */
 	heldMessages: number;
-	browser: { enabled: boolean; liveView: boolean };
+	browser: { enabled: boolean; liveView: boolean; control: BrowserView["control"] };
 	time: string;
 }
 
@@ -48,7 +48,15 @@ export interface ApiDeps {
 	fireTrigger(name: string): Promise<string>;
 	fireWebhook(name: string, secret: string, payload: string): Promise<string>;
 	notes(): { version: number; text: string };
-	browser(): { enabled: boolean; viewLink?: string };
+	browser(): BrowserView;
+	/** The user takes the browser over, or hands it back. Undefined when there is no browser. */
+	takeOverBrowser(): BrowserView | undefined;
+	handBackBrowser(): BrowserView | undefined;
+	/** Earlier conversations as their handoffs summarised them, newest first. */
+	conversations(): ConversationView[];
+	searchMemory(query: string, limit: number): Promise<MemoryHitView[]>;
+	/** The raw messages behind a pointer. Undefined when the session is not known. */
+	readMemory(session: string, from: number, to: number): { session: string; messages: Array<{ n: number; role: string; text: string; at: string }> } | undefined;
 	/** Replaces the conversation now. Undefined when that is not possible at the moment. */
 	newSession(): Promise<{ title: string } | undefined>;
 }
@@ -167,6 +175,33 @@ export function createApi(deps: ApiDeps): Hono {
 
 	api.get("/notes", (c) => c.json(deps.notes()));
 	api.get("/browser", (c) => c.json(deps.browser()));
+	api.post("/browser/takeover", (c) => {
+		const browser = deps.takeOverBrowser();
+		return browser ? c.json({ browser }) : c.json(fail("the browser is not turned on"), 409);
+	});
+	api.post("/browser/handback", (c) => {
+		const browser = deps.handBackBrowser();
+		return browser ? c.json({ browser }) : c.json(fail("the browser is not turned on"), 409);
+	});
+
+	api.get("/memory/conversations", (c) => c.json({ conversations: deps.conversations() }));
+	api.get("/memory/search", async (c) => {
+		const query = (c.req.query("q") ?? "").trim();
+		const limit = wholeNumber(c.req.query("limit")) ?? 8;
+		if (!query || query.length > 500) return c.json(fail("q must hold 1 to 500 characters"), 400);
+		if (Number.isNaN(limit) || limit < 1 || limit > 30) return c.json(fail("limit must be a whole number from 1 to 30"), 400);
+		return c.json({ results: await deps.searchMemory(query, limit) });
+	});
+	api.get("/memory/messages", (c) => {
+		const session = (c.req.query("session") ?? "").trim();
+		const from = wholeNumber(c.req.query("from"));
+		const to = wholeNumber(c.req.query("to")) ?? from;
+		if (!session || from === undefined || to === undefined || Number.isNaN(from) || Number.isNaN(to) || from < 1 || to < from) {
+			return c.json(fail("give session, from and optionally to, as in the pointer m<from> to m<to>"), 400);
+		}
+		const range = deps.readMemory(session, from, to);
+		return range ? c.json(range) : c.json(fail("there is no such conversation"), 404);
+	});
 
 	api.post("/session/new", async (c) => {
 		const handoff = await deps.newSession();

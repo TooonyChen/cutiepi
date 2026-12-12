@@ -14,7 +14,10 @@ export type ClientMessage =
 	/** The person runs a trigger now, without waiting for its schedule. */
 	| { type: "fire_trigger"; name: string }
 	/** The person asks for the link to the browser's live view. It never goes through a model. */
-	| { type: "browser_view" };
+	| { type: "browser_view" }
+	/** The person operates the browser themselves from now on, and hands it back when done. */
+	| { type: "browser_takeover" }
+	| { type: "browser_handback" };
 
 /** A ledger entry as shown to the person. */
 export interface TaskView {
@@ -41,6 +44,33 @@ export interface TaskDetail extends TaskView {
 	result?: string;
 	resultTruncated?: boolean;
 }
+
+/** Who is operating the browser. */
+export interface BrowserView {
+	enabled: boolean;
+	/** The link that signs in to the live view. Only in answers to the user's own request, never pushed. */
+	viewLink?: string;
+	/** "user" while the user has taken over, "assistant" while a task holds the browser, else "nobody". */
+	control: "nobody" | "assistant" | "user";
+	/** The task that holds the browser, also while the user has taken over. */
+	task?: string;
+}
+
+/** An earlier conversation, as its handoff summarised it. */
+export interface ConversationView {
+	session: string;
+	title: string;
+	/** When the conversation was replaced by a fresh one. */
+	endedAt: string;
+	messages: number;
+	/** The summary, one point at a time, each with the messages (m<from> to m<to>) it rests on. */
+	points: Array<{ text: string; from: number; to: number }>;
+}
+
+/** One result of a search over earlier conversations. */
+export type MemoryHitView =
+	| { kind: "summary"; text: string; title: string; session: string; from: number; to: number; at: string }
+	| { kind: "message"; role: string; text: string; session: string; n: number; at: string };
 
 /** One line of the conversation as the user saw it. */
 export interface MessageView {
@@ -74,6 +104,8 @@ export type ServerMessage =
 	/** One task changed: it started, asked, was answered, spent tokens or ended. */
 	| { type: "task"; task: TaskView }
 	| { type: "triggers"; triggers: TriggerView[] }
+	/** Who operates the browser changed. */
+	| { type: "browser"; control: BrowserView["control"]; task?: string }
 	| { type: "notice"; text: string }
 	| { type: "error"; message: string; id?: number; at?: string };
 
@@ -106,6 +138,8 @@ export function parseUserLine(line: string): ClientMessage | undefined {
 	if (text === "/new") return { type: "new_session" };
 	if (text === "/triggers") return { type: "list_triggers" };
 	if (text === "/browser") return { type: "browser_view" };
+	if (text === "/takeover") return { type: "browser_takeover" };
+	if (text === "/handback") return { type: "browser_handback" };
 	if (command === "/kill" && argument) return { type: "cancel_task", taskId: argument };
 	if (command === "/fire" && argument) return { type: "fire_trigger", name: argument };
 	return { type: "user_message", text };
@@ -149,6 +183,7 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
 	const { type, text, taskId, name } = parsed as Record<string, unknown>;
 	if (type === "user_message" && typeof text === "string" && text.trim() !== "") return { type, text };
 	if (type === "list_tasks" || type === "new_session" || type === "list_triggers" || type === "browser_view") return { type };
+	if (type === "browser_takeover" || type === "browser_handback") return { type };
 	if (type === "fire_trigger" && typeof name === "string" && name !== "") return { type, name };
 	if (type === "cancel_task" && typeof taskId === "string" && taskId !== "") return { type, taskId };
 	return undefined;

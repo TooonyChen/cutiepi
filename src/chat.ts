@@ -7,6 +7,8 @@
 //   /triggers     list scheduled work and webhooks
 //   /fire <name>  run a trigger now
 //   /browser      link to the live view of the browser
+//   /takeover     operate the browser yourself; tasks wait
+//   /handback     give the browser back
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";

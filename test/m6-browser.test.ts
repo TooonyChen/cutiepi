@@ -63,7 +63,7 @@ test("the browser is off unless asked for, and its settings are checked", () => 
 	expect(loadConfig(env).browser).toBeUndefined();
 
 	// The live view listens on this machine only unless told otherwise: it controls a logged-in browser.
-	expect(loadConfig({ ...env, CUTIEPI_BROWSER: "1" }).browser).toEqual({ os: "linux", display: 87, viewAddr: "127.0.0.1", viewPort: 6901, waitMs: 120_000 });
+	expect(loadConfig({ ...env, CUTIEPI_BROWSER: "1" }).browser).toEqual({ os: "linux", display: 87, viewAddr: "127.0.0.1", viewPort: 6901, waitMs: 120_000, takeoverMaxMs: 900_000 });
 	expect(
 		loadConfig({
 			...env,
@@ -85,6 +85,7 @@ test("the browser is off unless asked for, and its settings are checked", () => 
 		viewPort: 6901,
 		viewHost: "box.tailnet.ts.net",
 		waitMs: 30_000,
+		takeoverMaxMs: 900_000,
 	});
 	expect(() => loadConfig({ ...env, CUTIEPI_BROWSER: "1", CUTIEPI_BROWSER_OS: "amiga" })).toThrow("must be windows, macos or linux");
 	expect(() => loadConfig({ ...env, CUTIEPI_BROWSER: "1", CUTIEPI_BROWSER_VIEW_HOST: "evil.test --read-only=false" })).toThrow("must be a host name");
@@ -138,9 +139,48 @@ test("one task has the browser at a time, and the next in line gets it when that
 	expect(await lease.acquire("t4", 50)).toBe(true);
 });
 
-test("/browser is a command, not a message for the model", () => {
+test("while the user has the browser every task waits, and a forgotten takeover ends by itself", async () => {
+	const lease = new BrowserLease();
+	const changes: string[] = [];
+	lease.onChange(() => changes.push(`${lease.userHasControl() ? "user" : (lease.holder() ?? "nobody")}`));
+	expect(await lease.acquire("t1", 50)).toBe(true);
+
+	expect(lease.takeOver(5_000)).toBe(true);
+	expect(lease.takeOver(5_000)).toBe(false);
+	expect(lease.userHasControl()).toBe(true);
+	// The task that holds the browser waits too, and so does a newcomer, however short its patience.
+	let holderWent = false;
+	let newcomer: boolean | undefined;
+	const holderCall = lease.acquire("t1", 50).then(() => { holderWent = true; });
+	const newcomerCall = lease.acquire("t2", 50).then((granted) => { newcomer = granted; });
+	await Bun.sleep(150);
+	expect(holderWent).toBe(false);
+	expect(newcomer).toBeUndefined();
+
+	expect(lease.handBack()).toBe(true);
+	expect(lease.handBack()).toBe(false);
+	await holderCall;
+	await newcomerCall;
+	expect(holderWent).toBe(true);
+	// The newcomer's own wait for the other task started only once the user was done.
+	expect(newcomer).toBe(false);
+
+	// Nobody handed it back: it goes back by itself and the owner is told.
+	let expired = 0;
+	lease.takeOver(60, () => expired++);
+	await Bun.sleep(150);
+	expect(lease.userHasControl()).toBe(false);
+	expect(expired).toBe(1);
+	expect(changes).toEqual(["t1", "user", "t1", "user", "t1"]);
+});
+
+test("/browser, /takeover and /handback are commands, not messages for the model", () => {
 	expect(parseUserLine("/browser")).toEqual({ type: "browser_view" });
+	expect(parseUserLine("/takeover")).toEqual({ type: "browser_takeover" });
+	expect(parseUserLine("/handback")).toEqual({ type: "browser_handback" });
 	expect(parseClientMessage('{"type":"browser_view"}')).toEqual({ type: "browser_view" });
+	expect(parseClientMessage('{"type":"browser_takeover"}')).toEqual({ type: "browser_takeover" });
+	expect(parseClientMessage('{"type":"browser_handback"}')).toEqual({ type: "browser_handback" });
 });
 
 test("without the browser nothing about it reaches a model, and /browser says how to turn it on", async () => {
@@ -164,9 +204,74 @@ test("without the browser nothing about it reaches a model, and /browser says ho
 
 	const from = client.send({ type: "browser_view" });
 	expect((await client.next("notice", from)).text).toBe("The browser is not turned on. Set CUTIEPI_BROWSER=1.");
+	const taken = client.send({ type: "browser_takeover" });
+	expect((await client.next("notice", taken)).text).toBe("The browser is not turned on. Set CUTIEPI_BROWSER=1.");
 });
 
 // ---------- with a real Camoufox ----------
+
+withBrowser("after a takeover the task's browser calls wait until the user hands the browser back", async () => {
+	const visits: number[] = [];
+	const site = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		fetch: () => {
+			visits.push(Date.now());
+			return new Response("<!doctype html><title>Members</title><p>Welcome back.</p>", { headers: { "content-type": "text/html" } });
+		},
+	});
+	const url = `http://127.0.0.1:${site.port}/`;
+	llm.setResponder((request) => {
+		const last = lastMessageOf(request);
+		if (isFront(request)) {
+			if (last.role === "tool") return { text: "Started." };
+			if (last.text.includes("<peer_message")) return { text: "Finished." };
+			return call("delegate", { brief: `Open ${url}.` });
+		}
+		if (last.role === "user") return call("mcp__browser__browser_navigate", { url });
+		return call("report", { summary: `Saw: ${last.text.match(/Page Title: .*/)?.[0] ?? "nothing"}` });
+	});
+	const { daemon: running, client } = await start({
+		browser: { executable: executable as string, display: 91, viewAddr: "127.0.0.1", viewPort: freePort(), waitMs: 60_000, takeoverMaxMs: 600_000 },
+	});
+	const api = async (path: string, method = "GET") => {
+		const response = await fetch(`http://127.0.0.1:${running.port}/api/v1${path}`, { method, headers: { authorization: `Bearer ${channelToken(dataDir)}` } });
+		return (await response.json()) as Record<string, any>;
+	};
+	try {
+		// The user takes the browser first, as they would to log in.
+		expect((await api("/browser/takeover", "POST")).browser).toMatchObject({ enabled: true, control: "user" });
+		expect((await api("/status")).browser.control).toBe("user");
+
+		await client.say("Open the members page.");
+		await waitFor(() => llm.requests.some((request) => !isFront(request)), "the background session to start");
+		await Bun.sleep(1500);
+		// The task wanted the browser and is being held back.
+		expect(visits).toHaveLength(0);
+		expect(running.ledger.get("t1")?.status).toBe("running");
+
+		const handedBackAt = Date.now();
+		expect((await api("/browser/handback", "POST")).browser.control).not.toBe("user");
+		await waitFor(() => running.ledger.get("t1")?.status === "done", "the task to finish", 90_000);
+		expect(visits[0]).toBeGreaterThanOrEqual(handedBackAt);
+		expect(running.ledger.get("t1")?.summary).toBe("Saw: Page Title: Members");
+
+		// Every open client was told who had the browser, as it changed.
+		const pushed = client.received.filter((m) => m.type === "browser").map((m: any) => `${m.control}${m.task ? ` ${m.task}` : ""}`);
+		expect(pushed).toEqual(["user", "nobody", "assistant t1", "nobody"]);
+		expect((await api("/browser")).control).toBe("nobody");
+
+		// The same from the chat, for Telegram and the command line client.
+		const taken = client.send({ type: "browser_takeover" });
+		expect((await client.next("notice", taken)).text).toBe("The browser is yours. Tasks wait until you send /handback.");
+		const again = client.send({ type: "browser_takeover" });
+		expect((await client.next("notice", again)).text).toBe("You already have the browser.");
+		const back = client.send({ type: "browser_handback" });
+		expect((await client.next("notice", back)).text).toBe("The browser is back with the assistant.");
+	} finally {
+		void site.stop(true);
+	}
+});
 
 withBrowser("two tasks that want the browser at once each read their own page", async () => {
 	const site = Bun.serve({
@@ -195,7 +300,7 @@ withBrowser("two tasks that want the browser at once each read their own page", 
 	});
 
 	const { daemon: running, client } = await start({
-		browser: { executable: executable as string, display: 92, viewAddr: "127.0.0.1", viewPort: freePort(), waitMs: 60_000 },
+		browser: { executable: executable as string, display: 92, viewAddr: "127.0.0.1", viewPort: freePort(), waitMs: 60_000, takeoverMaxMs: 600_000 },
 	});
 	try {
 		await client.say("Open both pages.");
@@ -236,7 +341,7 @@ withBrowser("what the browser was given on one run is still there after the daem
 		if (last.role === "user") return call("mcp__browser__browser_navigate", { url });
 		return call("report", { summary: "Opened." });
 	});
-	const browser = { executable: executable as string, display: 94, viewAddr: "127.0.0.1", viewPort: freePort(), waitMs: 60_000 };
+	const browser = { executable: executable as string, display: 94, viewAddr: "127.0.0.1", viewPort: freePort(), waitMs: 60_000, takeoverMaxMs: 600_000 };
 
 	try {
 		const first = await start({ browser });
@@ -285,7 +390,7 @@ withBrowser("a background session opens a page in Camoufox and reports what is o
 
 	const viewPort = freePort();
 	const { daemon: running, client } = await start({
-		browser: { executable: executable as string, display: 93, viewAddr: "127.0.0.1", viewPort, waitMs: 60_000, ...(voxl ? { voxl } : {}) },
+		browser: { executable: executable as string, display: 93, viewAddr: "127.0.0.1", viewPort, waitMs: 60_000, takeoverMaxMs: 600_000, ...(voxl ? { voxl } : {}) },
 	});
 	try {
 		await client.say("What are the opening hours?");

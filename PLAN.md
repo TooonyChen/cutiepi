@@ -79,5 +79,5 @@ Done when: a client that connects after a conversation shows that conversation, 
 ## Later, not now
 
 - Relevance-based pruning of the front session's context (stub plus recall). Only worth doing once M3 shows the front window still fills too fast.
-- Web or mobile frontend with a task status view, built with NSH (Native Shell, https://nsh.dev). Web and desktop first, phone second. The design comes before the code.
+- Web or mobile frontend, built with NSH (Native Shell, https://nsh.dev). Web and desktop first, phone second. The design comes before the code. One assistant and one conversation that never ends: no list of chats, no "new chat". Beside the conversation one pane at a time: activity (working on, keeping an eye on, finished), the browser with a bar that says who has control, or memory. Components are ported from Beautiful UI (https://www.beautifului.dev, MIT).
 - CLA for outside contributors if dual licensing is ever wanted.

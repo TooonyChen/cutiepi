@@ -9,7 +9,10 @@ import { API_VERSION, createApi } from "./api.ts";
 import { BROWSER_NOTE, type Browser, BrowserLease, FRONT_BROWSER_NOTE, startBrowser } from "./browser.ts";
 import { Bus } from "./bus.ts";
 import {
+	type BrowserView,
 	type ClientMessage,
+	type ConversationView,
+	type MemoryHitView,
 	type MessageView,
 	renderServerMessage,
 	type ServerMessage,
@@ -36,7 +39,7 @@ import { loadState, saveState } from "./state.ts";
 import { Timeline, type TimelineEntry } from "./timeline.ts";
 import { Supervisor } from "./supervisor.ts";
 import { startTelegramChannel, type TelegramChannel } from "./telegram-channel.ts";
-import { loadTranscript, recentTurns } from "./transcript.ts";
+import { findTranscriptFile, loadTranscript, recentTurns } from "./transcript.ts";
 import { createTriggerTools } from "./trigger-tools.ts";
 import { describeVerdict, type GuardVerdict, RETRY_NOTICE, silenceVerdict, turnVerdict } from "./turn-guard.ts";
 import { type Trigger, TriggerRunner, TriggerStore } from "./triggers.ts";
@@ -144,6 +147,10 @@ function taskView(task: Task): TaskView {
 	};
 }
 
+/** What one request for raw history may return. */
+const MEMORY_RANGE_MESSAGES = 40;
+const MEMORY_MESSAGE_CHARS = 4000;
+
 /** A result longer than this is cut in the detail view. The file has all of it. */
 const RESULT_VIEW_CHARS = 100_000;
 
@@ -191,6 +198,22 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		: undefined;
 	const browserLease = new BrowserLease();
 	const browserWaitMs = config.browser?.waitMs ?? 0;
+	const browserView = (withLink: boolean): BrowserView => {
+		const task = browserLease.holder();
+		const viewLink = withLink ? browser?.viewLink() : undefined;
+		return {
+			enabled: browser !== undefined,
+			...(viewLink ? { viewLink } : {}),
+			control: browserLease.userHasControl() ? "user" : task ? "assistant" : "nobody",
+			...(task ? { task } : {}),
+		};
+	};
+	/** The user operates the browser themselves. Browser calls of tasks wait until it is handed back. */
+	const takeOverBrowser = (): boolean =>
+		browserLease.takeOver(config.browser?.takeoverMaxMs ?? 0, () => {
+			log("browser: the takeover was ended because it lasted too long");
+			tell({ type: "notice", text: "You had the browser for a long time, so it went back to the assistant. Send /takeover to continue." });
+		});
 	/** Gives a background session the browser tools, declared like built-in tools, one task at a time. */
 	const browserTools = (taskId: string): ExtensionFactory[] =>
 		browser
@@ -444,6 +467,16 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				});
 				break;
 			}
+			case "browser_takeover":
+				if (!browser) respond({ type: "notice", text: "The browser is not turned on. Set CUTIEPI_BROWSER=1." });
+				else {
+					const taken = takeOverBrowser();
+					respond({ type: "notice", text: taken ? "The browser is yours. Tasks wait until you send /handback." : "You already have the browser." });
+				}
+				break;
+			case "browser_handback":
+				respond({ type: "notice", text: browserLease.handBack() ? "The browser is back with the assistant." : "You did not have the browser." });
+				break;
 			case "fire_trigger":
 				triggers.fire(message.name).then(
 					(outcome) => respond({ type: "notice", text: outcome === "started" ? `Trigger ${message.name} fired.` : `Trigger ${message.name}: ${outcome}.` }),
@@ -488,7 +521,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			runningTasks: ledger.list().filter((task) => task.status === "running").length,
 			lastMessageId: timeline.lastId,
 			heldMessages: outbox.pending().length,
-			browser: { enabled: browser !== undefined, liveView: browser?.viewLink() !== undefined },
+			browser: { enabled: browser !== undefined, liveView: browser?.viewLink() !== undefined, control: browserView(false).control },
 			time: new Date().toISOString(),
 		}),
 		messages: (options) => {
@@ -511,9 +544,41 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		fireTrigger: (name) => triggers.fire(name),
 		fireWebhook: (name, secret, payload) => triggers.fireWebhook(name, secret, payload),
 		notes: () => notes.read(),
-		browser: () => {
-			const viewLink = browser?.viewLink();
-			return { enabled: browser !== undefined, ...(viewLink ? { viewLink } : {}) };
+		browser: () => browserView(true),
+		takeOverBrowser: () => (browser ? (takeOverBrowser(), browserView(true)) : undefined),
+		handBackBrowser: () => (browser ? (browserLease.handBack(), browserView(true)) : undefined),
+		conversations: (): ConversationView[] => {
+			const claims = handoffs.claims();
+			return handoffs
+				.list()
+				.reverse()
+				.map((handoff) => ({
+					session: handoff.session,
+					title: handoff.title,
+					endedAt: handoff.created,
+					messages: handoff.messages,
+					points: claims.filter((claim) => claim.session === handoff.session).map((claim) => ({ text: claim.text, from: claim.from, to: claim.to })),
+				}));
+		},
+		searchMemory: async (query, limit): Promise<MemoryHitView[]> => {
+			const hits = await index.search(query, { mode: "hybrid", limit, upToDate: true });
+			return hits.map((hit) =>
+				hit.kind === "claim"
+					? { kind: "summary", text: hit.claim.text, title: hit.claim.title, session: hit.claim.session, from: hit.claim.from, to: hit.claim.to, at: hit.claim.created }
+					: { kind: "message", role: hit.message.role, text: hit.message.text.slice(0, MEMORY_MESSAGE_CHARS), session: hit.session, n: hit.message.n, at: hit.message.time },
+			);
+		},
+		readMemory: (session, from, to) => {
+			const file = findTranscriptFile(paths.sessionsDir, session);
+			if (!file) return undefined;
+			const transcript = loadTranscript(file);
+			const last = Math.min(to, from + MEMORY_RANGE_MESSAGES - 1);
+			return {
+				session: transcript.sessionId,
+				messages: transcript.messages
+					.filter((message) => message.n >= from && message.n <= last && message.role !== "memory")
+					.map((message) => ({ n: message.n, role: message.role, text: message.text.slice(0, MEMORY_MESSAGE_CHARS), at: message.time })),
+			};
 		},
 		newSession: async () => {
 			const handoff = await rotate("requested by the user");
@@ -534,6 +599,10 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	channel = userChannel;
 	// A client with a task list keeps it current without asking again.
 	ledger.onChange((task) => userChannel.send({ type: "task", task: taskView(task) }));
+	browserLease.onChange(() => {
+		const view = browserView(false);
+		userChannel.send({ type: "browser", control: view.control, ...(view.task ? { task: view.task } : {}) });
+	});
 
 	const telegram: TelegramChannel | undefined = config.telegram
 		? startTelegramChannel({ ...config.telegram, log }, { onClientMessage })

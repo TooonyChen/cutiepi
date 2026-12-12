@@ -162,6 +162,7 @@ function browser(env: Record<string, string | undefined>): Pick<Config, "browser
 			viewPort: integer(env, "CUTIEPI_BROWSER_VIEW_PORT", 6901, 1),
 			...(viewHost ? { viewHost } : {}),
 			waitMs: integer(env, "CUTIEPI_BROWSER_WAIT_S", 120, 1) * 1000,
+			takeoverMaxMs: integer(env, "CUTIEPI_BROWSER_TAKEOVER_MAX_S", 900, 1) * 1000,
 		},
 	};
 }
