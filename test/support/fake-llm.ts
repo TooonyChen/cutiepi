@@ -15,7 +15,8 @@ export interface RecordedRequest {
 export interface FakeReply {
 	text?: string;
 	toolCalls?: Array<{ name: string; args: Record<string, unknown> }>;
-	usage?: { input: number; output: number };
+	/** `cached` is the part of `input` that the provider says it read from its prompt cache. */
+	usage?: { input: number; output: number; cached?: number };
 	/** Wait this long before answering. */
 	delayMs?: number;
 	/** Never answer. The request stays open until the client gives up or the server stops. */
@@ -62,7 +63,12 @@ function openAiStream(model: string, seq: number, reply: FakeReply): string {
 		sse(undefined, {
 			...base,
 			choices: [{ index: 0, delta: {}, finish_reason: toolCalls ? "tool_calls" : "stop" }],
-			usage: { prompt_tokens: usage.input, completion_tokens: usage.output, total_tokens: usage.input + usage.output },
+			usage: {
+				prompt_tokens: usage.input,
+				completion_tokens: usage.output,
+				total_tokens: usage.input + usage.output,
+				...(usage.cached ? { prompt_tokens_details: { cached_tokens: usage.cached } } : {}),
+			},
 		}),
 		sse(undefined, "[DONE]"),
 	].join("");

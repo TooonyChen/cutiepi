@@ -7,12 +7,12 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BROWSER_NOTE, FRONT_BROWSER_NOTE, mcpConfig } from "../src/browser.ts";
+import { BROWSER_NOTE, BrowserLease, FRONT_BROWSER_NOTE, mcpConfig } from "../src/browser.ts";
 import { parseClientMessage, parseUserLine } from "../src/channel.ts";
 import { type Config, dataPaths, loadConfig } from "../src/config.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { FRONT_SYSTEM_PROMPT } from "../src/front-prompt.ts";
-import { type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf, toolNamesOf } from "./support/fake-llm.ts";
+import { conversationOf, type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf, toolNamesOf } from "./support/fake-llm.ts";
 import { channelToken, connect, testConfig, waitFor } from "./support/harness.ts";
 
 setDefaultTimeout(120_000);
@@ -47,6 +47,8 @@ async function start(overrides: Partial<Config> = {}) {
 
 const isFront = (request: RecordedRequest) => systemPromptOf(request).startsWith(FRONT_SYSTEM_PROMPT);
 const call = (name: string, args: Record<string, unknown>): FakeReply => ({ toolCalls: [{ name, args }] });
+/** The task a background session was given: its first user message. */
+const systemAndFirstUser = (request: RecordedRequest) => conversationOf(request).find(([role]) => role === "user")?.[1] ?? "";
 const freePort = () => {
 	const server = Bun.serve({ port: 0, fetch: () => new Response("") });
 	const port = server.port as number;
@@ -61,7 +63,7 @@ test("the browser is off unless asked for, and its settings are checked", () => 
 	expect(loadConfig(env).browser).toBeUndefined();
 
 	// The live view listens on this machine only unless told otherwise: it controls a logged-in browser.
-	expect(loadConfig({ ...env, CUTIEPI_BROWSER: "1" }).browser).toEqual({ os: "linux", display: 87, viewAddr: "127.0.0.1", viewPort: 6901 });
+	expect(loadConfig({ ...env, CUTIEPI_BROWSER: "1" }).browser).toEqual({ os: "linux", display: 87, viewAddr: "127.0.0.1", viewPort: 6901, waitMs: 120_000 });
 	expect(
 		loadConfig({
 			...env,
@@ -72,6 +74,7 @@ test("the browser is off unless asked for, and its settings are checked", () => 
 			CUTIEPI_BROWSER_VIEW_ADDR: "0.0.0.0",
 			CUTIEPI_BROWSER_VIEW_HOST: "box.tailnet.ts.net",
 			CUTIEPI_BROWSER_DISPLAY: "91",
+			CUTIEPI_BROWSER_WAIT_S: "30",
 		}).browser,
 	).toEqual({
 		executable: "/opt/camoufox/camoufox-bin",
@@ -81,6 +84,7 @@ test("the browser is off unless asked for, and its settings are checked", () => 
 		viewAddr: "0.0.0.0",
 		viewPort: 6901,
 		viewHost: "box.tailnet.ts.net",
+		waitMs: 30_000,
 	});
 	expect(() => loadConfig({ ...env, CUTIEPI_BROWSER: "1", CUTIEPI_BROWSER_OS: "amiga" })).toThrow("must be windows, macos or linux");
 	expect(() => loadConfig({ ...env, CUTIEPI_BROWSER: "1", CUTIEPI_BROWSER_VIEW_HOST: "evil.test --read-only=false" })).toThrow("must be a host name");
@@ -102,6 +106,36 @@ test("the tool server gets Camoufox's own launch options, headed on our display,
 		outputDir: "/data/browser/output",
 		outputMode: "file",
 	});
+});
+
+test("one task has the browser at a time, and the next in line gets it when that task ends", async () => {
+	const lease = new BrowserLease();
+	expect(await lease.acquire("t1", 50)).toBe(true);
+	// The holder's later calls go straight through.
+	expect(await lease.acquire("t1", 50)).toBe(true);
+	expect(lease.holder()).toBe("t1");
+
+	// A second task waits, and gives up after its waiting time.
+	const started = Date.now();
+	expect(await lease.acquire("t2", 80)).toBe(false);
+	expect(Date.now() - started).toBeGreaterThanOrEqual(70);
+	expect(lease.holder()).toBe("t1");
+
+	// Two tasks wait. The first to ask is the first to get it.
+	const second = lease.acquire("t2", 5_000);
+	const third = lease.acquire("t3", 5_000);
+	lease.release("t1");
+	expect(await second).toBe(true);
+	expect(lease.holder()).toBe("t2");
+
+	// A task that ends while waiting is taken out of the line.
+	lease.release("t3");
+	expect(await third).toBe(false);
+	lease.release("t2");
+	expect(lease.holder()).toBeUndefined();
+	// Releasing what is not held changes nothing.
+	lease.release("t9");
+	expect(await lease.acquire("t4", 50)).toBe(true);
 });
 
 test("/browser is a command, not a message for the model", () => {
@@ -134,6 +168,49 @@ test("without the browser nothing about it reaches a model, and /browser says ho
 
 // ---------- with a real Camoufox ----------
 
+withBrowser("two tasks that want the browser at once each read their own page", async () => {
+	const site = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		fetch: (request) =>
+			new Response(`<!doctype html><title>Page ${new URL(request.url).pathname.slice(1)}</title><p>Content.</p>`, { headers: { "content-type": "text/html" } }),
+	});
+	const base = `http://127.0.0.1:${site.port}`;
+	const steps = new Map<string, number>();
+	llm.setResponder((request) => {
+		const last = lastMessageOf(request);
+		if (isFront(request)) {
+			if (last.role === "tool") return { text: "Started." };
+			if (last.text.includes("<peer_message")) return { text: "Noted." };
+			return { toolCalls: [{ name: "delegate", args: { brief: `Open ${base}/one` } }, { name: "delegate", args: { brief: `Open ${base}/two` } }] };
+		}
+		// Each background session opens its page, waits a moment, then looks at the page again.
+		const brief = systemAndFirstUser(request);
+		const url = brief.includes("/one") ? `${base}/one` : `${base}/two`;
+		const step = (steps.get(url) ?? 0) + 1;
+		steps.set(url, step);
+		if (step === 1) return call("mcp__browser__browser_navigate", { url });
+		if (step === 2) return { ...call("mcp__browser__browser_snapshot", {}), delayMs: 700 };
+		return call("report", { summary: `Looked again and saw: ${last.text.match(/Page Title: .*/)?.[0] ?? last.text.slice(0, 200)}` });
+	});
+
+	const { daemon: running, client } = await start({
+		browser: { executable: executable as string, display: 92, viewAddr: "127.0.0.1", viewPort: freePort(), waitMs: 60_000 },
+	});
+	try {
+		await client.say("Open both pages.");
+		await waitFor(() => running.ledger.list().length === 2 && running.ledger.list().every((task) => task.status === "done"), "both tasks to finish", 90_000);
+		const summaries = running.ledger
+			.list()
+			.map((task) => `${task.brief.includes("/one") ? "one" : "two"}: ${task.summary}`)
+			.sort();
+		// Without the lease, the second navigation replaces the page the first task is reading.
+		expect(summaries).toEqual(["one: Looked again and saw: Page Title: Page one", "two: Looked again and saw: Page Title: Page two"]);
+	} finally {
+		void site.stop(true);
+	}
+});
+
 withBrowser("what the browser was given on one run is still there after the daemon restarts", async () => {
 	// A site that hands out a cookie on the first visit and records what later visits bring.
 	const cookies: string[] = [];
@@ -159,7 +236,7 @@ withBrowser("what the browser was given on one run is still there after the daem
 		if (last.role === "user") return call("mcp__browser__browser_navigate", { url });
 		return call("report", { summary: "Opened." });
 	});
-	const browser = { executable: executable as string, display: 94, viewAddr: "127.0.0.1", viewPort: freePort() };
+	const browser = { executable: executable as string, display: 94, viewAddr: "127.0.0.1", viewPort: freePort(), waitMs: 60_000 };
 
 	try {
 		const first = await start({ browser });
@@ -208,7 +285,7 @@ withBrowser("a background session opens a page in Camoufox and reports what is o
 
 	const viewPort = freePort();
 	const { daemon: running, client } = await start({
-		browser: { executable: executable as string, display: 93, viewAddr: "127.0.0.1", viewPort, ...(voxl ? { voxl } : {}) },
+		browser: { executable: executable as string, display: 93, viewAddr: "127.0.0.1", viewPort, waitMs: 60_000, ...(voxl ? { voxl } : {}) },
 	});
 	try {
 		await client.say("What are the opening hours?");

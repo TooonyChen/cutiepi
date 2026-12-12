@@ -288,8 +288,11 @@ export class Supervisor implements PeerOps {
 		return true;
 	}
 
-	private recordSpend(worker: Worker, usage: { input: number; output: number }): void {
-		const task = this.deps.ledger.addTokens(worker.taskId, { input: usage.input, output: usage.output });
+	private recordSpend(worker: Worker, usage: { input: number; output: number; cacheRead?: number; cacheWrite?: number }): void {
+		// A provider with prompt caching reports only the uncached part as input. What the
+		// model read from or wrote to the cache was still processed, so it counts.
+		const input = usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+		const task = this.deps.ledger.addTokens(worker.taskId, { input, output: usage.output });
 		const spent = task.tokens.input + task.tokens.output;
 		if (task.status === "running" && spent > this.deps.limits.taskTokenBudget) {
 			void this.kill(worker.taskId, `token budget of ${this.deps.limits.taskTokenBudget} exceeded (${spent} spent)`);

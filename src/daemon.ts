@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type AgentSession, createMcpExtension, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { BROWSER_NOTE, type Browser, FRONT_BROWSER_NOTE, startBrowser } from "./browser.ts";
+import { BROWSER_NOTE, type Browser, BrowserLease, FRONT_BROWSER_NOTE, startBrowser } from "./browser.ts";
 import { Bus } from "./bus.ts";
 import { type ClientMessage, renderServerMessage, type ServerMessage, type TaskView, type TriggerView, type UserChannel } from "./channel.ts";
 import { type Config, dataPaths } from "./config.ts";
@@ -156,10 +156,22 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const browser: Browser | undefined = config.browser
 		? await startBrowser(config.browser, { dir: paths.browserDir, logFile: join(paths.logsDir, "browser.log") }, log)
 		: undefined;
-	/** Gives a background session the browser tools, declared like built-in tools. */
-	const browserTools = (): ExtensionFactory[] =>
+	const browserLease = new BrowserLease();
+	const browserWaitMs = config.browser?.waitMs ?? 0;
+	/** Gives a background session the browser tools, declared like built-in tools, one task at a time. */
+	const browserTools = (taskId: string): ExtensionFactory[] =>
 		browser
 			? [
+					(pi) => {
+						pi.on("tool_call", async (event) => {
+							if (!event.toolName.startsWith("mcp__browser__")) return undefined;
+							if (await browserLease.acquire(taskId, browserWaitMs)) return undefined;
+							return {
+								block: true,
+								reason: `The browser is in use by task ${browserLease.holder() ?? "another task"} and did not become free within ${Math.round(browserWaitMs / 1000)} seconds. Do what you can without it, or report that the browser was busy.`,
+							};
+						});
+					},
 					createMcpExtension({
 						loadConfig: () => ({
 							servers: [
@@ -193,7 +205,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				cwd: config.workspaceDir,
 				appendSystemPrompt: browser ? `${PEER_PROTOCOL_NOTE}\n\n${BROWSER_NOTE}` : PEER_PROTOCOL_NOTE,
 				contextFiles: true,
-				extensions: [peer.extension, calls.extension, ...browserTools(), ...requestLog(taskId)],
+				extensions: [peer.extension, calls.extension, ...browserTools(taskId), ...requestLog(taskId)],
 			});
 			calls.attach(session);
 			return { session, sendMessage: peer.sendMessage };
@@ -499,6 +511,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 
 	// What reaches the front session decides how its next words are sent.
 	bus.observe((message) => {
+		// A task that has ended no longer needs the browser.
+		if (message.type === "result") browserLease.release(message.taskId);
 		if (message.to !== front.session.sessionId || message.type === "task") return;
 		if (message.type === "result" && message.trigger) {
 			const minIntervalS = triggers.list().find((trigger) => trigger.name === message.trigger)?.minIntervalS ?? 0;
@@ -614,6 +628,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		for (const [taskId, calls] of workerCalls) {
 			if (ledger.get(taskId)?.status !== "running") {
 				workerCalls.delete(taskId);
+				// Normally released when the result is sent. This covers a result nobody was there to receive.
+				browserLease.release(taskId);
 				continue;
 			}
 			const verdict = silenceVerdict(calls.silentForMs(), config.limits);

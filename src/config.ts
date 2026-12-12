@@ -145,6 +145,7 @@ function browser(env: Record<string, string | undefined>): Pick<Config, "browser
 			viewAddr: env.CUTIEPI_BROWSER_VIEW_ADDR?.trim() || "127.0.0.1",
 			viewPort: integer(env, "CUTIEPI_BROWSER_VIEW_PORT", 6901, 1),
 			...(viewHost ? { viewHost } : {}),
+			waitMs: integer(env, "CUTIEPI_BROWSER_WAIT_S", 120, 1) * 1000,
 		},
 	};
 }

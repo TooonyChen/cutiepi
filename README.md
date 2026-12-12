@@ -98,7 +98,9 @@ The Camoufox download is 1.3 GB and takes 2.4 GB on disk. voxl also needs `esbui
 
 Logging in: when a page needs you, the assistant tells you to open the live view. Log in there yourself and say when you are done. The profile is kept in `browser/profile`, so the login is still there after a restart. The assistant never asks for a password in the chat.
 
-Limits: Linux only for now, since the display is Xvfb. All background sessions share the one browser and its tabs. Playwright MCP is pinned to 0.0.78 because later versions are built on a Playwright release that Camoufox 0.5.9 does not support, so the two are upgraded together. A voxl binary is distributed under the GPL because it links x264.
+One task uses the browser at a time. Every client of the tool server works in the same tab, so a second task's first browser call waits until the first task has ended, for up to two minutes (`CUTIEPI_BROWSER_WAIT_S`), and is then told the browser is busy.
+
+Limits: Linux only for now, since the display is Xvfb. Playwright MCP is pinned to 0.0.78 because later versions are built on a Playwright release that Camoufox 0.5.9 does not support, so the two are upgraded together. A voxl binary is distributed under the GPL because it links x264.
 
 ## Where things live
 

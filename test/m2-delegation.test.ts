@@ -208,6 +208,21 @@ test("a task that spends more than its token budget is failed by the runtime", a
 	await waitFor(() => daemon.supervisor.liveSessions === 0, "the background session to be retired");
 });
 
+test("tokens served from the provider's prompt cache count toward the budget", async () => {
+	script({
+		front: simpleFront,
+		// Almost all of the prompt comes from the cache, as it does after the first call of a real task.
+		worker: () => ({ ...call("bash", { command: "true" }), usage: { input: 500, output: 100, cached: 498 } }),
+	});
+	const { daemon, client } = await start({ taskTokenBudget: 1000 });
+
+	await client.say("Do something expensive.");
+	await waitFor(() => daemon.ledger.get("t1")?.status === "failed", "the budget to run out");
+	const task = daemon.ledger.get("t1");
+	expect(task?.failure).toContain("token budget of 1000 exceeded");
+	expect(task?.tokens).toEqual({ input: 1000, output: 200 });
+});
+
 test("delegating past the cap on live sessions is refused", async () => {
 	script({
 		front(last) {

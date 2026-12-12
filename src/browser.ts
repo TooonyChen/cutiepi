@@ -22,6 +22,8 @@ export interface BrowserConfig {
 	viewPort: number;
 	/** The name the user's device reaches this machine by, when that is not localhost. */
 	viewHost?: string;
+	/** How long a task waits for the browser while another task is using it. */
+	waitMs: number;
 }
 
 export interface BrowserPaths {
@@ -44,6 +46,7 @@ export class BrowserError extends Error {}
 export const BROWSER_NOTE = `You have a real web browser: the tools whose names start with mcp__browser__. Use it for pages that need JavaScript or a login, or that refuse a plain HTTP request. It keeps its cookies and logins from one task to the next.
 - A page snapshot is saved to a file. Read or search the file that the tool result names, and use the element references from it to click and type.
 - The user can watch this browser and operate it with their own mouse and keyboard. When a page needs them (a login, a captcha, a confirmation on their phone), call ask, say exactly what they should do in the browser, and carry on when they answer. Never ask for a password or a code in the question itself: they type it into the page.
+- One task uses the browser at a time. When another task has it, your first browser call waits until it is free.
 - Close the tabs you opened when you are done.`;
 
 /** Added to the front session's instructions when the browser is on. */
@@ -52,6 +55,58 @@ export const FRONT_BROWSER_NOTE = `# The browser
 Background sessions can use a real web browser that keeps the user's logins. Delegate anything that needs a web page to be opened, read or operated.
 
 The user can watch that browser and operate it themselves in a live view. When a background session asks for something only the user can do there (log in, solve a captcha), this is theirs to do: tell them what is needed and that the command /browser gives them the link to the live view. When they say it is done, call reply. Never ask the user to send you a password.`;
+
+/**
+ * Who may use the browser right now. Every client of the tool server works in the same
+ * tab, so two tasks at once would each read the page the other one opened. A task gets
+ * the browser on its first browser call and keeps it until the task ends.
+ */
+export class BrowserLease {
+	private current: string | undefined;
+	private readonly waiting: Array<{ taskId: string; grant: (granted: boolean) => void }> = [];
+
+	holder(): string | undefined {
+		return this.current;
+	}
+
+	/** Resolves true once `taskId` has the browser, false when it did not get it within `waitMs`. */
+	acquire(taskId: string, waitMs: number): Promise<boolean> {
+		if (this.current === undefined || this.current === taskId) {
+			this.current = taskId;
+			return Promise.resolve(true);
+		}
+		return new Promise((resolve) => {
+			const entry = {
+				taskId,
+				grant: (granted: boolean) => {
+					clearTimeout(timer);
+					resolve(granted);
+				},
+			};
+			const timer = setTimeout(() => {
+				const index = this.waiting.indexOf(entry);
+				if (index >= 0) this.waiting.splice(index, 1);
+				resolve(false);
+			}, waitMs);
+			this.waiting.push(entry);
+		});
+	}
+
+	/** Called when a task ends. The browser goes to whoever has waited longest. */
+	release(taskId: string): void {
+		for (let index = this.waiting.length - 1; index >= 0; index--) {
+			const entry = this.waiting[index];
+			if (entry?.taskId === taskId) {
+				this.waiting.splice(index, 1);
+				entry.grant(false);
+			}
+		}
+		if (this.current !== taskId) return;
+		const next = this.waiting.shift();
+		this.current = next?.taskId;
+		next?.grant(true);
+	}
+}
 
 /** The Playwright MCP configuration: Camoufox's launch options, headed on our display, one profile. */
 export function mcpConfig(launch: Record<string, unknown>, options: { display: number; profileDir: string; outputDir: string }): Record<string, unknown> {
