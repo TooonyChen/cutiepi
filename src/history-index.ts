@@ -26,6 +26,8 @@ export interface HistorySearchOptions {
 	limit: number;
 	/** Sessions whose claims and messages are left out. */
 	excludeSessions?: readonly string[];
+	/** When given, only these sessions' claims and messages are searched. */
+	onlySessions?: readonly string[];
 	/**
 	 * true: bring the index up to date first, however long that takes.
 	 * false: answer from the index as it is, and with nothing while it is being updated.
@@ -246,11 +248,18 @@ export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 		if (!words || search.limit <= 0) return [];
 
 		const excluded = new Set(search.excludeSessions ?? []);
+		const only = search.onlySessions ? new Set(search.onlySessions) : undefined;
+		if (only?.size === 0) return [];
 		if (search.upToDate) await update(excluded);
 		if (!indexExists()) return [];
 
 		const globs: string[] = [];
-		if (search.kind) globs.push("-g", search.kind === "claim" ? "claims/**" : "messages/**");
+		if (only) {
+			for (const session of only) {
+				if (search.kind !== "message") globs.push("-g", `claims/${session}.md`);
+				if (search.kind !== "claim") globs.push("-g", `messages/${session}.md`);
+			}
+		} else if (search.kind) globs.push("-g", search.kind === "claim" ? "claims/**" : "messages/**");
 		for (const session of excluded) globs.push("-g", `!claims/${session}.md`, "-g", `!messages/${session}.md`);
 		const output = await zg(
 			[search.mode === "exact" ? "--fts" : "--hybrid", words, "--limit", String(search.limit), "--preview", "short", "--trace", ...globs],
@@ -265,7 +274,7 @@ export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 		for (const raw of parseZgOutput(output, search.mode)) {
 			const session = basename(raw.path, ".md");
 			const key = `${raw.path}#${raw.heading}`;
-			if (seen.has(key) || excluded.has(session)) continue;
+			if (seen.has(key) || excluded.has(session) || (only && !only.has(session))) continue;
 			seen.add(key);
 			const folder = basename(dirname(raw.path));
 			const claimNumber = raw.heading.match(/^c(\d+)$/);

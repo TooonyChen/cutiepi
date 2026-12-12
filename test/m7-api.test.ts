@@ -480,6 +480,74 @@ test("earlier conversations can be listed, searched and read back word for word"
 	client.close();
 }, 120_000);
 
+test("a memory search returns the conversation the person had, not the background sessions' working notes", async () => {
+	// The task brief, the background session's own transcript and the result envelope
+	// all mention the passport. Only the user's words and the replies are the person's.
+	llm.setResponder((request) => {
+		if (systemPromptOf(request).startsWith(HANDOFF_WRITER_PROMPT)) return { text: "TITLE: Passport\n\n## Facts and preferences\n- The passport renewal is being looked into [m1-m2]" };
+		const last = lastMessageOf(request);
+		if (!isFront(request)) return last.role === "user" ? call("report", { summary: "Passport renewal checklist: photo, old passport, form B." }) : { text: "Reported." };
+		if (last.role === "tool") return { text: "I asked someone to look into the passport renewal." };
+		if (last.text.includes("<peer_message")) return { text: "The passport renewal steps are ready." };
+		return call("delegate", { brief: `Look up the passport renewal steps for: ${last.text}` });
+	});
+	const running = await start();
+	const client = await connect(running.port, token());
+	await client.say("How do I do my passport renewal?");
+	await waitFor(() => running.ledger.get("t1")?.status === "done", "the task to finish");
+	await waitFor(() => client.said().includes("The passport renewal steps are ready."), "the relayed result");
+	const front = running.frontSessionId;
+	const worker = running.ledger.get("t1")?.assignee;
+	expect(worker).toBeString();
+	await running.rotate("test");
+	const current = running.frontSessionId;
+	await client.say("One more thing about the passport renewal.");
+
+	const found = await api("/api/v1/memory/search?q=passport%20renewal%20checklist&limit=30");
+	expect(found.status).toBe(200);
+	const messages = found.body.results.filter((hit: any) => hit.kind === "message");
+	expect(messages.length).toBeGreaterThan(0);
+	// Nothing from the background session, and nothing the person never saw.
+	expect(messages.filter((hit: any) => hit.session === worker)).toEqual([]);
+	expect(messages.every((hit: any) => hit.session === front || hit.session === current)).toBe(true);
+	expect(messages.every((hit: any) => hit.role === "user" || hit.role === "assistant")).toBe(true);
+	expect(messages.filter((hit: any) => hit.text.startsWith("[tool call") || hit.text.includes("<peer_message"))).toEqual([]);
+	// The earlier conversation and the current one are both searched.
+	expect(messages.some((hit: any) => hit.session === front && hit.role === "user")).toBe(true);
+	expect(messages.some((hit: any) => hit.session === current && hit.role === "user")).toBe(true);
+	client.close();
+}, 120_000);
+
+test("a refused new conversation says why with a stable code", async () => {
+	const running = await start();
+
+	// Nothing has been said yet.
+	const empty = await api("/api/v1/session/new", { method: "POST" });
+	expect(empty.status).toBe(409);
+	expect(empty.body).toMatchObject({ started: false, code: "nothing_to_hand_off" });
+	expect(typeof empty.body.reason).toBe("string");
+
+	// The assistant is still answering.
+	llm.setResponder(() => ({ text: "Slow answer.", delayMs: 1500 }));
+	const client = await connect(running.port, token());
+	const answer = client.say("Take your time.");
+	await waitFor(() => llm.requests.length >= 1, "the front turn to start");
+	const turning = await api("/api/v1/session/new", { method: "POST" });
+	expect(turning.status).toBe(409);
+	expect(turning.body).toMatchObject({ started: false, code: "turn_in_progress" });
+	await answer;
+
+	// A task reports to this conversation and has not finished.
+	delegating(() => ({ hang: true }));
+	await client.say("Do something endless.");
+	await waitFor(() => running.ledger.get("t1")?.status === "running", "the task");
+	await waitFor(() => client.said().includes("Started."), "the front turn to end");
+	const busy = await api("/api/v1/session/new", { method: "POST" });
+	expect(busy.status).toBe(409);
+	expect(busy.body).toMatchObject({ started: false, code: "tasks_running" });
+	client.close();
+});
+
 // ---------- the rest ----------
 
 test("notes, the browser and a new conversation are reachable too", async () => {

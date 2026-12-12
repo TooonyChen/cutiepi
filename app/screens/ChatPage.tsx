@@ -1,7 +1,8 @@
 // The one conversation: history with date separators, tasks as status lines
-// at the time they started, a question card for each task that waits for an
-// answer, the reply being written, the browser block while someone holds the
-// browser, and the composer.
+// after the reply that handed them off, a question card for each task that
+// waits for an answer after the message that relayed the question (see
+// data/thread.ts), the reply being written, the browser block while someone
+// holds the browser, and the composer.
 
 import { Text, View, cleanup, signal } from "nsh";
 import { AssistantMarkdown, AssistantMessage, Conversation, DateSeparator, Turn, UserMessage } from "../components/Conversation";
@@ -12,13 +13,12 @@ import { RecommendationCard, type RecommendationOption } from "../components/Rec
 import { ThinkingState, type TraceRow } from "../components/ThinkingState";
 import { dayKey, dayLabel, duration, shortBrief } from "../data/format";
 import type { PendingMessage, Store } from "../data/store";
-import type { Message, TaskDetail, TaskView } from "../data/types";
+import { arrangeThread, type ThreadEntry } from "../data/thread";
+import type { TaskDetail, TaskView } from "../data/types";
 import { s } from "../strings";
 import { BrowserBlock } from "./BrowserBlock";
 
-type Entry =
-  | { kind: "message"; at: string; message: Message }
-  | { kind: "task"; at: string; task: TaskView };
+type Entry = ThreadEntry;
 
 type Block =
   | { kind: "day"; key: string; label: string }
@@ -122,11 +122,11 @@ function QuestionCard(props: { task: TaskView; store: Store; now: number; onRepl
 }
 
 function EntryView(props: { entry: Entry; store: Store; now: number; onReply: () => void }) {
-  const task = () => (props.entry as Extract<Entry, { kind: "task" }>).task;
+  const task = () => (props.entry as Extract<Entry, { kind: "task" | "question" }>).task;
   const message = () => (props.entry as Extract<Entry, { kind: "message" }>).message;
   return (
     <If
-      when={props.entry.kind === "task"}
+      when={props.entry.kind !== "message"}
       else={
         <If when={message().role === "error"} else={<AssistantMarkdown markdown={message().text} />}>
           <View class="max-w-[620px] flex-row items-start gap-2">
@@ -136,15 +136,14 @@ function EntryView(props: { entry: Entry; store: Store; now: number; onReply: ()
         </If>
       }
     >
-      <View class="flex-col gap-4">
-        <TaskLine task={task()} store={props.store} />
-        <If when={task().status === "running" && task().waiting}>
-          <QuestionCard task={task()} store={props.store} now={props.now} onReply={props.onReply} />
-        </If>
-      </View>
+      <If when={props.entry.kind === "question"} else={<TaskLine task={task()} store={props.store} />}>
+        <QuestionCard task={task()} store={props.store} now={props.now} onReply={props.onReply} />
+      </If>
     </If>
   );
 }
+
+const entryKey = (e: Entry) => (e.kind === "message" ? `m${e.message.id}` : e.kind === "task" ? e.task.id : `q-${e.task.id}`);
 
 export function ChatPage(props: { store: Store }) {
   const store = props.store;
@@ -154,15 +153,7 @@ export function ChatPage(props: { store: Store }) {
   const focusKey = signal(0);
 
   const blocks = (): Block[] => {
-    const messages = store.messages();
-    const first = messages[0];
-    const entries: Entry[] = messages.map((m) => ({ kind: "message", at: m.at, message: m }));
-    for (const task of store.tasks()) {
-      // Tasks that started before the history on screen belong to the history not loaded yet.
-      if (first && Date.parse(task.createdAt) < Date.parse(first.at) && store.hasOlder()) continue;
-      entries.push({ kind: "task", at: task.createdAt, task });
-    }
-    entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.kind === "message" ? -1 : 1));
+    const entries = arrangeThread(store.messages(), store.tasks(), store.hasOlder());
 
     const out: Block[] = [];
     let day = "";
@@ -180,7 +171,7 @@ export function ChatPage(props: { store: Store }) {
         continue;
       }
       if (!group) {
-        group = { kind: "assistant", key: e.kind === "message" ? `g-m${e.message.id}` : `g-${e.task.id}`, entries: [] };
+        group = { kind: "assistant", key: `g-${entryKey(e)}`, entries: [] };
         out.push(group);
       }
       group.entries.push(e);
@@ -200,8 +191,6 @@ export function ChatPage(props: { store: Store }) {
         <PromptBar
           tall
           labels={{ placeholder: s.composerPlaceholder }}
-          models={[{ key: "default", name: s.defaultModel, tag: "" }]}
-          model="default"
           hideAttach
           hideDictation
           focusKey={focusKey()}
@@ -239,7 +228,7 @@ export function ChatPage(props: { store: Store }) {
             <AssistantMessage>
               <Each
                 of={(block() as Extract<Block, { kind: "assistant" }>).entries}
-                key={(e: Entry) => (e.kind === "task" ? e.task.id : `m${e.message.id}`)}
+                key={entryKey}
               >
                 {(entry) => <EntryView entry={entry()} store={store} now={now()} onReply={() => focusKey.set(focusKey() + 1)} />}
               </Each>

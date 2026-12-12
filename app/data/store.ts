@@ -332,16 +332,9 @@ export function createStore(options: StoreOptions) {
     }
     searching.set(true);
     try {
-      const [{ results }, list] = await Promise.all([api.search(query.trim()), api.conversations()]);
-      conversations.set(list.conversations);
-      // The search also reaches background sessions' working transcripts, which
-      // the user never saw. Keep raw messages of the conversation the user had:
-      // the front sessions, the current one and those an earlier summary names.
-      const front = new Set(list.conversations.map((c) => c.session));
-      const current = sessionId();
-      if (current) front.add(current);
-      const shown = results.filter((hit) => hit.kind === "summary" || front.has(hit.session));
-      if (seq === searchSeq) searchResults.set(shown);
+      // The daemon searches only the conversation the person had (docs/api.md).
+      const { results } = await api.search(query.trim());
+      if (seq === searchSeq) searchResults.set(results);
     } catch (error) {
       if (seq === searchSeq) searchResults.set([]);
       fail(error);
@@ -437,13 +430,14 @@ export function createStore(options: StoreOptions) {
         fail(error);
       }
     },
-    async newSession(): Promise<{ ok: boolean; message?: string }> {
+    /** On a refusal, `code` is the daemon's reason (see docs/api.md) and `message` its English text. */
+    async newSession(): Promise<{ ok: boolean; code?: string; message?: string }> {
       try {
         await api.newSession();
         conversations.set(null);
         return { ok: true };
       } catch (error) {
-        if (error instanceof ApiError && error.status === 409) return { ok: false, message: error.message };
+        if (error instanceof ApiError && error.status === 409) return { ok: false, message: error.message, ...(error.code ? { code: error.code } : {}) };
         fail(error);
         return { ok: false, message: error instanceof Error ? error.message : String(error) };
       }

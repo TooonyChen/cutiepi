@@ -31,6 +31,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The daemon's machine-readable reason, when it gives one (such as a refused new conversation). */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -81,9 +83,9 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
       parsed = undefined;
     }
     if (response.status >= 400) {
-      const body = (parsed && typeof parsed === "object" ? parsed : {}) as { error?: unknown; reason?: unknown };
+      const body = (parsed && typeof parsed === "object" ? parsed : {}) as { error?: unknown; reason?: unknown; code?: unknown };
       const message = body.error !== undefined ? String(body.error) : body.reason !== undefined ? String(body.reason) : text;
-      throw new ApiError(response.status, message);
+      throw new ApiError(response.status, message, typeof body.code === "string" ? body.code : undefined);
     }
     return parsed as T;
   }

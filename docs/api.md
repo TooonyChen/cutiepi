@@ -130,6 +130,7 @@ The user sees one conversation that never ends. Underneath, the assistant's cont
 
   Each point of a summary names the raw messages it rests on, `m<from>` to `m<to>` of that session.
 - `GET /api/v1/memory/search?q=passport&limit=8` searches summaries and raw messages by words and by meaning. It takes a few seconds. Results are either `{"kind": "summary", "text", "title", "session", "from", "to", "at"}` or `{"kind": "message", "role", "text", "session", "n", "at"}`. The search always returns its closest matches, so a client shows them as candidates, not as answers. `limit` is 1 to 30.
+  It covers only the conversation the person had: the summaries, and the user's messages and the assistant's replies in the earlier conversations and the current one. Background sessions' transcripts, peer messages and tool results are left out, so `role` is `user` or `assistant`.
 - `GET /api/v1/memory/messages?session=…&from=1&to=2` returns the raw messages behind a pointer, at most 40 at a time: `{"session": "…", "messages": [{"n": 1, "role": "user", "text": "…", "at": "…"}]}`.
 
 ### Browser
@@ -141,7 +142,16 @@ The user sees one conversation that never ends. Underneath, the assistant's cont
 
 ### Conversation
 
-- `POST /api/v1/session/new` replaces the assistant's conversation with a fresh one that starts from the notes and a handoff. It answers `{"started": true, "previous": "<title of the handoff>"}`, or 409 when the assistant is busy or nothing has been said yet.
+- `POST /api/v1/session/new` replaces the assistant's conversation with a fresh one that starts from the notes and a handoff. It answers `{"started": true, "previous": "<title of the handoff>"}`, or 409 with `{"started": false, "code", "reason"}`. `reason` is English text for a person; `code` is stable and says why:
+
+  | `code` | Cause |
+  |---|---|
+  | `turn_in_progress` | The assistant is in the middle of a reply. |
+  | `tasks_running` | A task started from this conversation is still running or waiting for an answer, or a trigger is starting one. |
+  | `rotation_in_progress` | A new conversation is already being started. |
+  | `nothing_to_hand_off` | Nothing has been said in this conversation yet. |
+
+  New codes may be added; a client treats an unknown one like a generic refusal.
 
 ## Webhooks
 

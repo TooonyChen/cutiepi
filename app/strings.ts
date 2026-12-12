@@ -44,7 +44,6 @@ export const s = {
   monthDay: (m: number, d: number) => `${m} 月 ${d} 日`,
   yearMonthDay: (y: number, m: number, d: number) => `${y} 年 ${m} 月 ${d} 日`,
   composerPlaceholder: "回复 cutiepi",
-  defaultModel: "默认模型",
   loadingOlder: "正在加载更早的消息…",
   beginning: "这是对话的开头",
   emptyConversation: "说点什么吧。cutiepi 一直在。",
@@ -143,5 +142,14 @@ export const s = {
   tidyBody: "cutiepi 会把到现在为止的对话写成摘要，然后带着笔记和摘要重新开始。屏幕上的对话会留着，不会消失。",
   tidyConfirm: "整理",
   tidyDone: (title?: string) => (title ? `已整理，摘要：${title}` : "已整理"),
-  tidyRefused: (why: string) => `现在不能整理：${why}`,
+  ok: "好",
+  tidyRefusedTitle: "现在不能整理",
+  /** Why the daemon refused, by its `code`. */
+  tidyRefused: {
+    turn_in_progress: "cutiepi 正在回复，等它说完再整理。",
+    tasks_running: "还有任务在做或在等你回答，做完再整理。",
+    rotation_in_progress: "正在整理，稍等一下。",
+    nothing_to_hand_off: "这段对话还没有可以整理的内容。",
+  } as Record<string, string>,
+  tidyRefusedOther: "稍后再试。",
 };

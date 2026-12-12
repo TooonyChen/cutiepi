@@ -34,7 +34,7 @@ Android, Windows or Linux GTK.
 
 | Component | Change | Why |
 |---|---|---|
-| prompt-bar | `hideAttach`, `hideDictation` (their grid cells stay), `focusKey`. The rainbow shader only mounts when a model can celebrate. The app hides the plus and the mic and shows one model, 默认模型: the daemon has no attachments, dictation or model choice. | The API has nothing behind them. The idle shader logged WebGL warnings on the web. |
+| prompt-bar | `hideAttach`, `hideDictation` (their grid cells stay), `focusKey`. With both hidden and no models the bar is bare: one row with the field and the send button, no empty cells, and a one-line field in `tall`. The rainbow shader only mounts when a model can celebrate. The app uses the bare bar: the daemon has no attachments, dictation or model choice. | The API has nothing behind them. The idle shader logged WebGL warnings on the web. |
 | recommendation-card | `keepAction`: the primary action keeps its label ("回复" focuses the composer instead of accepting). | The question card. |
 | task-rows | A `scheduled` status (a clock), `detailText`, buttons in an open row (`actions`, `onAction`), `pillLabel`, `noRetry`. | The activity page. |
 | context-cards | `wide`, and keys that let two chunks share a title. | The memory page. |

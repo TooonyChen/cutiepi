@@ -6,10 +6,10 @@ import type { HttpFetch } from "../../data/api";
 import type { OpenSocket, SocketHandlers } from "../../data/store";
 import type { BrowserState, ConversationSummary, Message, TaskDetail, TriggerView } from "../../data/types";
 
-export function iso(daysAgo: number, hour = 10, minute = 0): string {
+export function iso(daysAgo: number, hour = 10, minute = 0, second = 0): string {
   const d = new Date();
   d.setDate(d.getDate() - daysAgo);
-  d.setHours(hour, minute, 0, 0);
+  d.setHours(hour, minute, second, 0);
   return d.toISOString();
 }
 
@@ -20,7 +20,8 @@ export function createFakeDaemon() {
     { id: 2, at: iso(1, 9, 1), role: "assistant", text: "好，每天早上查一次上海到大阪的票价，比现在低才告诉你。" },
     { id: 3, at: iso(0, 9), role: "user", text: "帮我订酒店。" },
     { id: 4, at: iso(0, 9, 1), role: "assistant", text: "好，我交给后台去做了。" },
-    { id: 5, at: iso(0, 9, 2), role: "error", text: "模型没有回应，稍后再试。" },
+    { id: 5, at: iso(0, 9, 2), role: "assistant", text: "后台的任务想问你：要订带早餐的房间吗？" },
+    { id: 6, at: iso(0, 9, 3), role: "error", text: "模型没有回应，稍后再试。" },
   ];
   const tasks: TaskDetail[] = [
     {
@@ -28,7 +29,7 @@ export function createFakeDaemon() {
       status: "done",
       brief: "整理待办：把今天的待办整理成一张清单。",
       tokens: 30,
-      createdAt: iso(1, 9, 0),
+      createdAt: iso(1, 9, 0, 30),
       updatedAt: iso(1, 9, 3),
       finishedAt: iso(1, 9, 3),
       waiting: false,
@@ -40,10 +41,11 @@ export function createFakeDaemon() {
       status: "running",
       brief: "订酒店：在难波站附近找三晚的酒店。",
       tokens: 15,
-      createdAt: iso(0, 9, 0, ),
-      updatedAt: iso(0, 9, 1),
+      // Created while the reply that handed it off was being written; asked before that reply was relayed.
+      createdAt: iso(0, 9, 0, 30),
+      updatedAt: iso(0, 9, 1, 30),
       waiting: true,
-      questions: [{ id: "q1", text: "要订带早餐的房间吗？", askedAt: iso(0, 9, 1) }],
+      questions: [{ id: "q1", text: "要订带早餐的房间吗？", askedAt: iso(0, 9, 1, 30) }],
     },
   ];
   let triggers: TriggerView[] = [
@@ -55,6 +57,8 @@ export function createFakeDaemon() {
     { session: "s0", title: "去大阪的行程", endedAt: iso(1, 20), messages: 4, points: [{ text: "12 月 20 日出发，24 日回", from: 1, to: 3 }] },
   ];
   let socket: SocketHandlers | null = null;
+  /** Set to a refusal code to make POST /session/new answer 409 with it. */
+  const state: { refuseNewSession?: string } = {};
   let nextId = history.length + 1;
 
   const push = (event: unknown) => socket?.onMessage(JSON.stringify(event));
@@ -116,7 +120,10 @@ export function createFakeDaemon() {
     if (path === "/memory/messages") {
       return json(200, { session: "s0", messages: [{ n: 1, role: "user", text: "我护照明年 3 月就到期了。", at: iso(2, 19) }] });
     }
-    if (path === "/session/new") return json(200, { started: true, previous: "护照和体检" });
+    if (path === "/session/new") {
+      if (state.refuseNewSession) return json(409, { started: false, code: state.refuseNewSession, reason: "A task is still running." });
+      return json(200, { started: true, previous: "护照和体检" });
+    }
     return json(404, { error: `no route ${path}` });
   };
 
@@ -147,6 +154,7 @@ export function createFakeDaemon() {
   };
 
   return {
+    state,
     calls,
     history,
     tasks,

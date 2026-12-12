@@ -30,6 +30,7 @@ talk to (or use the real one):
 ```sh
 bun run app/dev/daemon.ts                 # prints the address and the token
 bun run app/dev/daemon.ts --browser       # also a real browser and its live view (Camoufox and voxl)
+bun run app/dev/daemon.ts --app app/.nsh/out/cutiepi   # also serves the web build at its own address
 ```
 
 and from `app/`:
@@ -60,22 +61,26 @@ the fake model of `test/support/fake-llm.ts` scripted so the app has something t
 | 整理上下文 (or `POST /session/new`) | the handoff writer answers with a title and two points with pointers, which the memory page shows and searches |
 
 Two triggers and two notes are seeded at start. With `--browser` it uses the Camoufox and voxl builds named by
-`DEV_CAMOUFOX` and `DEV_VOXL` (defaults point at this machine's scratch builds) on X display 97. A real model and API
+`DEV_CAMOUFOX` and `DEV_VOXL`, which it needs (there are no defaults), on X display 97. With `--app` the daemon
+serves the web build (`nsh package . --target web` writes `app/.nsh/out/cutiepi`), so the app is same-origin and its
+first run asks only for the token. A real model and API
 keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/tsc --noEmit -p tsconfig.json`.
 
 ## Test
 
 ```sh
-nsh test .                                          # 47 headless tests
-NSH_TSC=../node_modules/.bin/tsc nsh check .        # type check (TypeScript 7)
+nsh test .                                          # 56 headless tests
+nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
 - `tests/store.test.tsx`: the data layer on a fake daemon and a manual clock: first page and scrolling back,
   reconnect with backoff and catch-up after a gap, a message pushed twice, streaming pieces replaced by the final
   message, a sent message settled by its echo, sending over HTTP while disconnected, task events, a refused token,
-  the memory search's debounce and filter.
+  the memory search's debounce, the refusal code of 整理上下文.
+- `tests/thread.test.tsx`: where tasks go in the conversation (`data/thread.ts`), and that live events and a reload
+  give the same order.
 - `tests/app.test.tsx`: each screen on an in-memory daemon (`tests/fixtures/fakeDaemon.ts`): the conversation, task
-  lines and the question card, the browser block, the activity page's actions, memory, the 更多 menu, the phone
+  lines and the question card and their order, the composer without a model control, the browser block, the activity page's actions, memory, the 更多 menu and a refused 整理上下文, the phone
   drawer. `tests/firstrun.test.tsx`: the real entry's first run with the network stubbed.
 - The other files test the kit's components.
 
@@ -84,16 +89,21 @@ NSH_TSC=../node_modules/.bin/tsc nsh check .        # type check (TypeScript 7)
 - **对话**: the history with day separators (今天, 昨天, then dates); older messages load when you scroll to the
   top. Assistant text is streaming Markdown; errors are quiet rows of their own. A message shows at once and is
   settled by the daemon's echo. Return sends, Shift+Return breaks the line. Each task that started within the shown
-  history is a status line at the time it was created, with an icon by state; opened, it shows the brief, the
-  questions and answers, and the result. A task waiting for an answer adds a question card: "回复" focuses the
+  history is a status line with an icon by state, right after the assistant's reply that handed it off; opened, it
+  shows the brief, the questions and answers, and the result. A task waiting for an answer adds a question card
+  right after the message that relayed the question; until such a message arrives, both stay at the end
+  (`data/thread.ts`). The card: "回复" focuses the
   composer, "其他做法" offers "停止任务". While a task or the user holds the browser, the browser block shows at the
   end: who holds it, a full-window button, and "接管" / "完成，交还".
 - **活动**: 正在做 (running tasks, with 停止), 在留意 (triggers with their schedule in words, 立即运行, and 删除 after
   a confirmation), 已完成 (newest first, 20 at a time). A row opens to its detail.
 - **记忆**: a search over earlier conversations (debounced; it takes seconds and says so), 长期笔记, 以前的摘要. A
   result or a summary opens the raw messages behind it.
+- **Composer**: the field and the send button on one row. The daemon has no attachments, dictation or model
+  choice, so the app shows none of them.
 - **Header**: "cutiepi", a status (the first that applies: 已断开，正在重连 / 你在操作浏览器 / 正在用浏览器 /
-  N 件事在等你 / 正在回复 / 空闲) and 更多 (整理上下文 after a confirmation, 连接设置).
+  N 件事在等你 / 正在回复 / 空闲) and 更多 (整理上下文 after a confirmation, 连接设置). When the daemon refuses
+  整理上下文, the app says why in its own words, by the refusal's `code`.
 - On a narrow window (below 1024pt) there is no window chrome; the menu button opens the sidebar as a drawer.
 
 # The component kit
@@ -132,7 +142,7 @@ use `self-center` in rows).
 
 ### Conversation
 
-**PromptBar** `variant?` (`rounded` `pill`), `tall?`, `hideAttach?`, `hideDictation?`, `focusKey?` (a change focuses the field), `labels?` (`placeholder`, `listening`, `sourcesHint`,
+**PromptBar** `variant?` (`rounded` `pill`), `tall?`, `hideAttach?`, `hideDictation?`, `focusKey?` (a change focuses the field; with both hidden and no `models`, the bar is bare: the field and the send button on one row), `labels?` (`placeholder`, `listening`, `sourcesHint`,
 `commandsHint`, `noMatches`, `connect`, `connected`), `value?` + `onChange?(text)` (own), `onSend?(text)`,
 `attachments?` + `onRemoveAttachment?(i)`, `onAttach?()`, `sources?: PromptSource[]` (`@` menu: `key name desc glyph?
 icon? attach? connect? connected?`), `commands?: PromptCommand[]` (`/` menu), `onConnect?(key)`, `models?:

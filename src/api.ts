@@ -30,6 +30,16 @@ export interface StatusView {
 	time: string;
 }
 
+/** Why the conversation could not be replaced just now. One value per cause; clients may rely on them. */
+export type NewSessionRefusal = "turn_in_progress" | "tasks_running" | "rotation_in_progress" | "nothing_to_hand_off";
+
+const REFUSAL_REASONS: Record<NewSessionRefusal, string> = {
+	turn_in_progress: "The assistant is in the middle of a reply.",
+	tasks_running: "A task started from this conversation is still running or waiting for an answer.",
+	rotation_in_progress: "A new conversation is already being started.",
+	nothing_to_hand_off: "Nothing has been said in this conversation yet.",
+};
+
 /** What the API needs from the daemon. */
 export interface ApiDeps {
 	token: string;
@@ -57,11 +67,12 @@ export interface ApiDeps {
 	handBackBrowser(): BrowserView | undefined;
 	/** Earlier conversations as their handoffs summarised them, newest first. */
 	conversations(): ConversationView[];
+	/** Searches the conversation the person had: the front sessions' summaries and what was said in them. */
 	searchMemory(query: string, limit: number): Promise<MemoryHitView[]>;
 	/** The raw messages behind a pointer. Undefined when the session is not known. */
 	readMemory(session: string, from: number, to: number): { session: string; messages: Array<{ n: number; role: string; text: string; at: string }> } | undefined;
-	/** Replaces the conversation now. Undefined when that is not possible at the moment. */
-	newSession(): Promise<{ title: string } | undefined>;
+	/** Replaces the conversation now, or says why that is not possible at the moment. */
+	newSession(): Promise<{ title: string } | { refused: NewSessionRefusal }>;
 }
 
 /** A page in a browser names itself in Origin. Other programs send none. */
@@ -244,8 +255,9 @@ export function createApi(deps: ApiDeps): Hono {
 	});
 
 	api.post("/session/new", async (c) => {
-		const handoff = await deps.newSession();
-		return handoff ? c.json({ started: true, previous: handoff.title }) : c.json({ started: false, reason: "The assistant is in the middle of something, or there is nothing to hand off yet." }, 409);
+		const outcome = await deps.newSession();
+		if ("refused" in outcome) return c.json({ started: false, code: outcome.refused, reason: REFUSAL_REASONS[outcome.refused] }, 409);
+		return c.json({ started: true, previous: outcome.title });
 	});
 
 	guarded.route("/api/v1", api);

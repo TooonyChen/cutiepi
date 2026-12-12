@@ -68,8 +68,9 @@ export function Main(props: {
     if (answer.action !== "tidy") return;
     const result = await store.newSession();
     await AlertDialog.show({
-      title: result.ok ? s.tidyDone() : s.tidyRefused(result.message ?? ""),
-      actions: [{ id: "ok", label: "好", role: "default" }],
+      title: result.ok ? s.tidyDone() : s.tidyRefusedTitle,
+      ...(result.ok ? {} : { description: (result.code ? s.tidyRefused[result.code] : undefined) ?? s.tidyRefusedOther }),
+      actions: [{ id: "ok", label: s.ok, role: "default" }],
     });
   };
 

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AgentSession, createMcpExtension, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { API_VERSION, createApi } from "./api.ts";
+import { API_VERSION, createApi, type NewSessionRefusal } from "./api.ts";
 import { createAppFiles, openAppDir } from "./app-files.ts";
 import { BROWSER_NOTE, type Browser, BrowserLease, FRONT_BROWSER_NOTE, liveViewOrigin, startBrowser } from "./browser.ts";
 import { Bus } from "./bus.ts";
@@ -151,6 +151,8 @@ function taskView(task: Task): TaskView {
 /** What one request for raw history may return. */
 const MEMORY_RANGE_MESSAGES = 40;
 const MEMORY_MESSAGE_CHARS = 4000;
+/** A search asks the index for more than it returns, as hits outside the conversation the person saw are dropped. */
+const MEMORY_SEARCH_OVERFETCH = 3;
 
 /** A result longer than this is cut in the detail view. The file has all of it. */
 const RESULT_VIEW_CHARS = 100_000;
@@ -575,12 +577,20 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				}));
 		},
 		searchMemory: async (query, limit): Promise<MemoryHitView[]> => {
-			const hits = await index.search(query, { mode: "hybrid", limit, upToDate: true });
-			return hits.map((hit) =>
-				hit.kind === "claim"
-					? { kind: "summary", text: hit.claim.text, title: hit.claim.title, session: hit.claim.session, from: hit.claim.from, to: hit.claim.to, at: hit.claim.created }
-					: { kind: "message", role: hit.message.role, text: hit.message.text.slice(0, MEMORY_MESSAGE_CHARS), session: hit.session, n: hit.message.n, at: hit.message.time },
-			);
+			// The conversation the person had: every front session that was handed off,
+			// and the current one. Background sessions' transcripts are working notes,
+			// and in a front transcript only the user's words and the replies were shown:
+			// a turn that only called a tool said nothing to the person.
+			const sessions = [...new Set([...handoffs.list().map((handoff) => handoff.session), front.session.sessionId])];
+			const hits = await index.search(query, { mode: "hybrid", limit: limit * MEMORY_SEARCH_OVERFETCH, upToDate: true, onlySessions: sessions });
+			return hits
+				.filter((hit) => hit.kind === "claim" || ((hit.message.role === "user" || hit.message.role === "assistant") && !hit.message.text.startsWith("[tool call")))
+				.slice(0, limit)
+				.map((hit) =>
+					hit.kind === "claim"
+						? { kind: "summary", text: hit.claim.text, title: hit.claim.title, session: hit.claim.session, from: hit.claim.from, to: hit.claim.to, at: hit.claim.created }
+						: { kind: "message", role: hit.message.role, text: hit.message.text.slice(0, MEMORY_MESSAGE_CHARS), session: hit.session, n: hit.message.n, at: hit.message.time },
+				);
 		},
 		readMemory: (session, from, to) => {
 			const file = findTranscriptFile(paths.sessionsDir, session);
@@ -595,8 +605,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			};
 		},
 		newSession: async () => {
-			const handoff = await rotate("requested by the user");
-			return handoff ? { title: handoff.title } : undefined;
+			const outcome = await tryRotate("requested by the user");
+			return "handoff" in outcome ? { title: outcome.handoff.title } : outcome;
 		},
 	});
 
@@ -732,18 +742,33 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		ledger.requestedBy(front.session.sessionId).filter((task) => task.status === "running").length;
 
 	async function rotate(reason: string): Promise<Handoff | undefined> {
-		// Results of running tasks are addressed to this session, and a turn in flight
-		// belongs to an exchange with the user. Neither may be cut off.
-		if (rotating || front.session.isStreaming || runningFrontTasks() > 0 || startingTriggerTasks > 0) return undefined;
+		const outcome = await tryRotate(reason);
+		return "handoff" in outcome ? outcome.handoff : undefined;
+	}
+
+	/** Why the front session cannot be replaced right now, or undefined when it can. */
+	function rotationRefusal(): NewSessionRefusal | undefined {
+		if (rotating) return "rotation_in_progress";
+		// A turn in flight belongs to an exchange with the user, and results of running
+		// tasks are addressed to this session. Neither may be cut off.
+		if (front.session.isStreaming) return "turn_in_progress";
+		if (runningFrontTasks() > 0 || startingTriggerTasks > 0) return "tasks_running";
+		const file = front.session.sessionFile;
+		if (!file || !existsSync(file)) return "nothing_to_hand_off";
+		return undefined;
+	}
+
+	async function tryRotate(reason: string): Promise<{ handoff: Handoff } | { refused: NewSessionRefusal }> {
+		const refused = rotationRefusal();
+		if (refused) return { refused };
 		const old = front;
-		const oldFile = old.session.sessionFile;
-		if (!oldFile || !existsSync(oldFile)) return undefined;
+		const oldFile = old.session.sessionFile as string;
 
 		rotating = true;
 		try {
 			// Always from the raw transcript of this period, never from an earlier handoff.
 			const handoff = await writeHandoff(loadTranscript(oldFile), complete);
-			if (!handoff) return undefined;
+			if (!handoff) return { refused: "nothing_to_hand_off" };
 			handoffs.save(handoff);
 			refreshIndex();
 
@@ -755,7 +780,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			persistFront(oldFile);
 			old.session.dispose();
 			log(`front session rotated (${reason}): ${old.session.sessionId} -> ${next.session.sessionId}`);
-			return handoff;
+			return { handoff };
 		} finally {
 			rotating = false;
 			// Whichever session is the front now gets what the user said in the meantime.

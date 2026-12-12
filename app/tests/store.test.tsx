@@ -55,6 +55,7 @@ function fakeDaemon() {
       });
     }
     if (path === "/memory/conversations") return json(200, { conversations: [] });
+    if (path === "/session/new") return json(409, { started: false, code: "turn_in_progress", reason: "The assistant is in the middle of a reply." });
     return json(404, { error: "no route" });
   };
   return { history, requests, tasks, posted, fetchImpl };
@@ -274,7 +275,7 @@ test("a rejected token stops reconnecting", async () => {
   expect(sockets.opened).toHaveLength(1);
 });
 
-test("memory search waits for typing to pause, keeps the latest answer and only the user's conversation", async () => {
+test("memory search waits for typing to pause and keeps the latest answer", async () => {
   const { daemon, clock, sockets, store } = setup();
   store.start();
   sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
@@ -285,8 +286,17 @@ test("memory search waits for typing to pause, keeps the latest answer and only 
   clock.advance(300);
   await flush();
   expect(daemon.requests.filter((r) => r.includes("/memory/search"))).toEqual(["GET /api/v1/memory/search?q=%E6%8A%A4%E7%85%A7&limit=12"]);
-  expect(store.searchResults()?.map((h) => h.text)).toEqual(["hit 护照", "summary"]);
+  // The daemon decides what belongs to the conversation; the app shows what it returns.
+  expect(store.searchResults()?.map((h) => h.text)).toEqual(["hit 护照", "You are a background session.", "summary"]);
   expect(store.searching()).toBe(false);
   store.search("");
   expect(store.searchResults()).toBe(null);
+});
+
+test("a refused new conversation gives the daemon's code to the screen", async () => {
+  const { sockets, store } = setup();
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  expect(await store.newSession()).toEqual({ ok: false, code: "turn_in_progress", message: "The assistant is in the middle of a reply." });
 });

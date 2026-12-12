@@ -72,7 +72,10 @@ export type PromptBarProps = {
   /** Dictation is on: the mic shows a level meter. */
   listening?: boolean;
   onDictationToggle?: () => void;
-  /** Keep the plus or the mic out of sight (their place in the grid stays). */
+  /**
+   * Keep the plus or the mic out of sight (their place in the grid stays). With both
+   * hidden and no models, the bar is bare: the field and the send button on one row.
+   */
   hideAttach?: boolean;
   hideDictation?: boolean;
   /** Changing it moves the keyboard focus into the field. */
@@ -191,8 +194,10 @@ export function PromptBar(props: PromptBarProps) {
     active.set(0);
   });
 
+  const bare = () => props.hideAttach === true && props.hideDictation === true && (props.models?.length ?? 0) === 0;
   const wide = () =>
-    props.tall === true || draft().includes("\n") || (inlineWidth() > 0 && textWidth() + 8 > inlineWidth());
+    !bare() &&
+    (props.tall === true || draft().includes("\n") || (inlineWidth() > 0 && textWidth() + 8 > inlineWidth()));
 
   let lastFocusKey = props.focusKey;
   effect(() => {
@@ -335,28 +340,34 @@ export function PromptBar(props: PromptBarProps) {
 
         <View
           class={`grid items-end gap-x-1 gap-y-1.5 ${
-            wide() ? "grid-cols-[28px_auto_minmax(0,1fr)_28px_28px]" : "grid-cols-[28px_minmax(0,1fr)_auto_28px_28px]"
+            bare()
+              ? "grid-cols-[minmax(0,1fr)_28px]"
+              : wide()
+                ? "grid-cols-[28px_auto_minmax(0,1fr)_28px_28px]"
+                : "grid-cols-[28px_minmax(0,1fr)_auto_28px_28px]"
           }`}
         >
-          <Button
-            onPress={() => {
-              modelOpen.set(false);
-              if (props.sources && props.sources.length > 0) plusOpen.set(!plusOpen());
-              else props.onAttach?.();
-              input?.focus();
-            }}
-            expanded={plusOpen()}
-            disabled={props.hideAttach ?? false}
-            accessibilityLabel="Add attachments and sources"
-            class={`size-7 items-center justify-center justify-self-start text-ink-3 transition-all duration-150 hover:bg-hover hover:text-ink active:scale-[0.94] ${control()} ${
-              plusOpen() ? "bg-hover text-ink" : ""
-            } ${props.hideAttach ? "invisible" : ""} ${wide() ? "col-start-1 row-start-2" : "col-start-1 row-start-1"}`}
-          >
-            <Icon glyph="plus" size={16} />
-          </Button>
+          <If when={!bare()}>
+            <Button
+              onPress={() => {
+                modelOpen.set(false);
+                if (props.sources && props.sources.length > 0) plusOpen.set(!plusOpen());
+                else props.onAttach?.();
+                input?.focus();
+              }}
+              expanded={plusOpen()}
+              disabled={props.hideAttach ?? false}
+              accessibilityLabel="Add attachments and sources"
+              class={`size-7 items-center justify-center justify-self-start text-ink-3 transition-all duration-150 hover:bg-hover hover:text-ink active:scale-[0.94] ${control()} ${
+                plusOpen() ? "bg-hover text-ink" : ""
+              } ${props.hideAttach ? "invisible" : ""} ${wide() ? "col-start-1 row-start-2" : "col-start-1 row-start-1"}`}
+            >
+              <Icon glyph="plus" size={16} />
+            </Button>
+          </If>
 
           <View
-            class={wide() ? "col-span-5 col-start-1 row-start-1" : "col-start-2 row-start-1"}
+            class={bare() ? "col-start-1 row-start-1" : wide() ? "col-span-5 col-start-1 row-start-1" : "col-start-2 row-start-1"}
             onLayout={(e) => {
               if (!wide()) inlineWidth.set(e.bounds.size.width);
             }}
@@ -384,7 +395,8 @@ export function PromptBar(props: PromptBarProps) {
                 props.tall ? "px-2 py-2 text-[14px] leading-5" : "px-1 py-[5px] text-[13px] leading-[18px]"
               }`}
               style={{
-                height: Math.min(100, Math.max(props.tall ? 68 : 28, contentHeight() + (props.tall ? 16 : 10))),
+                // A bare tall bar needs no room for a row of controls under the text.
+                height: Math.min(100, Math.max(props.tall ? (bare() ? 36 : 68) : 28, contentHeight() + (props.tall ? 16 : 10))),
               }}
             />
           </View>
@@ -442,21 +454,23 @@ export function PromptBar(props: PromptBarProps) {
             )}
           </If>
 
-          <Button
-            onPress={() => props.onDictationToggle?.()}
-            accessibilityLabel={props.listening ? "Stop dictation" : "Start dictation"}
-            accessibilityState={{ pressed: props.listening ?? false }}
-            disabled={props.hideDictation ?? false}
-            class={`size-7 items-center justify-center transition-all duration-150 active:scale-[0.94] ${control()} ${
-              props.listening ? "bg-accent-tint text-accent-ink" : "text-ink-3 hover:bg-hover hover:text-ink"
-            } ${props.hideDictation ? "invisible" : ""} col-start-4 ${wide() ? "row-start-2" : "row-start-1"}`}
-          >
-            <If when={props.listening} else={<Icon glyph="mic" size={15} />}>
-              <LevelMeter />
-            </If>
-          </Button>
+          <If when={!bare()}>
+            <Button
+              onPress={() => props.onDictationToggle?.()}
+              accessibilityLabel={props.listening ? "Stop dictation" : "Start dictation"}
+              accessibilityState={{ pressed: props.listening ?? false }}
+              disabled={props.hideDictation ?? false}
+              class={`size-7 items-center justify-center transition-all duration-150 active:scale-[0.94] ${control()} ${
+                props.listening ? "bg-accent-tint text-accent-ink" : "text-ink-3 hover:bg-hover hover:text-ink"
+              } ${props.hideDictation ? "invisible" : ""} col-start-4 ${wide() ? "row-start-2" : "row-start-1"}`}
+            >
+              <If when={props.listening} else={<Icon glyph="mic" size={15} />}>
+                <LevelMeter />
+              </If>
+            </Button>
+          </If>
 
-          <View class={`col-start-5 ${wide() ? "row-start-2" : "row-start-1"}`}>
+          <View class={bare() ? "col-start-2 row-start-1" : `col-start-5 ${wide() ? "row-start-2" : "row-start-1"}`}>
             <SendButton enabled={canSend()} round={pill()} testID="prompt-send" onPress={send} />
           </View>
         </View>

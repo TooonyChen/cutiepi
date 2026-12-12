@@ -85,6 +85,50 @@ test("memory: search shows candidates, then the raw messages behind one; notes a
   await app.waitFor("text:我护照明年 3 月就到期了。");
 });
 
+test("conversation: a task shows after the reply that handed it off, its card after the relayed question", async () => {
+  const app = await open("./fixtures/AppChat.fixture.tsx", wide);
+  await app.waitFor("text:要订带早餐的房间吗？");
+  const texts = app.texts();
+  const where = (text: string) => texts.indexOf(text);
+  const order = ["帮我订酒店。", "好，我交给后台去做了。", "订酒店：等你回答", "后台的任务想问你：要订带早餐的房间吗？", "要订带早餐的房间吗？", "模型没有回应，稍后再试。"];
+  for (const text of order) expect(where(text)).toBeGreaterThan(-1);
+  const positions = order.map(where);
+  expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  // Yesterday's finished task follows yesterday's reply, not the message before it.
+  expect(where("做完了：整理待办")).toBeGreaterThan(where("好，每天早上查一次上海到大阪的票价，比现在低才告诉你。"));
+});
+
+test("composer: no model control and no empty slots, and it is no taller than one line needs", async () => {
+  const app = await open("./fixtures/AppChat.fixture.tsx", wide);
+  await app.waitFor("text:昨天");
+  expect(app.shows("label:Choose model")).toBe(false);
+  expect(app.shows("label:Add attachments and sources")).toBe(false);
+  expect(app.shows("label:Start dictation")).toBe(false);
+  expect(app.shows("id:prompt-send")).toBe(true);
+
+  const bars = await open("./fixtures/BarePrompt.fixture.tsx", { width: 800, height: 600, platform: "web" });
+  await bars.waitUntil(() => bars.texts().some((t) => /^bare height: [1-9]/.test(t)) && bars.texts().some((t) => /^full height: [1-9]/.test(t)));
+  const height = (name: string) => Number(bars.texts().find((t) => t.startsWith(`${name} height: `))?.split(": ")[1]);
+  expect(bars.shows("label:Choose model")).toBe(true);
+  // One row: the field (36) inside the padding and border, against the full bar's two rows.
+  expect(height("bare")).toBeLessThanOrEqual(66);
+  expect(height("bare")).toBeLessThan(height("full"));
+});
+
+test("header: a refused tidy says why in Chinese, by the daemon's code", async () => {
+  const app = await open("./fixtures/AppTidyRefused.fixture.tsx", wide);
+  await app.waitFor("text:昨天");
+  const shown: Array<{ title: string; message: string }> = [];
+  app.onDialog((dialog) => {
+    shown.push({ title: dialog.title ?? "", message: dialog.message ?? "" });
+    return dialog.title === "整理上下文？" ? "整理" : "好";
+  });
+  await app.press("label:更多");
+  await app.press("id:menu-tidy");
+  await app.waitUntil(() => shown.length >= 2);
+  expect(shown[1]).toEqual({ title: "现在不能整理", message: "还有任务在做或在等你回答，做完再整理。" });
+});
+
 test("header: the more menu tidies the context after a confirmation", async () => {
   const app = await open("./fixtures/AppChat.fixture.tsx", wide);
   await app.waitFor("text:昨天");
