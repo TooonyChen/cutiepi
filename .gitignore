@@ -4,3 +4,4 @@ node_modules/
 !.env.example
 spike/out/
 evals/results/
+.claude/worktrees/
