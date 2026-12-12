@@ -45,6 +45,18 @@ function textOf(content: unknown): string {
 		.join("\n");
 }
 
+/** Every entry of a session file, the header first, as Pi parses it. Empty when there is no file. */
+export function readSessionFile(file: string): ReturnType<typeof parseSessionEntries> {
+	if (!existsSync(file)) return [];
+	// Pi skips lines it cannot parse, so a torn last line after a crash is harmless.
+	return parseSessionEntries(readFileSync(file, "utf8"));
+}
+
+/** How many entries a session file holds, the header not counted: the same count as Pi's getEntryCount() for a session opened on it. */
+export function sessionEntryCount(file: string | undefined): number {
+	return file ? readSessionFile(file).filter((entry) => entry.type !== "session").length : 0;
+}
+
 /** Custom messages that our own memory layer injected. They are not part of the conversation. */
 const MEMORY_TYPES = new Set(["recall"]);
 
@@ -52,8 +64,7 @@ export function loadTranscript(file: string): Transcript {
 	const messages: TranscriptMessage[] = [];
 	let sessionId = "";
 	let startedAt = "";
-	// Pi skips lines it cannot parse, so a torn last line after a crash is harmless.
-	for (const entry of parseSessionEntries(readFileSync(file, "utf8"))) {
+	for (const entry of readSessionFile(file)) {
 		const time = typeof entry.timestamp === "string" ? entry.timestamp : "";
 		if (entry.type === "session") {
 			sessionId = entry.id;

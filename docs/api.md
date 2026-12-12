@@ -40,6 +40,10 @@ From the daemon:
 | `browser` | `control`, `task` | Who operates the browser changed: `nobody`, `assistant` (with the task) or `user` |
 | `settings` | | The settings changed, or the Telegram bot's state or its waiting list did. Fetch `GET /api/v1/settings` again |
 | `tasks`, `triggers`, `notice` | | Answers to the commands below |
+| `task_following` | `taskId`, `lastEntry` | Answer to `follow_task`: the newest entry of the task's conversation now. See [Task conversations](#task-conversations) |
+| `task_entry` | `taskId`, `entry` | A new or changed entry of a followed task's conversation. Only to clients that follow the task |
+| `task_delta` | `taskId`, `text` | A piece of the text a followed task's session is writing. Only to clients that follow the task |
+| `task_message_outcome` | `taskId`, `delivered`, then `outcome` (and `questionId`) or `code` and `reason` | Answer to `task_message`, the same as `POST /api/v1/tasks/:id/messages` answers |
 
 From the client:
 
@@ -52,6 +56,8 @@ From the client:
 | `new_session` | | Replace the conversation now |
 | `browser_view` | | Answered with a `notice` that holds the link to the live view |
 | `browser_takeover`, `browser_handback` | | The user operates the browser themselves, then gives it back. Answered with a `notice` |
+| `follow_task`, `unfollow_task` | `taskId` | Start or stop getting a task's conversation as it happens. `follow_task` is answered with `task_following`, or an `error` for an unknown task. At most 20 tasks per connection |
+| `task_message` | `taskId`, `text` | Say something to a task directly. Answered with `task_message_outcome` |
 
 `id` counts up from 1 over the whole history. A message that is pushed again, because no client was there the first time, has the same `id`, so a client drops what it already shows.
 
@@ -96,6 +102,90 @@ The history is what the user saw. It is not emptied when the assistant's convers
 `GET /api/v1/tasks/:id` adds `summary` (what was reported), `questions` (each with `id`, `text`, `askedAt`, and `answer` and `answeredAt` once answered) and `result` (the full result file, cut at 100,000 characters, with `resultTruncated` when it was).
 
 `POST /api/v1/tasks/:id/cancel` answers `{"cancelled": true}`, or `false` when the task had already ended.
+
+Since M9 a question in `GET /api/v1/tasks/:id` may carry `answeredBy`: `requester` (the session that delegated the task answered, normally the assistant on the person's behalf) or `person` (the person answered in the task's view). A question without it was answered by the requester.
+
+### Task conversations
+
+A task has a conversation of its own, apart from the main one. The person opens a task, reads what its background session did and is doing, and talks to that session directly. The main conversation does not change: only the assistant speaks there, and nothing a task's session writes appears in it.
+
+#### Reading it
+
+`GET /api/v1/tasks/:id/messages?limit=50` returns the newest entries, oldest first:
+
+```json
+{
+  "task": { "id": "t3", "status": "running", "brief": "…", "tokens": 5120, "createdAt": "…", "updatedAt": "…", "waiting": false },
+  "live": true,
+  "entries": [
+    { "n": 1, "at": "…", "kind": "brief", "text": "Find a dentist near the office with a free slot next week." },
+    { "n": 2, "at": "…", "kind": "assistant", "text": "Looking at the clinic's page." },
+    { "n": 3, "at": "…", "kind": "step", "id": "call_7", "tool": "mcp__browser__browser_navigate", "summary": "https://example.com/booking", "status": "ok", "output": "…", "finishedAt": "…" },
+    { "n": 4, "at": "…", "kind": "question", "questionId": "q2", "text": "Morning or afternoon?" },
+    { "n": 5, "at": "…", "kind": "answer", "questionId": "q2", "text": "Morning.", "answeredBy": "person" },
+    { "n": 6, "at": "…", "kind": "step", "id": "call_9", "tool": "bash", "summary": "curl -s https://example.com/slots", "status": "running" }
+  ],
+  "hasMore": false
+}
+```
+
+- Paging is that of `GET /messages`: `before=<n>` gives the entries just before that one, `after=<n>` what is new since that one, and `limit` is 1 to 200. `before` and `after` together are refused with 400. An unknown task is 404.
+- `live` is true while the task's session runs in the daemon. The conversation is read from the session's file, which Pi appends to as the session works, so reading never disturbs a running task, and a task that ended long ago reads the same way.
+- `n` counts up from 1 and never changes for an entry. An entry that changes keeps its `n`: a step goes from `running` to `ok`. A client keeps entries by `n` and replaces one when it arrives again.
+
+Each entry has `n`, `at` (when it was written) and `kind`:
+
+| `kind` | Fields | What it is |
+|---|---|---|
+| `brief` | `text` | What the task was asked to do. Always `n` 1 |
+| `assistant` | `text` | What the session wrote. Only the person reads this, here |
+| `step` | `id`, `tool`, `summary`, `status`, `output`, `outputTruncated`, `outputChars`, `finishedAt` | One tool call. `summary` is one line, at most 160 characters, about what it was called with: the command, the file, the address, else its arguments as JSON. `status` is `running`, `ok`, `error`, or `interrupted` (it never finished and the session is no longer running). `output` is the first 2,000 characters of what the tool returned; when there was more, `outputTruncated` is true and `outputChars` gives the full length. `output` and `finishedAt` are absent while it runs |
+| `person` | `text` | What the person said to the task directly |
+| `question` | `questionId`, `text` | The session asked something and waits for the answer |
+| `answer` | `questionId`, `text`, `answeredBy` | The answer it got. `answeredBy` is `requester` (normally the assistant, on the person's behalf), `person`, or `nobody`: the question timed out or the task ended, and `text` says so |
+| `result` | `status`, `summary`, `failure` | The task closed: `done` or `failed`, with what it reported or why it failed |
+| `notice` | `text` | Something the runtime told the session (a reminder to report), or a model request that failed |
+| `peer` | `text` | A message from another session: the result of, or a question from, a task this one delegated itself |
+
+- `text` of `brief`, `assistant`, `person` and `peer` is cut at 20,000 characters, with `truncated: true`.
+- A client shows the steps in a compact form and the `assistant`, `person`, `question` and `answer` entries as the conversation. `ask` and `report` calls are not steps: they show as `question` and `answer`, and as `result`.
+- The daemon's own secrets (the channel token, the keys and the bot token in the settings, webhook secrets, the live view's token) are replaced by `[redacted]` wherever they appear, also when a session came across one while it worked.
+- Fields may be added. A client ignores what it does not know, and shows an entry of an unknown `kind` as nothing, or as a plain line.
+
+#### Following it live
+
+Send `{"type": "follow_task", "taskId": "t3"}` on the WebSocket, then fetch `GET /api/v1/tasks/t3/messages`. The answer `task_following` has `lastEntry`, the newest `n` at that moment. From then on:
+
+- `task_entry` carries each new entry, and each entry that changed, with the same `n`. An entry may arrive more than once and also be in the page fetched; keep the newest by `n`.
+- `task_delta` carries pieces of what the session is writing, for showing it as it is written. It is not an entry: the next `assistant` entry replaces what the deltas showed.
+- `{"type": "unfollow_task", "taskId": "t3"}` stops it. Closing the connection stops all of it.
+
+Only a client that follows a task gets these three. The main channel's events are unchanged for clients that follow nothing; the `task` event still says when a task's status changes.
+
+#### Talking to it
+
+`POST /api/v1/tasks/:id/messages` with `{"text": "…"}`, or `{"type": "task_message", "taskId": "t3", "text": "…"}` on the WebSocket. The person's words go to the task's session and nowhere else. What they do depends on the task:
+
+| `outcome` | When | What happens |
+|---|---|---|
+| `answered` | The task waits for an answer to a question | The text is the answer, exactly as if the assistant had answered it, and the task carries on. The question is recorded as answered by the person. `questionId` names it. If the assistant tries to answer it later, it is told that the person already did |
+| `steered` | The task is working | The text reaches the session as the person's own message. It is read as soon as the step running now has finished (a running command is not interrupted), before the session's next model call. If the session is about to report, it reads the message first |
+
+The answer is 202 with `{"delivered": true, "outcome": "steered"}` (and `questionId` for `answered`). A message that could not be delivered is 409 with `{"delivered": false, "code", "reason"}`, or 404 with `code` `unknown_task`. `reason` is English text for a person; `code` is stable:
+
+| `code` | Cause |
+|---|---|
+| `unknown_task` | There is no such task (404). |
+| `task_finished` | The task has finished. A finished task cannot be continued yet. |
+| `task_not_live` | The ledger says running, but no session runs it in this daemon. |
+| `shutting_down` | The daemon is stopping. |
+
+New codes may be added; a client treats an unknown one like a generic refusal. An empty `text` is 400.
+
+What stays the same:
+
+- The runtime's limits apply to a task that is talked to. Talking does not reset its time limit.
+- The person's words never enter the main conversation's history (`GET /messages`) and are not searched by `GET /memory/search`. The assistant keeps a record of each exchange, which does not start a turn: it knows that the person told the task something, or answered its question, and what.
 
 ### Triggers
 

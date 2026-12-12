@@ -17,7 +17,12 @@ export type ClientMessage =
 	| { type: "browser_view" }
 	/** The person operates the browser themselves from now on, and hands it back when done. */
 	| { type: "browser_takeover" }
-	| { type: "browser_handback" };
+	| { type: "browser_handback" }
+	/** The person says something to one task directly, from its view. Never goes to the front session. */
+	| { type: "task_message"; taskId: string; text: string }
+	/** This client wants the entries of a task's conversation as they happen, or no longer. */
+	| { type: "follow_task"; taskId: string }
+	| { type: "unfollow_task"; taskId: string };
 
 /** A ledger entry as shown to the person. */
 export interface TaskView {
@@ -34,6 +39,45 @@ export interface TaskView {
 	/** The background session has asked something and is waiting for the answer. */
 	waiting: boolean;
 }
+
+/**
+ * One entry of a task's conversation, as a person reads it. `n` counts up from 1 and
+ * never changes for an entry; an entry that changes (a step that finishes) keeps its `n`.
+ */
+export type TaskEntryView =
+	/** What the task was asked to do. Always the first entry. */
+	| { n: number; at: string; kind: "brief"; text: string; truncated?: true }
+	/** What the background session wrote. Only the person reads it, in the task's view. */
+	| { n: number; at: string; kind: "assistant"; text: string; truncated?: true }
+	/** One tool call. */
+	| {
+			n: number;
+			at: string;
+			kind: "step";
+			/** The tool call's id, stable across updates. */
+			id: string;
+			tool: string;
+			/** One line about what it was called with. */
+			summary: string;
+			/** interrupted: it never finished, and the session is no longer running. */
+			status: "running" | "ok" | "error" | "interrupted";
+			output?: string;
+			/** The output was longer than the excerpt; `outputChars` is its full length. */
+			outputTruncated?: true;
+			outputChars?: number;
+			finishedAt?: string;
+	  }
+	/** What the person said to the task directly. */
+	| { n: number; at: string; kind: "person"; text: string; truncated?: true }
+	| { n: number; at: string; kind: "question"; questionId?: string; text: string }
+	/** `answeredBy`: the requester (normally the assistant, on the person's behalf), the person directly, or nobody (it timed out or the task ended; `text` says why). */
+	| { n: number; at: string; kind: "answer"; questionId?: string; text: string; answeredBy: "requester" | "person" | "nobody" }
+	/** The task closed. */
+	| { n: number; at: string; kind: "result"; status: "done" | "failed"; summary?: string; failure?: string }
+	/** Something the runtime told the session, or a model request that failed. */
+	| { n: number; at: string; kind: "notice"; text: string }
+	/** A message from another session: the result of, or a question from, a task this one delegated. */
+	| { n: number; at: string; kind: "peer"; text: string; truncated?: true };
 
 /** Everything about one task, for a detail view. */
 export interface TaskDetail extends TaskView {
@@ -111,12 +155,24 @@ export type ServerMessage =
 	| { type: "notice"; text: string }
 	| { type: "error"; message: string; id?: number; at?: string }
 	/** The settings changed, or the Telegram bot's state did. Clients fetch GET /api/v1/settings again. */
-	| { type: "settings" };
+	| { type: "settings" }
+	/** Answer to follow_task. Entries up to `lastEntry` are fetched over HTTP; later ones arrive as task_entry. */
+	| { type: "task_following"; taskId: string; lastEntry: number }
+	/** A new entry of a followed task's conversation, or a changed one (same `n`). Only to clients that follow the task. */
+	| { type: "task_entry"; taskId: string; entry: TaskEntryView }
+	/** A piece of the text a followed task's session is writing. Not an entry; the next assistant entry replaces it. */
+	| { type: "task_delta"; taskId: string; text: string }
+	/** Answer to task_message. */
+	| ({ type: "task_message_outcome"; taskId: string } & ({ delivered: true; outcome: "answered" | "steered"; questionId?: string } | { delivered: false; code: string; reason: string }));
 
 export interface UserChannel {
 	readonly port: number;
 	/** Delivers to every connected client. Dropped when nobody is connected. */
 	send(message: ServerMessage): void;
+	/** Delivers only to the clients that follow the task. */
+	sendToFollowers(taskId: string, message: ServerMessage): void;
+	/** Whether any connected client follows the task. */
+	isFollowed(taskId: string): boolean;
 	/** How many clients are connected right now. */
 	clients(): number;
 	stop(): Promise<void>;
@@ -145,6 +201,8 @@ export function parseUserLine(line: string): ClientMessage | undefined {
 	if (text === "/takeover") return { type: "browser_takeover" };
 	if (text === "/handback") return { type: "browser_handback" };
 	if (command === "/kill" && argument) return { type: "cancel_task", taskId: argument };
+	const toTask = /^\/task\s+(\S+)\s+(\S[\s\S]*)$/.exec(text);
+	if (toTask?.[1] && toTask[2]) return { type: "task_message", taskId: toTask[1], text: toTask[2] };
 	if (command === "/fire" && argument) return { type: "fire_trigger", name: argument };
 	return { type: "user_message", text };
 }
@@ -157,6 +215,10 @@ export function renderServerMessage(message: ServerMessage): string | undefined 
 			return message.text;
 		case "error":
 			return `Error: ${message.message}`;
+		case "task_message_outcome":
+			if (!message.delivered) return `Not sent to task ${message.taskId}: ${message.reason}`;
+			if (message.outcome === "answered") return `Task ${message.taskId} has your answer to ${message.questionId ?? "its question"}.`;
+			return `Task ${message.taskId} has your message.`;
 		case "tasks":
 			if (message.tasks.length === 0) return "No tasks yet.";
 			return message.tasks
@@ -191,5 +253,7 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
 	if (type === "browser_takeover" || type === "browser_handback") return { type };
 	if (type === "fire_trigger" && typeof name === "string" && name !== "") return { type, name };
 	if (type === "cancel_task" && typeof taskId === "string" && taskId !== "") return { type, taskId };
+	if ((type === "follow_task" || type === "unfollow_task") && typeof taskId === "string" && taskId !== "") return { type, taskId };
+	if (type === "task_message" && typeof taskId === "string" && taskId !== "" && typeof text === "string" && text.trim() !== "") return { type, taskId, text };
 	return undefined;
 }

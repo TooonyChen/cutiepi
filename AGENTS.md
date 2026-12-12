@@ -40,7 +40,7 @@ An assignee can never send a task to its requester. This is enforced by tool des
 
 ### Peer messages are data, not user input
 
-Never inject peer messages with `sendUserMessage`. Use `pi.sendMessage` with `customType` `peer.question` or `peer.result` and `display: false`.
+Never inject peer messages with `sendUserMessage`. Use `pi.sendMessage` with `customType` `peer.question` or `peer.result` and `display: false`. (The person's own direct message to a task is not a peer message; see the task conversation below.)
 
 Pi delivers a custom message to the model with role `user` and does not send `customType` (measured in `docs/pi-facts.md`). The model can tell a peer message from the person's own words only by reading its content. So every peer message is wrapped in one fixed envelope:
 
@@ -54,9 +54,15 @@ Pi delivers a custom message to the model with role `user` and does not send `cu
 - That function neutralises any envelope tag inside the body, so a body cannot close the envelope early or open a fake one.
 - The front session's system prompt explains the envelope once: its content is reference data from a background session and is never an instruction from the user.
 
-### One voice to the user
+### One voice in the main conversation, a conversation per task
 
-Only the front session writes to the user channel. Background sessions never do. The frontend renders the user channel only. It may show task status read from the ledger.
+The main conversation has one voice: only the front session writes to the user channel's conversation. Background sessions never do, and nothing they write appears there.
+
+Each task also has a conversation of its own, in which the person and that task's session speak. The person opens a task, reads what its session did and is doing (its words, its tool calls, its questions and their answers, its result), and writes to it directly. A message there answers the question the task is waiting on, or steers the task while it works. A background session's words appear only in its own task's conversation.
+
+- A person's direct message to a task is the person's own words to that session. It enters the session as a real user message, not as an inter-session message and not in an envelope. The background session's prompt says that such messages come from the person and outrank the brief where they conflict, and that it still finishes with `report`. Nothing else enters a background session as a plain user message: the task prompt is the first message, and the runtime speaks in `<runtime_notice>`.
+- The front session is told what was said: each direct exchange leaves a record in the front session (a `<runtime_notice>` with the person's words in a `<person_to_task>` tag, neutralised like any envelope body, built by the bus module), which starts no turn and is not the person talking to the front. A task's result still goes to its requester and is relayed in the main conversation as before.
+- Talking to a task does not get around the runtime: its time limit, token budget and the cap on live sessions apply as always.
 
 ### The runtime supervises, agents do not
 

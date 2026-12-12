@@ -8,7 +8,7 @@ import { type AgentSession, createMcpExtension, type ExtensionFactory } from "@e
 import { API_VERSION, createApi, type NewSessionRefusal } from "./api.ts";
 import { createAppFiles, openAppDir } from "./app-files.ts";
 import { BROWSER_NOTE, type Browser, BrowserLease, FRONT_BROWSER_NOTE, liveViewOrigin, startBrowser } from "./browser.ts";
-import { Bus } from "./bus.ts";
+import { Bus, renderTaskTalkRecord, type TaskTalkRecord } from "./bus.ts";
 import {
 	type BrowserView,
 	type ClientMessage,
@@ -16,6 +16,7 @@ import {
 	type MemoryHitView,
 	type MessageView,
 	renderServerMessage,
+	type TaskEntryView,
 	type ServerMessage,
 	type TaskDetail,
 	type TaskView,
@@ -40,11 +41,14 @@ import { createSession, type SessionFactoryDeps } from "./session-factory.ts";
 import { loadState, saveState } from "./state.ts";
 import { Timeline, type TimelineEntry } from "./timeline.ts";
 import { Supervisor } from "./supervisor.ts";
+import { pageConversation, redactor, taskConversation } from "./task-conversation.ts";
+import { TaskFeed } from "./task-feed.ts";
+import { TALK_REFUSAL_REASONS, TASK_CONVERSATION_NOTE, type TalkResult } from "./task-talk.ts";
 import { backgroundModel, mainModel } from "./settings.ts";
 import { SettingsController } from "./settings-controller.ts";
 import { SettingsStore } from "./settings-store.ts";
 import { TelegramLink } from "./telegram-lifecycle.ts";
-import { findTranscriptFile, loadTranscript, recentTurns } from "./transcript.ts";
+import { findTranscriptFile, loadTranscript, recentTurns, sessionEntryCount } from "./transcript.ts";
 import { createTriggerTools } from "./trigger-tools.ts";
 import { describeVerdict, type GuardVerdict, RETRY_NOTICE, silenceVerdict, turnVerdict } from "./turn-guard.ts";
 import { type Trigger, TriggerRunner, TriggerStore } from "./triggers.ts";
@@ -82,6 +86,8 @@ interface Front {
 	calls: ModelLog;
 	/** Starts a turn with a message from the runtime itself. */
 	notify: (text: string) => void;
+	/** Leaves a message from the runtime in the conversation without starting a turn. */
+	record: (text: string) => void;
 	startedAt: Date;
 	/** User messages this session has received. */
 	userTurns: number;
@@ -280,6 +286,12 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const bus = new Bus();
 	/** The model call records of background sessions, by task. */
 	const workerCalls = new Map<string, ModelLog>();
+	/** Clients that follow a task get its conversation as it happens. */
+	const feed = new TaskFeed({
+		read: (taskId) => readTaskConversation(taskId),
+		sendToFollowers: (taskId, message) => channel?.sendToFollowers(taskId, message),
+		isFollowed: (taskId) => channel?.isFollowed(taskId) ?? false,
+	});
 	const supervisor: Supervisor = new Supervisor({
 		ledger,
 		bus,
@@ -293,14 +305,42 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			workerCalls.set(taskId, calls);
 			const session = await createSession(await sessionDeps("background"), {
 				cwd: config.workspaceDir,
-				appendSystemPrompt: browser ? `${PEER_PROTOCOL_NOTE}\n\n${BROWSER_NOTE}` : PEER_PROTOCOL_NOTE,
+				appendSystemPrompt: [PEER_PROTOCOL_NOTE, TASK_CONVERSATION_NOTE, ...(browser ? [BROWSER_NOTE] : [])].join("\n\n"),
 				contextFiles: true,
 				extensions: [peer.extension, calls.extension, ...browserTools(taskId), ...requestLog(taskId)],
 			});
 			calls.attach(session);
 			return { session, sendMessage: peer.sendMessage };
 		},
+		onSessionEvent: (taskId, event) => {
+			if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") feed.delta(taskId, event.assistantMessageEvent.delta);
+			else if (event.type === "message_end" || event.type === "tool_execution_start" || event.type === "agent_settled") feed.changed(taskId);
+		},
+		log,
 	});
+
+	/** The daemon's own secrets. None of them is ever shown in a task's conversation, even when a session came across one. */
+	const redact = redactor(() => {
+		const effective = settings.effective;
+		const viewToken = (() => {
+			const link = browser?.viewLink();
+			return link ? new URL(link).searchParams.get("token") : null;
+		})();
+		return [
+			channelToken,
+			effective.main.apiKey,
+			effective.background?.apiKey,
+			effective.telegram.token,
+			viewToken,
+			...triggers.list().map((trigger) => trigger.secret),
+		];
+	});
+
+	/** A task's whole conversation as the person reads it. Undefined when there is no such task. */
+	function readTaskConversation(taskId: string): TaskEntryView[] | undefined {
+		const task = ledger.get(taskId);
+		return task ? taskConversation(task, { live: supervisor.isLive(taskId), redact }) : undefined;
+	}
 
 	let lastActivityAt = new Date();
 	let channel: UserChannel | undefined;
@@ -325,8 +365,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		const peer = createPeerTools(supervisor);
 		const calls = modelLog("front");
 		let sendNotice: ((text: string) => void) | undefined;
+		let sendRecord: ((text: string) => void) | undefined;
 		const noticeExtension: ExtensionFactory = (pi) => {
 			sendNotice = (text) => pi.sendMessage({ customType: "runtime.notice", content: text, display: false }, { deliverAs: "followUp", triggerTurn: true });
+			// Written to the transcript at once when idle, after the turn when not. Never starts a turn.
+			sendRecord = (text) => pi.sendMessage({ customType: "task.talk", content: text, display: false }, { triggerTurn: false });
 		};
 		const session = await createSession(await sessionDeps("main"), {
 			cwd: paths.frontCwd,
@@ -352,6 +395,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			session,
 			calls,
 			notify: (text) => sendNotice?.(text),
+			record: (text) => sendRecord?.(text),
 			startedAt: resumed?.startedAt ? new Date(resumed.startedAt) : new Date(),
 			userTurns: resumed?.messages.filter((m) => m.role === "user").length ?? 0,
 			detachFromBus: supervisor.attach({ session, sendMessage: peer.sendMessage }),
@@ -432,7 +476,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	for (const task of ledger.list()) {
 		if (task.status !== "running") continue;
 		const failure = "the daemon restarted while the task was running";
-		ledger.finish(task.id, { status: "failed", failure });
+		ledger.finish(task.id, { status: "failed", failure }, sessionEntryCount(task.transcript));
 		bus.send(
 			{
 				type: "result",
@@ -451,7 +495,25 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 
 	/** User messages that arrived while the front session was being replaced. */
 	const held: string[] = [];
+	/** Records of direct exchanges with tasks that arrived meanwhile. */
+	const heldRecords: string[] = [];
 	let rotating = false;
+
+	/**
+	 * The person's own words to a task, from its view. They never reach the conversation
+	 * with the front session: the front session only keeps a record of them, which starts
+	 * no turn, so that it knows later what the person and the task said to each other.
+	 */
+	async function talkToTask(taskId: string, text: string): Promise<TalkResult> {
+		const result = await supervisor.talk(taskId, text);
+		if (!("outcome" in result)) return result;
+		const record: TaskTalkRecord =
+			result.outcome === "answered" ? { taskId, kind: "answer", text, questionId: result.questionId } : { taskId, kind: "message", text };
+		const rendered = renderTaskTalkRecord(record);
+		if (rotating) heldRecords.push(rendered);
+		else front.record(rendered);
+		return result;
+	}
 
 	const sendToFront = (text: string, respond: (message: ServerMessage) => void) => {
 		lastActivityAt = new Date();
@@ -506,6 +568,26 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				break;
 			case "list_tasks":
 				respond({ type: "tasks", tasks: ledger.list().map(taskView) });
+				break;
+			case "task_message":
+				talkToTask(message.taskId, message.text).then(
+					(result) =>
+						respond(
+							"outcome" in result
+								? { type: "task_message_outcome", taskId: message.taskId, delivered: true, ...result }
+								: { type: "task_message_outcome", taskId: message.taskId, delivered: false, code: result.refused, reason: TALK_REFUSAL_REASONS[result.refused] },
+						),
+					(error: unknown) => respond({ type: "error", message: errorText(error) }),
+				);
+				break;
+			case "follow_task": {
+				// The channel has added the follower already. It is told where the live entries start.
+				const lastEntry = feed.follow(message.taskId);
+				respond(lastEntry === undefined ? { type: "error", message: `there is no task ${message.taskId}` } : { type: "task_following", taskId: message.taskId, lastEntry });
+				break;
+			}
+			case "unfollow_task":
+				feed.changed(message.taskId);
 				break;
 			case "cancel_task":
 				supervisor.kill(message.taskId, "cancelled by the user").then(
@@ -610,6 +692,13 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			return task ? taskDetail(task) : undefined;
 		},
 		cancelTask: (id) => supervisor.kill(id, "cancelled by the user"),
+		taskConversation: (id, options) => {
+			const task = ledger.get(id);
+			const entries = readTaskConversation(id);
+			if (!task || !entries) return undefined;
+			return { task: taskView(task), live: supervisor.isLive(id), ...pageConversation(entries, options) };
+		},
+		talkToTask,
 		triggers: triggerViews,
 		setTrigger: (input) => {
 			const trigger = triggers.set(input);
@@ -682,7 +771,10 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	);
 	channel = userChannel;
 	// A client with a task list keeps it current without asking again.
-	ledger.onChange((task) => userChannel.send({ type: "task", task: taskView(task) }));
+	ledger.onChange((task) => {
+		userChannel.send({ type: "task", task: taskView(task) });
+		feed.changed(task.id);
+	});
 	browserLease.onChange(() => {
 		const view = browserView(false);
 		userChannel.send({ type: "browser", control: view.control, ...(view.task ? { task: view.task } : {}) });
@@ -845,6 +937,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		} finally {
 			rotating = false;
 			// Whichever session is the front now gets what the user said in the meantime.
+			for (const text of heldRecords.splice(0)) front.record(text);
 			for (const text of held.splice(0)) sendToFront(text, (message) => channel?.send(message));
 		}
 	}
@@ -964,6 +1057,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			if (rotationTimer) clearInterval(rotationTimer);
 			clearInterval(outboxTimer);
 			clearInterval(guardTimer);
+			feed.stop();
 			triggers.stop();
 			await telegramLink.stop();
 			await index.idle();

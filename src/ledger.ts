@@ -12,7 +12,18 @@ export interface Question {
 	askedAt: string;
 	answer?: string;
 	answeredAt?: string;
+	/** Who answered: the requester through its reply tool, or the person directly in the task's view. Absent in records from before M9, which were all answered by the requester. */
+	answeredBy?: "requester" | "person";
+	/** The ask tool call that asked it, so a task's conversation can show the question at its place. */
+	toolCallId?: string;
 }
+
+/**
+ * Something that happened to a task outside its session: it was closed.
+ * `anchor` is the number of entries its session file held at that moment, so a view of
+ * the task's conversation can put the event at its place among them.
+ */
+export type TaskEvent = { kind: "closed"; at: string; status: "done" | "failed"; summary?: string; failure?: string; anchor?: number };
 
 export interface Task {
 	id: string;
@@ -36,6 +47,8 @@ export interface Task {
 	finishedAt?: string;
 	tokens: { input: number; output: number };
 	questions: Question[];
+	/** Closings, oldest first. Absent in records from before M9. */
+	events?: TaskEvent[];
 }
 
 interface LedgerFile {
@@ -109,9 +122,9 @@ export class Ledger {
 		return this.data.tasks.filter((task) => task.requester === requester);
 	}
 
-	addQuestion(taskId: string, text: string): Question {
+	addQuestion(taskId: string, text: string, toolCallId?: string): Question {
 		const task = this.mustGet(taskId);
-		const question: Question = { id: `q${this.data.nextQuestion++}`, text, askedAt: this.now().toISOString() };
+		const question: Question = { id: `q${this.data.nextQuestion++}`, text, askedAt: this.now().toISOString(), ...(toolCallId ? { toolCallId } : {}) };
 		task.questions.push(question);
 		this.touch(task);
 		return question;
@@ -125,11 +138,12 @@ export class Ledger {
 		return undefined;
 	}
 
-	answerQuestion(questionId: string, answer: string): void {
+	answerQuestion(questionId: string, answer: string, by: "requester" | "person" = "requester"): void {
 		const found = this.findQuestion(questionId);
 		if (!found) throw new Error(`question ${questionId} does not exist`);
 		found.question.answer = answer;
 		found.question.answeredAt = this.now().toISOString();
+		found.question.answeredBy = by;
 		this.touch(found.task);
 	}
 
@@ -141,14 +155,26 @@ export class Ledger {
 		return task;
 	}
 
-	/** Closes a running task. Returns false when it was already closed, so the first outcome wins. */
-	finish(taskId: string, outcome: TaskOutcome): boolean {
+	/**
+	 * Closes a running task. Returns false when it was already closed, so the first outcome wins.
+	 * `anchor` is the number of entries in the task's session file at this moment.
+	 */
+	finish(taskId: string, outcome: TaskOutcome, anchor?: number): boolean {
 		const task = this.mustGet(taskId);
 		if (task.status !== "running") return false;
+		const time = this.now().toISOString();
 		task.status = outcome.status;
 		if (outcome.summary !== undefined) task.summary = outcome.summary;
 		if (outcome.status === "failed") task.failure = outcome.failure;
-		task.finishedAt = this.now().toISOString();
+		task.finishedAt = time;
+		(task.events ??= []).push({
+			kind: "closed",
+			at: time,
+			status: outcome.status,
+			...(outcome.summary !== undefined ? { summary: outcome.summary } : {}),
+			...(outcome.status === "failed" ? { failure: outcome.failure } : {}),
+			...(anchor !== undefined ? { anchor } : {}),
+		});
 		this.touch(task);
 		return true;
 	}

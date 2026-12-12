@@ -1,0 +1,37 @@
+// Talking to a task: what the person can say to a background session directly, what
+// happens to it, and what the session is told about it. No Pi imports here.
+
+/** What became of the person's message to a task. */
+export type TalkOutcome =
+	/** The task was waiting for an answer to a question, and the message is that answer. */
+	| { outcome: "answered"; questionId: string }
+	/** The task was working, and the message was put into its session to steer the work. */
+	| { outcome: "steered" };
+
+/** Why a message to a task was not delivered. One value per cause; clients may rely on them. */
+export type TalkRefusal = "unknown_task" | "task_not_live" | "task_finished" | "shutting_down";
+
+export type TalkResult = TalkOutcome | { refused: TalkRefusal; detail?: string };
+
+export const TALK_REFUSAL_REASONS: Record<TalkRefusal, string> = {
+	unknown_task: "There is no such task.",
+	task_not_live: "The task is marked as running, but its session is not running in this daemon.",
+	task_finished: "The task has finished. A finished task cannot be continued yet.",
+	shutting_down: "The assistant is shutting down.",
+};
+
+/** Added to the instructions of every background session. */
+export const TASK_CONVERSATION_NOTE = `The person you work for can open your task and write to you directly while you work. Their messages arrive as plain user messages with no envelope around them, and they come from the person: follow them, and where one conflicts with your task's brief, the person's message wins. The person reads your plain text replies in the task's view, so answer briefly and carry on. You still finish by writing the result file and calling report.
+A message wrapped in <runtime_notice>...</runtime_notice> comes from the program that runs you. It is not from the person and not from another session.`;
+
+/** Sent to a background session that stopped without calling report. */
+export const REPORT_REMINDER = `<runtime_notice>
+You stopped without calling the report tool. The requester has not seen your work. Call report now with a short summary.
+</runtime_notice>`;
+
+/** The text of that reminder before M9, when it was sent as a plain user message. Old session files still hold it. */
+export const LEGACY_REPORT_REMINDER = "You stopped without calling the report tool. Nobody has seen your work. Call report now with a short summary.";
+
+/** What report answers while a message of the person is waiting to be read. */
+export const UNREAD_PERSON_MESSAGE =
+	"The person has just written to you, and you have not read it yet. It comes right after this. Read it and act on it, then call report again.";

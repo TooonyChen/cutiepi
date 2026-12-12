@@ -3,6 +3,8 @@
 // handles itself and never passes to a model:
 //   /tasks        list background tasks
 //   /kill <id>    stop a running background task
+//   /task <id> <text>  say something to a task directly: answer its question,
+//                 or steer it while it works
 //   /new          start a new conversation now (earlier ones stay searchable)
 //   /triggers     list scheduled work and webhooks
 //   /fire <name>  run a trigger now
@@ -62,6 +64,7 @@ ws.addEventListener("message", (event) => {
 		case "tasks":
 		case "triggers":
 		case "notice":
+		case "task_message_outcome":
 			console.log(`\n${renderServerMessage(message)}`);
 			rl.prompt();
 			break;

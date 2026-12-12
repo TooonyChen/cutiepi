@@ -86,6 +86,16 @@ Done when: a client that connects after a conversation shows that conversation, 
 
 Done when: a daemon started with no model is set up from the app, the conversation works without a restart, a Telegram chat is bound from the waiting list, and none of the secrets shows up in an answer, a log or the data directory outside `settings.json`.
 
+## M9. Task conversations
+
+- A task has a conversation of its own. The person opens a background task, reads what its session did and is doing (its words, each tool call as a step with a one-line summary and an excerpt of the output, questions and who answered them, the result), and talks to that session directly. The main conversation keeps one voice. AGENTS.md says so in "One voice in the main conversation, a conversation per task".
+- `GET` and `POST /api/v1/tasks/:id/messages`, and on the WebSocket `follow_task`, `task_entry`, `task_delta` and `task_message`. Read from the session file, so a running task and one that ended long ago read alike. Only clients that follow a task get its events. Described in [docs/api.md](docs/api.md#task-conversations).
+- A message answers the task's open question (marked as the person's answer; a later answer from the front session is refused), or steers a working task as a user message (Pi's steering, measured in `docs/pi-facts.md`). A finished task refuses with a code for now.
+- The front session keeps a record of every direct exchange as a runtime notice that starts no turn. The person's words never enter the main conversation's history or memory search.
+- The runtime's limits hold: talking does not reset a task's time limit.
+
+Done when: a task asks a question and the person answers it in the task's view while the assistant stays quiet; a working task is told to change course and does; a client that follows nothing sees no difference; and a task that is talked to still times out.
+
 ## Later, not now
 
 - Relevance-based pruning of the front session's context (stub plus recall). Only worth doing once M3 shows the front window still fills too fast.

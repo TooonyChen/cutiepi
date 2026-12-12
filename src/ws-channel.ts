@@ -27,11 +27,16 @@ function tokenMatches(expected: string, header: string | null): boolean {
 	return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** A client cannot make the daemon watch every task at once. */
+const MAX_FOLLOWED_TASKS = 20;
+
 export function startWsChannel(
 	options: { host: string; port: number; token: string; allowedOrigins: readonly string[] },
 	handlers: UserChannelHandlers,
 ): UserChannel {
 	const clients = new Set<ServerWebSocket<undefined>>();
+	/** The tasks each client follows. A client that follows nothing gets none of their events. */
+	const follows = new Map<ServerWebSocket<undefined>, Set<string>>();
 
 	const server = Bun.serve({
 		hostname: options.host,
@@ -61,10 +66,21 @@ export function startWsChannel(
 					ws.send(JSON.stringify({ type: "error", message: "unrecognised message" } satisfies ServerMessage));
 					return;
 				}
+				if (message.type === "follow_task") {
+					const followed = follows.get(ws) ?? new Set<string>();
+					if (followed.size >= MAX_FOLLOWED_TASKS && !followed.has(message.taskId)) {
+						ws.send(JSON.stringify({ type: "error", message: `a client follows at most ${MAX_FOLLOWED_TASKS} tasks` } satisfies ServerMessage));
+						return;
+					}
+					follows.set(ws, followed.add(message.taskId));
+				} else if (message.type === "unfollow_task") {
+					follows.get(ws)?.delete(message.taskId);
+				}
 				handlers.onClientMessage(message, (response) => ws.send(JSON.stringify(response)));
 			},
 			close(ws) {
 				clients.delete(ws);
+				follows.delete(ws);
 			},
 		},
 	});
@@ -75,6 +91,11 @@ export function startWsChannel(
 			const data = JSON.stringify(message);
 			for (const ws of clients) ws.send(data);
 		},
+		sendToFollowers(taskId, message) {
+			const data = JSON.stringify(message);
+			for (const [ws, followed] of follows) if (followed.has(taskId)) ws.send(data);
+		},
+		isFollowed: (taskId) => [...follows.values()].some((followed) => followed.has(taskId)),
 		clients: () => clients.size,
 		stop: () => server.stop(true),
 	};

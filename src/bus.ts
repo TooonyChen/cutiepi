@@ -65,7 +65,7 @@ export function renderPeerMessage(message: PeerMessage): string {
 				`- Write the full result to this file: ${message.resultPath}`,
 				"- Then call the report tool with a short summary. That closes the task.",
 				"- If you cannot proceed without a decision only the requester can make, call the ask tool with one specific question and wait for the answer.",
-				"- Nobody reads your plain text replies. Only ask and report reach the requester.",
+				"- Only ask and report reach the requester. It does not read your plain text replies.",
 			].join("\n");
 		case "question":
 			return peerEnvelope(
@@ -91,6 +91,39 @@ export function renderPeerMessage(message: PeerMessage): string {
 	}
 }
 
+/** What the person said to a task directly, for the record the front session keeps of it. */
+export interface TaskTalkRecord {
+	taskId: string;
+	/** message: the task was working. answer: it answered the task's question. */
+	kind: "message" | "answer";
+	text: string;
+	questionId?: string;
+}
+
+/**
+ * The record of a direct exchange, as the front session reads it. It is a runtime notice,
+ * because the runtime is what saw the exchange. The person's words stay inside their own
+ * tag, neutralised like any envelope body, so they cannot pose as the runtime or a peer.
+ */
+export function renderTaskTalkRecord(record: TaskTalkRecord): string {
+	const task = record.taskId.replace(/[^\w.:-]/g, "");
+	const question = (record.questionId ?? "").replace(/[^\w.:-]/g, "");
+	const what =
+		record.kind === "answer"
+			? `The person answered question ${question} of task ${task} themselves, in that task's own view. The task has the answer, so the question needs no reply from you.`
+			: `The person wrote to task ${task} in that task's own view while it was working. The task's session received it.`;
+	let body = record.text;
+	for (const tag of ["person_to_task", "peer_message", "runtime_notice"]) body = neutralise(body, tag);
+	return [
+		"<runtime_notice>",
+		`${what} This is a record of what was said there, so that you know. It was not said to you, and nothing needs doing now.`,
+		`<person_to_task ${attributes({ task })}>`,
+		body,
+		"</person_to_task>",
+		"</runtime_notice>",
+	].join("\n");
+}
+
 export class Bus {
 	private readonly endpoints = new Map<string, Endpoint>();
 	private readonly observers = new Set<(message: PeerMessage, options: DeliveryOptions) => void>();
@@ -107,6 +140,11 @@ export class Bus {
 		return () => {
 			if (this.endpoints.get(sessionId) === endpoint) this.endpoints.delete(sessionId);
 		};
+	}
+
+	/** Whether a session is live on the bus, so a message to it would arrive. */
+	has(sessionId: string): boolean {
+		return this.endpoints.has(sessionId);
 	}
 
 	/** Returns false when the receiving session is not live. */

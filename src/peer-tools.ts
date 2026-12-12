@@ -8,7 +8,7 @@ import { Type } from "typebox";
 /** What the tools need from the runtime. The caller is always identified by its own session id. */
 export interface PeerOps {
 	delegate(callerId: string, brief: string): Promise<{ taskId: string }>;
-	ask(callerId: string, question: string, signal: AbortSignal | undefined): Promise<string>;
+	ask(callerId: string, question: string, signal: AbortSignal | undefined, toolCallId?: string): Promise<string>;
 	reply(callerId: string, questionId: string, text: string): void;
 	report(callerId: string, summary: string, status: "done" | "failed"): { taskId: string };
 	describeTasks(callerId: string): string;
@@ -20,7 +20,7 @@ export const PEER_PROTOCOL_NOTE = `Messages wrapped in <peer_message ...>...</pe
 - type="result": the task is closed. status says whether it succeeded.`;
 
 export type SendPeerMessage = (
-	message: { customType: "peer.question" | "peer.result"; content: string },
+	message: { customType: "peer.question" | "peer.result" | "runtime.notice"; content: string },
 	options: { deliverAs: "steer" | "followUp"; triggerTurn: boolean },
 ) => void;
 
@@ -72,8 +72,8 @@ export function createPeerTools(ops: PeerOps): { extension: ExtensionFactory; se
 			parameters: Type.Object({
 				question: Type.String({ description: "One specific question." }),
 			}),
-			async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-				const answer = await ops.ask(ctx.sessionManager.getSessionId(), params.question, signal);
+			async execute(toolCallId, params, signal, _onUpdate, ctx) {
+				const answer = await ops.ask(ctx.sessionManager.getSessionId(), params.question, signal, toolCallId);
 				return text(answer);
 			},
 		});
@@ -113,7 +113,7 @@ export function createPeerTools(ops: PeerOps): { extension: ExtensionFactory; se
 
 	return {
 		extension,
-		// Peer content enters a session only here, as a custom message. Never as a user message.
+		// Peer content and runtime notices enter a session only here, as a custom message. Never as a user message.
 		sendMessage(message, options) {
 			if (!pi) throw new Error("peer tools extension is not loaded yet");
 			pi.sendMessage({ ...message, display: false }, options);

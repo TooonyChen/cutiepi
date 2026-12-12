@@ -8,7 +8,8 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { requestHost } from "./app-files.ts";
-import type { BrowserView, ConversationView, MemoryHitView, MessageView, TaskDetail, TaskView, TriggerView } from "./channel.ts";
+import type { BrowserView, ConversationView, MemoryHitView, MessageView, TaskDetail, TaskEntryView, TaskView, TriggerView } from "./channel.ts";
+import { TALK_REFUSAL_REASONS, type TalkResult } from "./task-talk.ts";
 import { TriggerError, type TriggerInput } from "./triggers.ts";
 import { mountSettingsRoutes, type SettingsApiDeps } from "./settings-api.ts";
 
@@ -55,6 +56,10 @@ export interface ApiDeps {
 	tasks(): TaskView[];
 	task(id: string): TaskDetail | undefined;
 	cancelTask(id: string): Promise<boolean>;
+	/** A page of a task's conversation. Undefined when there is no such task. */
+	taskConversation(id: string, options: { limit: number; before?: number; after?: number }): { task: TaskView; live: boolean; entries: TaskEntryView[]; hasMore: boolean } | undefined;
+	/** The person's own words to a task: they answer its question or steer it. */
+	talkToTask(id: string, text: string): Promise<TalkResult>;
 	triggers(): TriggerView[];
 	/** Creates or replaces a trigger. Throws TriggerError when the input is not valid. */
 	setTrigger(input: TriggerInput): { view: TriggerView; secret?: string };
@@ -188,6 +193,23 @@ export function createApi(deps: ApiDeps): Hono {
 	api.get("/tasks/:id", (c) => {
 		const task = deps.task(c.req.param("id"));
 		return task ? c.json({ task }) : c.json(fail("there is no such task"), 404);
+	});
+	api.get("/tasks/:id/messages", (c) => {
+		const limit = wholeNumber(c.req.query("limit")) ?? 50;
+		const before = wholeNumber(c.req.query("before"));
+		const after = wholeNumber(c.req.query("after"));
+		if ([limit, before, after].some((value) => Number.isNaN(value)) || limit < 1) return c.json(fail("limit, before and after must be whole numbers"), 400);
+		if (before !== undefined && after !== undefined) return c.json(fail("give before or after, not both"), 400);
+		const page = deps.taskConversation(c.req.param("id"), { limit, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) });
+		return page ? c.json(page) : c.json(fail("there is no such task"), 404);
+	});
+	api.post("/tasks/:id/messages", async (c) => {
+		const body = (await c.req.json().catch(() => undefined)) as { text?: unknown } | undefined;
+		if (typeof body?.text !== "string" || body.text.trim() === "") return c.json(fail('send {"text": "..."}'), 400);
+		const result = await deps.talkToTask(c.req.param("id"), body.text);
+		if ("outcome" in result) return c.json({ delivered: true, ...result }, 202);
+		const refusal = { delivered: false, code: result.refused, reason: TALK_REFUSAL_REASONS[result.refused] };
+		return result.refused === "unknown_task" ? c.json({ ...fail("there is no such task"), ...refusal }, 404) : c.json(refusal, 409);
 	});
 	api.post("/tasks/:id/cancel", async (c) => {
 		const id = c.req.param("id");
