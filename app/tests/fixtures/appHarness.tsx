@@ -18,7 +18,9 @@ export function mountApp(
   const connection = { address: "http://127.0.0.1:4717", token: "secret" };
   const store = createStore({ api: createApi(connection, daemon.fetchImpl), openSocket: daemon.openSocket });
   const calls = signal("");
-  setInterval(() => calls.set(daemon.calls.filter((c) => !c.startsWith("GET")).join(" | ")), 30);
+  // What the app asked the daemon for, and what it asked of the app around it (save, forget).
+  const events: string[] = [];
+  setInterval(() => calls.set([...daemon.calls.filter((c) => !c.startsWith("GET")), ...events].join(" | ")), 30);
   // Prefs come from the test's storage, so a test can reopen the app and find them.
   const prefs = signal<PrefsStore | null>(null);
   void loadPrefs().then((loaded) => prefs.set(loaded));
@@ -33,10 +35,10 @@ export function mountApp(
             initialPage={options.page ?? "chat"}
             {...(options.settings ? { initialSettings: options.settings } : {})}
             onSaveConnection={async (next) => {
-              calls.set(`save ${next.address}`);
+              events.push(`save ${next.address}`);
               return { ok: true };
             }}
-            onForget={() => calls.set("forget")}
+            onForget={() => events.push("forget")}
           />
         )}
       </If>
