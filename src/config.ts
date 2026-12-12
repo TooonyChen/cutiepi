@@ -14,15 +14,37 @@ export interface ModelConfig {
 	maxTokens: number;
 }
 
+/**
+ * A model as the environment describes it. Any of the first three may be missing: the
+ * daemon starts without a model, and the settings saved from the app can fill it in.
+ */
+export interface ModelDraft {
+	baseUrl?: string;
+	apiKey?: string;
+	id?: string;
+	contextWindow: number;
+	maxTokens: number;
+}
+
+/** The background model from the environment. A missing endpoint or key is the main model's. */
+export interface BackgroundDraft {
+	id: string;
+	baseUrl?: string;
+	apiKey?: string;
+	contextWindow: number;
+	maxTokens: number;
+}
+
 export interface Config {
 	/** Everything the daemon persists lives under this directory. */
 	dataDir: string;
 	host: string;
 	/** 0 lets the OS pick a free port. */
 	port: number;
-	model: ModelConfig;
+	/** The settings saved from the app (see settings.ts) win over this. */
+	model: ModelDraft;
 	/** The model background sessions run on. The front session's model when absent. */
-	backgroundModel?: ModelConfig;
+	backgroundModel?: BackgroundDraft;
 	/** Append every outgoing model request to <dataDir>/logs/requests.jsonl. */
 	logRequests: boolean;
 	/** Directory background sessions work in. */
@@ -31,9 +53,9 @@ export interface Config {
 	searchModel: string;
 	/** Local hours in which messages nobody asked for are held back, as "23:00-08:00", or "off". */
 	quietHours: string;
-	/** Telegram as a user channel. Absent when no bot token is configured. */
+	/** Telegram as a user channel. Without a token (here or in the saved settings) there is no bot. */
 	telegram?: {
-		token: string;
+		token?: string;
 		/** The one chat that is served. Without it the bot serves nobody and logs who wrote. */
 		chatId?: number;
 		apiRoot?: string;
@@ -75,10 +97,9 @@ export interface Config {
 
 export class ConfigError extends Error {}
 
-function required(env: Record<string, string | undefined>, name: string): string {
-	const value = env[name]?.trim();
-	if (!value) throw new ConfigError(`${name} is not set. See .env.example.`);
-	return value;
+/** An optional text setting: undefined when unset or blank. */
+function text(env: Record<string, string | undefined>, name: string): string | undefined {
+	return env[name]?.trim() || undefined;
 }
 
 function integer(env: Record<string, string | undefined>, name: string, fallback: number, min = 0): number {
@@ -92,10 +113,13 @@ function integer(env: Record<string, string | undefined>, name: string, fallback
 /**
  * Only models that run on this machine. A remote embedding model would send every
  * handoff and transcript to a third party, which nobody should switch on by a typo.
+ * The settings saved from the app are held to the same rule.
  */
+export const isLocalSearchModel = (value: string): boolean => /^local\/[\w.-]+$/.test(value);
+
 function searchModel(env: Record<string, string | undefined>): string {
 	const value = env.CUTIEPI_SEARCH_MODEL?.trim() || "local/multilingual-e5-small";
-	if (!/^local\/[\w.-]+$/.test(value)) {
+	if (!isLocalSearchModel(value)) {
 		throw new ConfigError(`CUTIEPI_SEARCH_MODEL must be one of zg's local models, such as local/multilingual-e5-small, got "${value}".`);
 	}
 	return value;
@@ -103,13 +127,15 @@ function searchModel(env: Record<string, string | undefined>): string {
 
 /** Set CUTIEPI_BACKGROUND_MODEL to run background sessions on another model, by default at the same endpoint. */
 function backgroundModel(env: Record<string, string | undefined>, contextWindow: number): Pick<Config, "backgroundModel"> {
-	const id = env.CUTIEPI_BACKGROUND_MODEL?.trim();
+	const id = text(env, "CUTIEPI_BACKGROUND_MODEL");
 	if (!id) return {};
+	const baseUrl = text(env, "CUTIEPI_BACKGROUND_BASE_URL");
+	const apiKey = text(env, "CUTIEPI_BACKGROUND_API_KEY");
 	return {
 		backgroundModel: {
-			baseUrl: env.CUTIEPI_BACKGROUND_BASE_URL?.trim() || required(env, "OPENAI_BASE_URL"),
-			apiKey: env.CUTIEPI_BACKGROUND_API_KEY?.trim() || required(env, "OPENAI_API_KEY"),
 			id,
+			...(baseUrl ? { baseUrl } : {}),
+			...(apiKey ? { apiKey } : {}),
 			contextWindow: integer(env, "CUTIEPI_BACKGROUND_CONTEXT_WINDOW", contextWindow),
 			maxTokens: integer(env, "CUTIEPI_BACKGROUND_MAX_TOKENS", integer(env, "CUTIEPI_MAX_TOKENS", 8192)),
 		},
@@ -170,16 +196,18 @@ function browser(env: Record<string, string | undefined>): Pick<Config, "browser
 }
 
 function telegram(env: Record<string, string | undefined>): Pick<Config, "telegram"> {
-	const token = env.TELEGRAM_BOT_TOKEN?.trim();
-	if (!token) return {};
-	const rawChat = env.CUTIEPI_TELEGRAM_CHAT_ID?.trim();
+	const token = text(env, "TELEGRAM_BOT_TOKEN");
+	const rawChat = text(env, "CUTIEPI_TELEGRAM_CHAT_ID");
 	const chatId = rawChat ? Number(rawChat) : undefined;
 	if (chatId !== undefined && !Number.isSafeInteger(chatId)) {
 		throw new ConfigError(`CUTIEPI_TELEGRAM_CHAT_ID must be a number, got "${rawChat}".`);
 	}
-	const apiRoot = env.CUTIEPI_TELEGRAM_API_ROOT?.trim();
-	return { telegram: { token, ...(chatId !== undefined ? { chatId } : {}), ...(apiRoot ? { apiRoot } : {}) } };
+	const apiRoot = text(env, "CUTIEPI_TELEGRAM_API_ROOT");
+	if (!token && chatId === undefined && !apiRoot) return {};
+	return { telegram: { ...(token ? { token } : {}), ...(chatId !== undefined ? { chatId } : {}), ...(apiRoot ? { apiRoot } : {}) } };
 }
+
+const optional = <K extends string>(key: K, value: string | undefined) => (value ? ({ [key]: value } as Record<K, string>) : {});
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
 	const dataDir = resolve(env.CUTIEPI_DATA_DIR?.trim() || join(homedir(), ".cutiepi"));
@@ -189,10 +217,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 		dataDir,
 		host: env.CUTIEPI_HOST?.trim() || "127.0.0.1",
 		port: integer(env, "CUTIEPI_PORT", 4717),
+		// No model is required here: a fresh install starts without one and gets it from the app.
 		model: {
-			baseUrl: required(env, "OPENAI_BASE_URL"),
-			apiKey: required(env, "OPENAI_API_KEY"),
-			id: required(env, "CUTIEPI_MODEL"),
+			...optional("baseUrl", text(env, "OPENAI_BASE_URL")),
+			...optional("apiKey", text(env, "OPENAI_API_KEY")),
+			...optional("id", text(env, "CUTIEPI_MODEL")),
 			contextWindow,
 			maxTokens: integer(env, "CUTIEPI_MAX_TOKENS", 8192),
 		},
@@ -251,5 +280,7 @@ export function dataPaths(dataDir: string) {
 		channelTokenFile: join(dataDir, "channel-token"),
 		browserDir: join(dataDir, "browser"),
 		timelineFile: join(dataDir, "timeline.jsonl"),
+		/** Settings saved from the app. Holds secrets: an API key and a bot token. */
+		settingsFile: join(dataDir, "settings.json"),
 	};
 }

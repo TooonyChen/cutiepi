@@ -24,6 +24,7 @@ import {
 } from "../evals/score.ts";
 import { type FakeLlm, type FakeReply, lastMessageOf, startFakeLlm } from "./support/fake-llm.ts";
 import { loadConfig } from "../src/config.ts";
+import { backgroundModel, resolveSettings } from "../src/settings.ts";
 import { testConfig } from "./support/harness.ts";
 
 // Several of these tests start a daemon two or three times.
@@ -174,15 +175,15 @@ test("background sessions can be given their own model", () => {
 	const env = { OPENAI_BASE_URL: "http://main.test/v1", OPENAI_API_KEY: "main-key", CUTIEPI_MODEL: "main-model" };
 	expect(loadConfig(env).backgroundModel).toBeUndefined();
 
-	// The endpoint and key default to the main ones.
-	expect(loadConfig({ ...env, CUTIEPI_BACKGROUND_MODEL: "small-model" }).backgroundModel).toMatchObject({
+	// The endpoint and key default to the main ones (worked out with the saved settings, of which there are none here).
+	const background = (extra: Record<string, string>) => backgroundModel(resolveSettings(loadConfig({ ...env, ...extra }), {}));
+	expect(background({ CUTIEPI_BACKGROUND_MODEL: "small-model" })).toMatchObject({
 		baseUrl: "http://main.test/v1",
 		apiKey: "main-key",
 		id: "small-model",
 	});
 	expect(
-		loadConfig({ ...env, CUTIEPI_BACKGROUND_MODEL: "small-model", CUTIEPI_BACKGROUND_BASE_URL: "http://other.test/v1", CUTIEPI_BACKGROUND_API_KEY: "other-key" })
-			.backgroundModel,
+		background({ CUTIEPI_BACKGROUND_MODEL: "small-model", CUTIEPI_BACKGROUND_BASE_URL: "http://other.test/v1", CUTIEPI_BACKGROUND_API_KEY: "other-key" }),
 	).toMatchObject({ baseUrl: "http://other.test/v1", apiKey: "other-key", id: "small-model" });
 });
 

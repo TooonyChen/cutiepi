@@ -1,0 +1,97 @@
+// The settings the app saves: <dataDir>/settings.json. It holds secrets (an API key,
+// a bot token), so only the owner may read it, and it is replaced in one step so a
+// crash never leaves half a file. What it does not hold comes from the environment.
+// No Pi imports here.
+
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+
+/**
+ * One model as saved. A field that is absent comes from the environment. `null` was
+ * cleared on purpose and also hides what the environment says.
+ */
+export interface StoredModel {
+	baseUrl?: string | null;
+	id?: string | null;
+	apiKey?: string | null;
+	contextWindow?: number;
+	maxTokens?: number;
+}
+
+export interface StoredSettings {
+	models?: {
+		main?: StoredModel;
+		/** `null`: background sessions use the main model, whatever the environment says. */
+		background?: StoredModel | null;
+	};
+	search?: { model?: string };
+	telegram?: { token?: string | null; chatId?: number | null };
+	quietHours?: string;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string | null => value === null || typeof value === "string";
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value > 0;
+
+/** Keeps only the fields that have the right shape, so a hand-edited file cannot crash the daemon. */
+function cleanModel(raw: unknown): StoredModel | undefined {
+	if (!isObject(raw)) return undefined;
+	const model: StoredModel = {};
+	if (isText(raw.baseUrl)) model.baseUrl = raw.baseUrl;
+	if (isText(raw.id)) model.id = raw.id;
+	if (isText(raw.apiKey)) model.apiKey = raw.apiKey;
+	if (isCount(raw.contextWindow)) model.contextWindow = raw.contextWindow;
+	if (isCount(raw.maxTokens)) model.maxTokens = raw.maxTokens;
+	return model;
+}
+
+export function cleanSettings(raw: unknown): StoredSettings {
+	if (!isObject(raw)) return {};
+	const settings: StoredSettings = {};
+	if (isObject(raw.models)) {
+		const main = cleanModel(raw.models.main);
+		const background = raw.models.background === null ? null : cleanModel(raw.models.background);
+		settings.models = { ...(main ? { main } : {}), ...(background !== undefined ? { background } : {}) };
+	}
+	if (isObject(raw.search) && typeof raw.search.model === "string") settings.search = { model: raw.search.model };
+	if (isObject(raw.telegram)) {
+		const { token, chatId } = raw.telegram;
+		settings.telegram = {
+			...(isText(token) ? { token } : {}),
+			...(chatId === null || (typeof chatId === "number" && Number.isSafeInteger(chatId)) ? { chatId } : {}),
+		};
+	}
+	if (typeof raw.quietHours === "string") settings.quietHours = raw.quietHours;
+	return settings;
+}
+
+export class SettingsStore {
+	constructor(
+		private readonly file: string,
+		private readonly log: (line: string) => void = () => {},
+	) {}
+
+	/**
+	 * What was saved. A missing file is no settings. A file that cannot be read (torn,
+	 * edited by hand) is reported once and treated as no settings: the environment still
+	 * works, and the next save replaces the file.
+	 */
+	read(): StoredSettings {
+		if (!existsSync(this.file)) return {};
+		try {
+			return cleanSettings(JSON.parse(readFileSync(this.file, "utf8")));
+		} catch (error) {
+			// The message says where the JSON broke. It never quotes the file's content.
+			this.log(`settings: ${this.file} could not be read (${error instanceof SyntaxError ? "not valid JSON" : "unreadable"}), so the environment is used until the settings are saved again`);
+			return {};
+		}
+	}
+
+	/** Replaces the file in one step: a crash leaves the old file or the new one, never half of one. */
+	write(settings: StoredSettings): void {
+		const temp = `${this.file}.${process.pid}.tmp`;
+		writeFileSync(temp, `${JSON.stringify(settings, null, "\t")}\n`, { mode: 0o600 });
+		// The mode given above is masked by the umask, so it is set again.
+		chmodSync(temp, 0o600);
+		renameSync(temp, this.file);
+	}
+}

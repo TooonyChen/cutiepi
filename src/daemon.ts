@@ -28,7 +28,8 @@ import { type Handoff, HandoffStore, writeHandoff } from "./handoff.ts";
 import { Ledger, type Task } from "./ledger.ts";
 import { createZgIndex, type HistoryIndex } from "./history-index.ts";
 import { createMemoryTools } from "./memory-tools.ts";
-import { BACKGROUND_PROVIDER_ID, createModel } from "./model.ts";
+import { listLocalEmbeddingModels } from "./embedding-models.ts";
+import { LiveModels } from "./live-models.ts";
 import { Notes } from "./notes.ts";
 import { Outbox, parseQuietHours } from "./outbox.ts";
 import { createPeerTools, PEER_PROTOCOL_NOTE } from "./peer-tools.ts";
@@ -39,7 +40,10 @@ import { createSession, type SessionFactoryDeps } from "./session-factory.ts";
 import { loadState, saveState } from "./state.ts";
 import { Timeline, type TimelineEntry } from "./timeline.ts";
 import { Supervisor } from "./supervisor.ts";
-import { startTelegramChannel, type TelegramChannel } from "./telegram-channel.ts";
+import { backgroundModel, mainModel } from "./settings.ts";
+import { SettingsController } from "./settings-controller.ts";
+import { SettingsStore } from "./settings-store.ts";
+import { TelegramLink } from "./telegram-lifecycle.ts";
 import { findTranscriptFile, loadTranscript, recentTurns } from "./transcript.ts";
 import { createTriggerTools } from "./trigger-tools.ts";
 import { describeVerdict, type GuardVerdict, RETRY_NOTICE, silenceVerdict, turnVerdict } from "./turn-guard.ts";
@@ -128,6 +132,9 @@ export function triggerBrief(trigger: Pick<Trigger, "name" | "kind" | "brief">, 
 	return parts.join("\n\n");
 }
 
+/** The answer to a message while no model is configured. No model is called for it. */
+export const NO_MODEL_ANSWER = "No model is configured yet, so there is nobody to answer. Choose a model in the app's settings; the next message will reach it.";
+
 /** After a failed rotation, wait this long before trying again. */
 const ROTATION_RETRY_MS = 10 * 60 * 1000;
 
@@ -174,11 +181,34 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
 	mkdirSync(paths.piAgentDir, { recursive: true });
 
-	const model = await createModel(config.model, paths.piAgentDir);
-	const factoryDeps: SessionFactoryDeps = { model, piAgentDir: paths.piAgentDir, sessionsDir: paths.sessionsDir };
-	const backgroundDeps: SessionFactoryDeps = config.backgroundModel
-		? { ...factoryDeps, model: await createModel(config.backgroundModel, paths.piAgentDir, BACKGROUND_PROVIDER_ID) }
-		: factoryDeps;
+	// Settings saved from the app win over the environment, and can change while the daemon runs.
+	// The hooks reach parts created further down; they are first called by settings.start().
+	const settings = new SettingsController(
+		config,
+		new SettingsStore(paths.settingsFile, log),
+		{
+			applyModels: (main, background) => {
+				models.set(main, background);
+				syncFrontModel();
+			},
+			// The index reads the search model on every update.
+			applySearchModel: () => {},
+			applyQuietHours: (value) => outbox.setQuietHours(parseQuietHours(value)),
+			applyTelegram: (token, chatId) => telegramLink.configure(token, chatId),
+			telegramStatus: () => telegramLink.status(),
+			changed: () => channel?.send({ type: "settings" }),
+			log,
+		},
+		listLocalEmbeddingModels(),
+	);
+	const models = new LiveModels(paths.piAgentDir);
+	models.set(mainModel(settings.effective), backgroundModel(settings.effective));
+	/** Every session gets a model of its own, so a change of model reaches each one separately. */
+	const sessionDeps = async (which: "main" | "background"): Promise<SessionFactoryDeps> => ({
+		model: await models.create(which),
+		piAgentDir: paths.piAgentDir,
+		sessionsDir: paths.sessionsDir,
+	});
 	const requestLog = (label: string) =>
 		config.logRequests ? [requestLogExtension(join(paths.logsDir, "requests.jsonl"), label)] : [];
 	const modelLog = (label: string) => createModelLog(join(paths.logsDir, "model-calls.jsonl"), label);
@@ -187,7 +217,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const notes = new Notes(paths.notesDir);
 	const timeline = new Timeline(paths.timelineFile);
 	const handoffs = new HandoffStore(paths.handoffsDir);
-	const index = createZgIndex({ dir: paths.searchDir, sessionsDir: paths.sessionsDir, handoffs, embedding: config.searchModel });
+	const index = createZgIndex({ dir: paths.searchDir, sessionsDir: paths.sessionsDir, handoffs, embedding: () => settings.effective.searchModel });
 	/** Indexing embeds new text, which takes seconds. It runs in the background and replies do not wait for it. */
 	const refreshIndex = () => {
 		index.refresh().catch((error: unknown) => log(`search index not updated: ${error instanceof Error ? error.message : String(error)}`));
@@ -257,10 +287,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		resultsDir: paths.resultsDir,
 		// Background sessions keep Pi's default coding prompt and tools, and get the same peer tools.
 		spawn: async (taskId) => {
+			if (!models.ready) throw new Error("no model is configured yet");
 			const peer = createPeerTools(supervisor);
 			const calls = modelLog(taskId);
 			workerCalls.set(taskId, calls);
-			const session = await createSession(backgroundDeps, {
+			const session = await createSession(await sessionDeps("background"), {
 				cwd: config.workspaceDir,
 				appendSystemPrompt: browser ? `${PEER_PROTOCOL_NOTE}\n\n${BROWSER_NOTE}` : PEER_PROTOCOL_NOTE,
 				contextFiles: true,
@@ -297,7 +328,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		const noticeExtension: ExtensionFactory = (pi) => {
 			sendNotice = (text) => pi.sendMessage({ customType: "runtime.notice", content: text, display: false }, { deliverAs: "followUp", triggerTurn: true });
 		};
-		const session = await createSession(factoryDeps, {
+		const session = await createSession(await sessionDeps("main"), {
 			cwd: paths.frontCwd,
 			systemPrompt,
 			tools: FRONT_TOOLS,
@@ -359,6 +390,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			}
 			if (event.type === "agent_settled") {
 				lastActivityAt = new Date();
+				// A model chosen during the turn takes over now, before the next one.
+				setTimeout(syncFrontModel, 0);
 				// A turn the guard stopped may be started again. What started it still holds then.
 				if (guarding) return;
 				retriedAfterSilence = false;
@@ -426,17 +459,42 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		run.userPending = true;
 		// A message that arrives while the session is replying is queued behind the
 		// current turn. Templates and slash commands are a Pi CLI feature, not ours.
-		front.session.prompt(text, { expandPromptTemplates: false, streamingBehavior: "steer" }).catch((error: unknown) => {
-			respond({ type: "error", message: errorText(error) });
-		});
+		const prompt = () =>
+			front.session.prompt(text, { expandPromptTemplates: false, streamingBehavior: "steer" }).catch((error: unknown) => {
+				respond({ type: "error", message: errorText(error) });
+			});
+		// A model saved since the last turn is put in place first.
+		if (models.behind(front.session) && !front.session.isStreaming) {
+			models.sync(front.session).then(
+				() => prompt(),
+				(error: unknown) => {
+					log(`could not switch the front session's model: ${errorText(error)}`);
+					return prompt();
+				},
+			);
+		} else void prompt();
 	};
+
+	/** Moves the front session to the model in the settings, when it is between turns. */
+	function syncFrontModel(): void {
+		const target = front.session;
+		if (!models.behind(target) || target.isStreaming) return;
+		models.sync(target).then(
+			(moved) => {
+				if (moved) log(`front session now runs on ${target.model?.id ?? "no model"}`);
+			},
+			(error: unknown) => log(`could not switch the front session's model: ${errorText(error)}`),
+		);
+	}
 
 	// `rotate` is declared further down. It is only called once a client message arrives.
 	/** Records what the user wrote, shows it to every open client, and hands it to the front session. */
 	const receiveUserMessage = (text: string, respond: (message: ServerMessage) => void): MessageView => {
 		const entry = timeline.append({ role: "user", text });
 		channel?.send({ type: "user_message", text, id: entry.id, at: entry.at });
-		if (rotating) held.push(text);
+		// Without a model there is nobody to answer. Say so once, plainly, and keep nothing waiting.
+		if (!models.ready) tell({ type: "error", message: NO_MODEL_ANSWER });
+		else if (rotating) held.push(text);
 		else sendToFront(text, respond);
 		return messageView(entry);
 	};
@@ -609,6 +667,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			const outcome = await tryRotate("requested by the user");
 			return "handoff" in outcome ? { title: outcome.handoff.title } : outcome;
 		},
+		settings: { view: () => settings.view(), update: (body) => settings.update(body), testModel: (body) => settings.testModel(body) },
 	});
 
 	const userChannel = startWsChannel(
@@ -629,13 +688,13 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		userChannel.send({ type: "browser", control: view.control, ...(view.task ? { task: view.task } : {}) });
 	});
 
-	const telegram: TelegramChannel | undefined = config.telegram
-		? startTelegramChannel({ ...config.telegram, log }, { onClientMessage })
-		: undefined;
-	const telegramDelivers = telegram !== undefined && config.telegram?.chatId !== undefined;
-	if (config.telegram && !telegramDelivers) {
-		log("telegram: no CUTIEPI_TELEGRAM_CHAT_ID is set, so nobody is served. Write to the bot and look for your chat id in this log.");
-	}
+	// Started, stopped and restarted as the token in the settings changes.
+	const telegramLink = new TelegramLink({
+		apiRoot: config.telegram?.apiRoot,
+		log,
+		onClientMessage,
+		onChange: () => userChannel.send({ type: "settings" }),
+	});
 
 	/** Errors and notices that no single client asked for. */
 	function tell(message: ServerMessage): void {
@@ -647,7 +706,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			userChannel.send(message);
 		}
 		const rendered = renderServerMessage(message);
-		if (telegramDelivers && rendered) telegram.sendText(rendered).catch((error: unknown) => log(`telegram: could not send: ${errorText(error)}`));
+		if (telegramLink.delivers() && rendered) telegramLink.sendText(rendered).catch((error: unknown) => log(`telegram: could not send: ${errorText(error)}`));
 	}
 
 	/** Hands one finished message to the user. Telegram, when set up, decides whether it arrived. */
@@ -661,9 +720,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	async function deliver(text: string, attempt: number, id: number): Promise<boolean> {
 		const entry = recordSaid(text, id);
 		const message: ServerMessage = { type: "assistant_message", text, id: entry.id, at: entry.at };
-		if (telegramDelivers) {
+		if (telegramLink.delivers()) {
 			if (attempt === 1) userChannel.send(message);
-			await telegram.sendText(text);
+			await telegramLink.sendText(text);
 			return true;
 		}
 		if (userChannel.clients() === 0) return false;
@@ -671,9 +730,10 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		return true;
 	}
 
-	const outbox = new Outbox({ file: paths.outboxFile, quietHours: parseQuietHours(config.quietHours), deliver, onDue: recordSaid, log });
+	const outbox = new Outbox({ file: paths.outboxFile, quietHours: parseQuietHours(settings.effective.quietHours), deliver, onDue: recordSaid, log });
 	const outboxTimer = setInterval(() => void outbox.flush(), OUTBOX_RETRY_MS);
 	outboxTimer.unref();
+	await settings.start();
 
 	// ---------- triggers ----------
 
@@ -718,7 +778,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	/** One model call with no tools and no transcript, used to write handoffs. */
 	async function complete(systemPrompt: string, userText: string): Promise<string> {
 		const calls = modelLog("handoff");
-		const session = await createSession(factoryDeps, {
+		const session = await createSession(await sessionDeps("main"), {
 			cwd: paths.frontCwd,
 			systemPrompt,
 			tools: [],
@@ -859,7 +919,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const rotationTimer =
 		config.rotation.checkIntervalMs > 0
 			? setInterval(() => {
-					if (rotating || Date.now() < nextAutomaticAttempt) return;
+					// Without a model no handoff can be written.
+					if (rotating || !models.ready || Date.now() < nextAutomaticAttempt) return;
 					const reason = rotationReason(config.rotation, {
 						now: new Date(),
 						contextTokens: front.session.getContextUsage()?.tokens ?? null,
@@ -904,7 +965,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			clearInterval(outboxTimer);
 			clearInterval(guardTimer);
 			triggers.stop();
-			await telegram?.stop();
+			await telegramLink.stop();
 			await index.idle();
 			front.unbindFromChannel();
 			await userChannel.stop();

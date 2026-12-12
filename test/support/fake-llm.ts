@@ -9,6 +9,8 @@ export interface RecordedRequest {
 	api: WireApi;
 	path: string;
 	body: Record<string, unknown>;
+	/** The Authorization header the request carried. */
+	authorization: string | null;
 }
 
 /** What the fake model answers. Tool calls are only supported on the OpenAI wire. */
@@ -34,6 +36,8 @@ export interface FakeLlm {
 	setDelayMs(ms: number): void;
 	/** Decides the reply per request. Returning undefined falls back to "fake reply #N". */
 	setResponder(responder: Responder | undefined): void;
+	/** When set, a request without `Authorization: Bearer <key>` is refused with 401, as a real endpoint does. */
+	setRequiredKey(key: string | undefined): void;
 	stop(): Promise<void>;
 }
 
@@ -106,6 +110,7 @@ export function startFakeLlm(): FakeLlm {
 	const hanging = new Set<() => void>();
 	let delayMs = 0;
 	let responder: Responder | undefined;
+	let requiredKey: string | undefined;
 
 	const server = Bun.serve({
 		port: 0,
@@ -122,8 +127,12 @@ export function startFakeLlm(): FakeLlm {
 			if (!api) return new Response(`unexpected path ${path}`, { status: 404 });
 
 			const body = (await req.json()) as Record<string, unknown>;
+			const authorization = req.headers.get("authorization");
+			if (requiredKey !== undefined && authorization !== `Bearer ${requiredKey}`) {
+				return Response.json({ error: { message: "Incorrect API key provided.", type: "invalid_request_error" } }, { status: 401 });
+			}
 			const seq = requests.length + 1;
-			const recorded: RecordedRequest = { seq, api, path, body };
+			const recorded: RecordedRequest = { seq, api, path, body, authorization };
 			requests.push(recorded);
 			if (delayMs > 0) await Bun.sleep(delayMs);
 
@@ -175,6 +184,9 @@ export function startFakeLlm(): FakeLlm {
 		},
 		setResponder(next) {
 			responder = next;
+		},
+		setRequiredKey(key) {
+			requiredKey = key;
 		},
 		async stop() {
 			for (const release of hanging) release();

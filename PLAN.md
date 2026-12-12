@@ -76,6 +76,16 @@ Done when: asked to read a page that refuses stock headless Chromium, the assist
 
 Done when: a client that connects after a conversation shows that conversation, sees a task appear, wait and end without asking again, and can create, fire and remove a trigger.
 
+## M8. Settings
+
+- The app's settings window configures the daemon: the main and the background model (endpoint, name, key, context window, output limit), the embedding model of history search (zg's local models only), the Telegram bot and the chat it serves, and quiet hours.
+- Saved in `<dataDir>/settings.json`, readable by the owner only and replaced in one step. A saved value wins over the environment, which keeps supplying the defaults and everything the window does not set. A torn file falls back to the environment.
+- `GET`, `PATCH /api/v1/settings` and `POST /api/v1/settings/models/test`, behind the same token. Secrets go in and never come back out, in no answer, log line or error message.
+- Applied while running: sessions created later use the new model and the front session is switched in place between two turns; the Telegram bot starts, stops and restarts with its token, and lists the chats that wrote to it until one is bound; a new search model rebuilds the index on the next search; quiet hours hold the next message.
+- The daemon starts with no model at all, so a person can install it and fill the model in from the app. Until then a message gets one plain answer that no model is configured.
+
+Done when: a daemon started with no model is set up from the app, the conversation works without a restart, a Telegram chat is bound from the waiting list, and none of the secrets shows up in an answer, a log or the data directory outside `settings.json`.
+
 ## Later, not now
 
 - Relevance-based pruning of the front session's context (stub plus recall). Only worth doing once M3 shows the front window still fills too fast.

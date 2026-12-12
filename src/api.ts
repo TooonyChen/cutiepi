@@ -10,6 +10,7 @@ import { HTTPException } from "hono/http-exception";
 import { requestHost } from "./app-files.ts";
 import type { BrowserView, ConversationView, MemoryHitView, MessageView, TaskDetail, TaskView, TriggerView } from "./channel.ts";
 import { TriggerError, type TriggerInput } from "./triggers.ts";
+import { mountSettingsRoutes, type SettingsApiDeps } from "./settings-api.ts";
 
 export const API_VERSION = 1;
 const WEBHOOK_MAX_BYTES = 256 * 1024;
@@ -73,6 +74,8 @@ export interface ApiDeps {
 	readMemory(session: string, from: number, to: number): { session: string; messages: Array<{ n: number; role: string; text: string; at: string }> } | undefined;
 	/** Replaces the conversation now, or says why that is not possible at the moment. */
 	newSession(): Promise<{ title: string } | { refused: NewSessionRefusal }>;
+	/** The settings the app can change. Absent: no settings routes. */
+	settings?: SettingsApiDeps;
 }
 
 /** A page in a browser names itself in Origin. Other programs send none. */
@@ -153,7 +156,7 @@ export function createApi(deps: ApiDeps): Hono {
 		"*",
 		cors({
 			origin: (origin) => (deps.allowedOrigins.includes(origin) ? origin : null),
-			allowMethods: ["GET", "POST", "PUT", "DELETE"],
+			allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
 			allowHeaders: ["authorization", "content-type"],
 		}),
 	);
@@ -261,6 +264,8 @@ export function createApi(deps: ApiDeps): Hono {
 		if ("refused" in outcome) return c.json({ started: false, code: outcome.refused, reason: REFUSAL_REASONS[outcome.refused] }, 409);
 		return c.json({ started: true, previous: outcome.title });
 	});
+
+	if (deps.settings) mountSettingsRoutes(api, deps.settings);
 
 	guarded.route("/api/v1", api);
 	// A plain request to the root reaches the address the WebSocket lives at.

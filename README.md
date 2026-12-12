@@ -6,7 +6,7 @@ Design rules are in [AGENTS.md](AGENTS.md), the build order is in [PLAN.md](PLAN
 
 ## Status
 
-M0 to M7 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools: it delegates work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over.
+M0 to M8 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools: it delegates work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over.
 
 Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. This is a decision, the same as the default local backend of Hermes Agent, and no separate sandbox for background sessions is planned.
 
@@ -25,6 +25,8 @@ Fill in `.env`, then start the daemon:
 bun run start
 ```
 
+The model can also be left out of `.env` and chosen in the app's settings instead (see "Settings" below). Until a model is configured, the daemon runs and answers every message with a short note that no model is set up yet.
+
 Talk to it from a second terminal:
 
 ```bash
@@ -39,13 +41,19 @@ In the chat client, `/browser` gives the link to the browser's live view, `/task
 
 To reach the assistant from your phone, and to get its messages while no terminal is open:
 
-1. Create a bot with [@BotFather](https://t.me/BotFather) and put its token in `.env` as `TELEGRAM_BOT_TOKEN`.
-2. Start the daemon and write anything to your bot. The daemon answers nobody yet and logs `ignored a message from chat <number>`.
-3. Put that number in `.env` as `CUTIEPI_TELEGRAM_CHAT_ID` and restart.
+1. Create a bot with [@BotFather](https://t.me/BotFather) and put its token in the app's settings, or in `.env` as `TELEGRAM_BOT_TOKEN`.
+2. Write anything to your bot. The daemon answers nobody yet, lists your chat in the app's settings and logs `ignored a message from chat <number>`.
+3. Pick your chat in the app's settings, or put that number in `.env` as `CUTIEPI_TELEGRAM_CHAT_ID` and restart.
 
 Only that one chat is served. The bot uses long polling, so the machine needs no public address. The same commands work there: `/tasks`, `/triggers`, `/new`, `/kill <id>`, `/fire <name>`.
 
 For messages to arrive while your laptop is closed, the daemon has to run on a machine that stays on.
+
+## Settings
+
+The app's settings window sets the main model, an optional separate model for background sessions, the embedding model of history search, the Telegram bot and its chat, and quiet hours. A change takes effect without a restart: the conversation moves to a new model at its next turn, and background tasks started afterwards use it.
+
+What is saved there goes to `~/.cutiepi/settings.json` and wins over `.env`. The environment still supplies everything the window does not set (address, port, limits, the browser, rotation), and the default for anything the window leaves empty. The file holds your API keys and the bot token in plain text, readable by you only; the API never shows them again, it only says whether one is set. Only zg's local embedding models can be chosen, so search never sends your history anywhere. The routes are in [docs/api.md](docs/api.md#settings).
 
 ## Triggers and proactive messages
 
@@ -127,6 +135,7 @@ Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DAT
 | `search/` | Markdown views of handoffs and transcripts, and zg's index over them. Derived: delete it and it is rebuilt |
 | `workspace/` | Working directory of background sessions (override with `CUTIEPI_WORKSPACE_DIR`) |
 | `channel-token` | Bearer token for the local user channel and the API, readable by you only |
+| `settings.json` | Settings saved from the app. Wins over `.env`. Holds API keys and the bot token, readable by you only |
 | `timeline.jsonl` | The conversation as you saw it: what you wrote, what the assistant said to you, errors you were shown. A client reads its history from here |
 | `browser/` | The browser's profile (cookies, logins), the page snapshots its tools write, and the token of the live view |
 | `logs/browser.log` | Output of the display, the tool server and the live view |

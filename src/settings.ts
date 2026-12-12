@@ -1,0 +1,303 @@
+// Settings the app can change while the daemon runs: the models, the search model,
+// the Telegram bot and quiet hours. A value saved from the app wins over the
+// environment; the environment supplies the rest. This module works out the values
+// in effect, checks a change before anything is saved, and builds what GET shows.
+// Secrets (API keys, the bot token) go in and never come out. No Pi imports here.
+
+import { type Config, isLocalSearchModel, type ModelConfig } from "./config.ts";
+import { parseQuietHours } from "./outbox.ts";
+import type { StoredModel, StoredSettings } from "./settings-store.ts";
+
+/** The settings in effect, wherever each value comes from. Holds the secrets: never send it anywhere. */
+export interface EffectiveSettings {
+	main: { baseUrl: string | null; id: string | null; apiKey: string | null; contextWindow: number; maxTokens: number };
+	/** null: background sessions run on the main model. */
+	background: { baseUrl: string | null; id: string; apiKey: string | null; contextWindow: number; maxTokens: number } | null;
+	searchModel: string;
+	telegram: { token: string | null; chatId: number | null };
+	quietHours: string;
+}
+
+export type TelegramState = "off" | "starting" | "running" | "error";
+
+export interface TelegramStatus {
+	state: TelegramState;
+	error?: string;
+	/** The bot's username, once Telegram has said it. */
+	bot?: string;
+	/** Chats that wrote while no chat was bound, newest first. */
+	waiting: Array<{ chatId: number; name: string; at: string }>;
+}
+
+export interface ModelView {
+	baseUrl: string | null;
+	id: string | null;
+	apiKeySet: boolean;
+	contextWindow: number;
+	maxTokens: number;
+}
+
+/** What GET /api/v1/settings answers. No secret is in it, only whether one is set. */
+export interface SettingsView {
+	models: {
+		main: ModelView;
+		background: (Omit<ModelView, "baseUrl" | "id"> & { baseUrl: string; id: string }) | null;
+		ready: boolean;
+	};
+	search: { model: string; available: string[] };
+	telegram: { tokenSet: boolean; chatId: number | null } & TelegramStatus;
+	quietHours: string;
+}
+
+/** A saved value wins; `null` was cleared on purpose; absent falls back to the environment. */
+const pick = <T>(saved: T | null | undefined, fallback: T | undefined): T | null => (saved !== undefined ? saved : (fallback ?? null));
+
+export function resolveSettings(config: Config, stored: StoredSettings): EffectiveSettings {
+	const savedMain: StoredModel = stored.models?.main ?? {};
+	const main = {
+		baseUrl: pick(savedMain.baseUrl, config.model.baseUrl),
+		id: pick(savedMain.id, config.model.id),
+		apiKey: pick(savedMain.apiKey, config.model.apiKey),
+		contextWindow: savedMain.contextWindow ?? config.model.contextWindow,
+		maxTokens: savedMain.maxTokens ?? config.model.maxTokens,
+	};
+
+	// The background model takes the main model's endpoint and key unless it has its own.
+	let background: EffectiveSettings["background"] = null;
+	const savedBackground = stored.models?.background;
+	const envBackground = config.backgroundModel;
+	if (savedBackground !== null && (savedBackground !== undefined || envBackground)) {
+		const own: StoredModel = savedBackground ?? {};
+		const id = pick(own.id, envBackground?.id);
+		if (id) {
+			background = {
+				baseUrl: pick(own.baseUrl, envBackground?.baseUrl) ?? main.baseUrl,
+				id,
+				apiKey: pick(own.apiKey, envBackground?.apiKey) ?? main.apiKey,
+				contextWindow: own.contextWindow ?? envBackground?.contextWindow ?? main.contextWindow,
+				maxTokens: own.maxTokens ?? envBackground?.maxTokens ?? main.maxTokens,
+			};
+		}
+	}
+
+	return {
+		main,
+		background,
+		searchModel: stored.search?.model ?? config.searchModel,
+		telegram: { token: pick(stored.telegram?.token, config.telegram?.token), chatId: pick(stored.telegram?.chatId, config.telegram?.chatId) },
+		quietHours: stored.quietHours ?? config.quietHours,
+	};
+}
+
+function complete(model: { baseUrl: string | null; id: string | null; apiKey: string | null; contextWindow: number; maxTokens: number }): ModelConfig | undefined {
+	const { baseUrl, id, apiKey } = model;
+	return baseUrl && id && apiKey ? { baseUrl, id, apiKey, contextWindow: model.contextWindow, maxTokens: model.maxTokens } : undefined;
+}
+
+/** The model the front session runs on. Undefined while none is configured. */
+export const mainModel = (settings: EffectiveSettings): ModelConfig | undefined => complete(settings.main);
+
+/** The model background sessions run on. Undefined means the main model. */
+export const backgroundModel = (settings: EffectiveSettings): ModelConfig | undefined => (settings.background ? complete(settings.background) : undefined);
+
+export function settingsView(settings: EffectiveSettings, telegram: TelegramStatus, searchModels: readonly string[]): SettingsView {
+	const { main, background } = settings;
+	return {
+		models: {
+			main: { baseUrl: main.baseUrl, id: main.id, apiKeySet: main.apiKey !== null, contextWindow: main.contextWindow, maxTokens: main.maxTokens },
+			background: background
+				? { baseUrl: background.baseUrl ?? "", id: background.id, apiKeySet: background.apiKey !== null, contextWindow: background.contextWindow, maxTokens: background.maxTokens }
+				: null,
+			ready: mainModel(settings) !== undefined,
+		},
+		search: { model: settings.searchModel, available: [...searchModels] },
+		telegram: {
+			tokenSet: settings.telegram.token !== null,
+			chatId: settings.telegram.chatId,
+			state: telegram.state,
+			...(telegram.error !== undefined ? { error: telegram.error } : {}),
+			...(telegram.bot !== undefined ? { bot: telegram.bot } : {}),
+			waiting: telegram.waiting.map((entry) => ({ ...entry })),
+		},
+		quietHours: settings.quietHours,
+	};
+}
+
+/** Replaces every secret in a text, for error messages and log lines that may quote a request or a URL. */
+export function redactSecrets(text: string, secrets: ReadonlyArray<string | null | undefined>): string {
+	let out = text;
+	for (const secret of secrets) {
+		if (secret && secret.length >= 4) out = out.split(secret).join("[redacted]");
+	}
+	return out;
+}
+
+// ---------- changes ----------
+
+export type PatchResult = { ok: true; next: StoredSettings } | { ok: false; error: string; field: string };
+
+class PatchError extends Error {
+	constructor(
+		readonly field: string,
+		message: string,
+	) {
+		super(message);
+	}
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+function onlyKeys(value: Record<string, unknown>, allowed: readonly string[], path: string): void {
+	for (const key of Object.keys(value)) {
+		if (!allowed.includes(key)) throw new PatchError(path ? `${path}.${key}` : key, `${path ? `${path}.${key}` : key} is not a setting`);
+	}
+}
+
+/** An http(s) address. The message never repeats the value: someone may paste a key into the wrong box. */
+function baseUrl(value: unknown, field: string): string | null {
+	if (value === null) return null;
+	if (typeof value !== "string") throw new PatchError(field, `${field} must be text or null`);
+	const trimmed = value.trim().replace(/\/+$/, "");
+	let url: URL;
+	try {
+		url = new URL(trimmed);
+	} catch {
+		throw new PatchError(field, `${field} must be an http or https address, such as https://api.example.com/v1`);
+	}
+	if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
+		throw new PatchError(field, `${field} must be an http or https address without a user name or password in it`);
+	}
+	return trimmed;
+}
+
+function modelId(value: unknown, field: string): string | null {
+	if (value === null) return null;
+	if (typeof value !== "string" || value.trim() === "" || value.length > 200 || /\s/.test(value.trim())) {
+		throw new PatchError(field, `${field} must be a model name without spaces, or null`);
+	}
+	return value.trim();
+}
+
+function secret(value: unknown, field: string): string | null {
+	if (value === null) return null;
+	if (typeof value !== "string" || value.trim() === "" || value.length > 4096 || /\s/.test(value.trim())) {
+		throw new PatchError(field, `${field} must be a non-empty text without spaces, or null to clear it`);
+	}
+	return value.trim();
+}
+
+function count(value: unknown, field: string, min: number): number {
+	if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > 100_000_000) {
+		throw new PatchError(field, `${field} must be a whole number of at least ${min}`);
+	}
+	return value;
+}
+
+function modelPatch(raw: unknown, path: string, base: StoredModel): StoredModel {
+	if (!isObject(raw)) throw new PatchError(path, `${path} must be an object`);
+	onlyKeys(raw, ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens"], path);
+	const next: StoredModel = { ...base };
+	if ("baseUrl" in raw) next.baseUrl = baseUrl(raw.baseUrl, `${path}.baseUrl`);
+	if ("id" in raw) next.id = modelId(raw.id, `${path}.id`);
+	if ("apiKey" in raw) next.apiKey = secret(raw.apiKey, `${path}.apiKey`);
+	if ("contextWindow" in raw) next.contextWindow = count(raw.contextWindow, `${path}.contextWindow`, 1024);
+	if ("maxTokens" in raw) next.maxTokens = count(raw.maxTokens, `${path}.maxTokens`, 16);
+	return next;
+}
+
+/** Checks the model fields of a request on their own, as the model test takes them. */
+export function parseModelFields(raw: Record<string, unknown>, keys: readonly ("baseUrl" | "id" | "apiKey")[]): { ok: true; fields: StoredModel } | { ok: false; error: string; field: string } {
+	try {
+		const picked = Object.fromEntries(keys.filter((key) => key in raw).map((key) => [key, raw[key]]));
+		return { ok: true, fields: modelPatch(picked, "", {}) };
+	} catch (error) {
+		if (error instanceof PatchError) return { ok: false, error: error.message.replace(/^\./, ""), field: error.field.replace(/^\./, "") };
+		throw error;
+	}
+}
+
+export interface PatchContext {
+	config: Config;
+	/** zg's local embedding models. Empty when zg could not be asked: then only the name is checked. */
+	searchModels: readonly string[];
+}
+
+/**
+ * Applies a PATCH body to the saved settings. Either every part is valid and the new
+ * settings come back, or nothing changes and the first problem is named by its field.
+ */
+export function applySettingsPatch(stored: StoredSettings, body: unknown, context: PatchContext): PatchResult {
+	try {
+		if (!isObject(body)) throw new PatchError("", "send a JSON object with the settings to change");
+		onlyKeys(body, ["models", "search", "telegram", "quietHours"], "");
+		const next: StoredSettings = structuredClone(stored);
+
+		if ("models" in body) {
+			const models = body.models;
+			if (!isObject(models)) throw new PatchError("models", "models must be an object");
+			onlyKeys(models, ["main", "background"], "models");
+			next.models = { ...next.models };
+			if ("main" in models) next.models.main = modelPatch(models.main, "models.main", next.models.main ?? {});
+			if ("background" in models) {
+				next.models.background = models.background === null ? null : modelPatch(models.background, "models.background", next.models.background ?? {});
+			}
+		}
+
+		if ("search" in body) {
+			const search = body.search;
+			if (!isObject(search)) throw new PatchError("search", "search must be an object");
+			onlyKeys(search, ["model"], "search");
+			const model = search.model;
+			// A remote model would send every transcript to a third party. Only local ones.
+			if (typeof model !== "string" || !isLocalSearchModel(model) || (context.searchModels.length > 0 && !context.searchModels.includes(model))) {
+				throw new PatchError("search.model", "search.model must be one of zg's local embedding models, as listed in search.available");
+			}
+			next.search = { model };
+		}
+
+		if ("telegram" in body) {
+			const telegram = body.telegram;
+			if (!isObject(telegram)) throw new PatchError("telegram", "telegram must be an object");
+			onlyKeys(telegram, ["token", "chatId"], "telegram");
+			next.telegram = { ...next.telegram };
+			if ("token" in telegram) {
+				const token = telegram.token;
+				if (token !== null && (typeof token !== "string" || !/^\d+:[\w-]{20,}$/.test(token.trim()))) {
+					throw new PatchError("telegram.token", "telegram.token must be a bot token as BotFather gives it (digits, a colon, then letters), or null");
+				}
+				next.telegram.token = token === null ? null : token.trim();
+			}
+			if ("chatId" in telegram) {
+				const chatId = telegram.chatId;
+				if (chatId !== null && (typeof chatId !== "number" || !Number.isSafeInteger(chatId) || chatId === 0)) {
+					throw new PatchError("telegram.chatId", "telegram.chatId must be a chat id (a whole number) or null");
+				}
+				next.telegram.chatId = chatId;
+			}
+		}
+
+		if ("quietHours" in body) {
+			const quiet = body.quietHours;
+			if (typeof quiet !== "string") throw new PatchError("quietHours", 'quietHours must be text such as "23:00-08:00" or "off"');
+			try {
+				parseQuietHours(quiet);
+			} catch (error) {
+				throw new PatchError("quietHours", error instanceof Error ? error.message : String(error));
+			}
+			next.quietHours = quiet.trim().toLowerCase() === "off" ? "off" : quiet.trim();
+		}
+
+		// A background model needs a name, from the change or from what is already there.
+		if (next.models?.background) {
+			const effective = resolveSettings(context.config, next);
+			if (!effective.background) throw new PatchError("models.background.id", "models.background.id must name the model background sessions run on");
+		}
+		return { ok: true, next };
+	} catch (error) {
+		if (error instanceof PatchError) return { ok: false, error: error.message, field: error.field };
+		throw error;
+	}
+}
+
+/** Two settings differ in what a part of the daemon has to act on. */
+export const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);

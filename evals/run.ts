@@ -65,6 +65,11 @@ try {
 	if (error instanceof ConfigError) usage(`${error.message}\nThe evals run against the model the assistant is configured with.`);
 	throw error;
 }
+// The daemon may start without a model and get one from the app. The evals cannot.
+if (!base.model.baseUrl || !base.model.apiKey || !base.model.id) {
+	usage("OPENAI_BASE_URL, OPENAI_API_KEY and CUTIEPI_MODEL must be set. See .env.example.\nThe evals run against the model the assistant is configured with.");
+}
+const modelId: string = base.model.id;
 
 const cases = ALL_CASES.filter(
 	(evalCase) => (!options.only || options.only.includes(evalCase.category)) && (!options.match || evalCase.name.includes(options.match)),
@@ -95,7 +100,7 @@ const jobs = cases.flatMap((evalCase) =>
 	}),
 );
 
-console.log(`Running ${cases.length} cases${options.runs > 1 ? `, ${options.runs} times each` : ""}, against ${base.model.id}.\n`);
+console.log(`Running ${cases.length} cases${options.runs > 1 ? `, ${options.runs} times each` : ""}, against ${modelId}.\n`);
 const started = Date.now();
 const results = await pool(jobs, options.concurrency);
 
@@ -119,7 +124,7 @@ console.log(`\n${((Date.now() - started) / 1000).toFixed(0)}s. Details with a tr
 mkdirSync(RESULTS_DIR, { recursive: true });
 const saved: Saved = {
 	at: new Date().toISOString(),
-	model: base.model.id,
+	model: modelId,
 	runs: options.runs,
 	cases: cases.map((evalCase) => evalCase.name),
 	summary: summarize(results),

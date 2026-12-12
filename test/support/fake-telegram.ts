@@ -9,8 +9,12 @@ export interface FakeTelegram {
 	sent: { chatId: number; text: string }[];
 	/** While true, sendMessage fails the way Telegram does when it is down. */
 	failSends: boolean;
+	/** Tokens Telegram does not accept: every call with one gets 401. */
+	revoked: Set<string>;
+	/** Every Bot API call, with the token it came with, oldest first. */
+	calls: { token: string; method: string }[];
 	/** A person writes to the bot. */
-	push(chatId: number, text: string): void;
+	push(chatId: number, text: string, firstName?: string): void;
 	stop(): Promise<void>;
 }
 
@@ -23,11 +27,15 @@ export function startFakeTelegram(): FakeTelegram {
 	const server = Bun.serve({
 		port: 0,
 		async fetch(request) {
-			const method = new URL(request.url).pathname.split("/").pop();
+			const [, botPart = "", method = ""] = new URL(request.url).pathname.split("/");
+			const token = botPart.replace(/^bot/, "");
+			fake.calls.push({ token, method });
+			if (fake.revoked.has(token)) return Response.json({ ok: false, error_code: 401, description: "Unauthorized" }, { status: 401 });
 			const body = (request.method === "POST" ? await request.json().catch(() => ({})) : {}) as Record<string, unknown>;
 			switch (method) {
 				case "getMe":
-					return ok({ id: 1, is_bot: true, first_name: "cutiepi", username: "cutiepi_test_bot" });
+					// Each bot has its own name, so a test can tell which token is in use.
+					return ok({ id: 1, is_bot: true, first_name: "cutiepi", username: token === "123:TEST" ? "cutiepi_test_bot" : `bot_${token.split(":")[0]}` });
 				case "getUpdates": {
 					const offset = Number(body.offset ?? 0);
 					while (updates.length > 0 && (updates[0]?.update_id ?? 0) < offset) updates.shift();
@@ -49,14 +57,16 @@ export function startFakeTelegram(): FakeTelegram {
 		url: `http://127.0.0.1:${server.port}`,
 		sent: [],
 		failSends: false,
-		push(chatId, text) {
+		revoked: new Set(),
+		calls: [],
+		push(chatId, text, firstName = "Someone") {
 			updates.push({
 				update_id: nextUpdate++,
 				message: {
 					message_id: nextMessage++,
 					date: Math.floor(Date.now() / 1000),
-					chat: { id: chatId, type: "private", first_name: "Someone" },
-					from: { id: chatId, is_bot: false, first_name: "Someone" },
+					chat: { id: chatId, type: "private", first_name: firstName },
+					from: { id: chatId, is_bot: false, first_name: firstName },
 					text,
 				},
 			});

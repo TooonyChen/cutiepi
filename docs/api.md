@@ -9,7 +9,7 @@ What a client with a screen talks to. Everything is served by the daemon on one 
 - A page in a browser also sends `Origin`. It is let in when that origin is listed in `CUTIEPI_ALLOWED_ORIGINS` (comma-separated, for example `http://localhost:5173`), or when its host and port are those of the request's own `Host` header: the app the daemon serves itself (see below). Any other page gets 403, with or without the token. Programs that send no `Origin`, such as a native app, are not affected.
 - A browser cannot set a header on a WebSocket, so the socket also accepts the token in the address: `ws://host:port/?token=<token>`.
 
-Errors are JSON: `{"error": "what went wrong"}` with status 400, 401, 403, 404, 409 or 413.
+Errors are JSON: `{"error": "what went wrong"}` with status 400, 401, 403, 404, 409 or 413. A refused settings change also names the `field`.
 
 ## The web app
 
@@ -38,6 +38,7 @@ From the daemon:
 | `error` | `id`, `at`, `message` | Something the user has to know about, for example a model that stopped answering |
 | `task` | `task` | One task changed: started, asked something, was answered, spent tokens, ended |
 | `browser` | `control`, `task` | Who operates the browser changed: `nobody`, `assistant` (with the task) or `user` |
+| `settings` | | The settings changed, or the Telegram bot's state or its waiting list did. Fetch `GET /api/v1/settings` again |
 | `tasks`, `triggers`, `notice` | | Answers to the commands below |
 
 From the client:
@@ -154,6 +155,51 @@ The user sees one conversation that never ends. Underneath, the assistant's cont
   | `nothing_to_hand_off` | Nothing has been said in this conversation yet. |
 
   New codes may be added; a client treats an unknown one like a generic refusal.
+
+### Settings
+
+What the app's settings window reads and changes. A value saved here goes to `settings.json` in the data directory and wins over the environment; the environment supplies the rest and the defaults. Changes take effect without a restart.
+
+`GET /api/v1/settings`
+
+```json
+{
+  "models": {
+    "main": { "baseUrl": "https://api.example.com/v1", "id": "some-model", "apiKeySet": true, "contextWindow": 128000, "maxTokens": 8192 },
+    "background": null,
+    "ready": true
+  },
+  "search": { "model": "local/multilingual-e5-small", "available": ["local/all-minilm-l6-v2", "local/multilingual-e5-small"] },
+  "telegram": { "tokenSet": true, "chatId": null, "state": "running", "bot": "my_cutiepi_bot", "waiting": [{ "chatId": 123456, "name": "Ada", "at": "…" }] },
+  "quietHours": "23:00-08:00"
+}
+```
+
+- `models.background` is `null` when background sessions run on the main model. Otherwise it has the same fields; an endpoint or key it does not have of its own is the main model's.
+- `models.ready` is false while no usable main model is configured: an endpoint, a model name and a key. Until then a message to the assistant gets one answer, an `error` saying that no model is configured, and no model is called.
+- `search.available` lists zg's local embedding models. Only these can be chosen: a remote model would send every transcript to a third party.
+- `telegram.state` is `off` (no token), `starting`, `running` or `error`, with `error` saying what went wrong, for example a token Telegram did not accept. `bot` is the bot's user name once Telegram has said it. `waiting` lists the chats that wrote to the bot while no chat was bound, newest first, at most five, kept in memory only. Only the bound chat is ever served.
+- `quietHours` is `"HH:MM-HH:MM"` in local time, or `"off"`.
+- Secrets are never returned, only whether one is set.
+
+`PATCH /api/v1/settings` with any part of:
+
+```json
+{
+  "models": { "main": { "baseUrl": "…", "id": "…", "apiKey": "…", "contextWindow": 128000, "maxTokens": 8192 }, "background": null },
+  "search": { "model": "local/multilingual-e5-small" },
+  "telegram": { "token": "…", "chatId": 123456 },
+  "quietHours": "23:00-08:00"
+}
+```
+
+- Every field is optional. `apiKey` and `token` are write-only: text sets, `null` clears, leaving it out keeps it. `baseUrl`, `id` and `chatId` also take `null` to clear. A cleared value does not fall back to the environment.
+- `background: null` makes background sessions use the main model. An object changes the fields it holds; it needs a model name, given here or saved before.
+- Binding a Telegram chat is setting `chatId` to one of the `waiting` chats.
+- The answer is the new view, as from `GET`. When anything is wrong the answer is 400 with `{"error": "…", "field": "models.main.baseUrl"}`, naming the first wrong field as a dotted path, and nothing is saved. Unknown fields are refused the same way.
+- A new main model is used from the conversation's next turn; a turn that is under way finishes on the model it started with. Background sessions started afterwards use the new background model. A new token restarts the bot, `null` stops it. A new search model rebuilds the index on the next search. New quiet hours hold the next message nobody asked for; messages held already keep their time.
+
+`POST /api/v1/settings/models/test` with `{"which": "main", "baseUrl": "…", "id": "…", "apiKey": "…"}` sends one small request (a chat completion of one token, 15 seconds at most) to a model endpoint. `which` is `main` or `background`; the other fields are optional and replace the saved values for this check only. Nothing is saved. The answer is `{"ok": true, "ms": 840}` or `{"ok": false, "error": "the endpoint refused the API key (HTTP 401): …"}`. The error never contains the key. A body that is not valid is 400 with `error` and `field`.
 
 ## Webhooks
 

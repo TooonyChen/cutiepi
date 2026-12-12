@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ModelConfig } from "./config.ts";
 
-const PROVIDER_ID = "cutiepi";
+export const PROVIDER_ID = "cutiepi";
 /** Background sessions may run on another model, registered under its own provider name. */
 export const BACKGROUND_PROVIDER_ID = "cutiepi-background";
 
@@ -17,28 +17,33 @@ function literalApiKey(key: string): string {
 	return escaped.startsWith("!") ? `$${escaped}` : escaped;
 }
 
-export async function createModel(config: ModelConfig, piAgentDir: string, providerId: string = PROVIDER_ID) {
-	const modelRuntime = await ModelRuntime.create({
-		authPath: join(piAgentDir, "auth.json"),
-		modelsPath: join(piAgentDir, "models.json"),
-	});
-	modelRuntime.registerProvider(providerId, {
+/** How Pi is told about one model at an OpenAI-compatible endpoint. */
+export function providerConfig(config: ModelConfig) {
+	return {
 		baseUrl: config.baseUrl,
 		apiKey: literalApiKey(config.apiKey),
-		api: "openai-completions",
+		api: "openai-completions" as const,
 		models: [
 			{
-				type: "chat",
+				type: "chat" as const,
 				id: config.id,
 				name: config.id,
 				reasoning: false,
-				input: ["text"],
+				input: ["text" as const],
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 				contextWindow: config.contextWindow,
 				maxTokens: config.maxTokens,
 			},
 		],
+	};
+}
+
+export async function createModel(config: ModelConfig, piAgentDir: string, providerId: string = PROVIDER_ID) {
+	const modelRuntime = await ModelRuntime.create({
+		authPath: join(piAgentDir, "auth.json"),
+		modelsPath: join(piAgentDir, "models.json"),
 	});
+	modelRuntime.registerProvider(providerId, providerConfig(config));
 	const model = modelRuntime.getModel(providerId, config.id);
 	if (!model) throw new Error(`model "${config.id}" could not be registered`);
 	return { modelRuntime, model };

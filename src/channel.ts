@@ -109,7 +109,9 @@ export type ServerMessage =
 	/** Who operates the browser changed. */
 	| { type: "browser"; control: BrowserView["control"]; task?: string }
 	| { type: "notice"; text: string }
-	| { type: "error"; message: string; id?: number; at?: string };
+	| { type: "error"; message: string; id?: number; at?: string }
+	/** The settings changed, or the Telegram bot's state did. Clients fetch GET /api/v1/settings again. */
+	| { type: "settings" };
 
 export interface UserChannel {
 	readonly port: number;

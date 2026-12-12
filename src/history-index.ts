@@ -50,8 +50,11 @@ export interface ZgIndexOptions {
 	handoffs: HandoffStore;
 	/** Path of the zg executable. Defaults to the one installed with this project. */
 	bin?: string;
-	/** One of zg's local embedding models. When it differs from the model the index was built with, the index is rebuilt. */
-	embedding?: string;
+	/**
+	 * One of zg's local embedding models, or a function that says which one, read on every
+	 * update. When it differs from the model the index was built with, the index is rebuilt.
+	 */
+	embedding?: string | (() => string);
 }
 
 /**
@@ -211,13 +214,14 @@ export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 	const hasViews = () => [claimsDir, messagesDir].some((dir) => readdirSync(dir).some((name) => name.endsWith(".md")));
 
 	const indexExists = () => existsSync(join(options.dir, ".zvec-grep"));
-	const embedding = options.embedding ?? DEFAULT_EMBEDDING;
+	const embeddingOption = options.embedding ?? DEFAULT_EMBEDDING;
 	/** Which model the index was built with. zg keeps the vectors of one model per index. */
 	const modelFile = join(options.dir, "embedding-model");
 	const indexedModel = () => (existsSync(modelFile) ? readFileSync(modelFile, "utf8").trim() : "");
 
 	async function update(skipSessions: ReadonlySet<string>): Promise<void> {
 		const hadIndex = indexExists();
+		const embedding = typeof embeddingOption === "function" ? embeddingOption() : embeddingOption;
 		const changed = syncViews(skipSessions);
 		if (!hasViews()) return;
 		updating++;

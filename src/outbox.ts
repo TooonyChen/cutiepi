@@ -104,10 +104,17 @@ export class Outbox {
 	private data: OutboxFile = { nextId: 1, pending: [], sent: [] };
 	private readonly now: () => Date;
 	private flushing: Promise<void> | undefined;
+	private quietHours: QuietHours | undefined;
 
 	constructor(private readonly deps: OutboxDeps) {
 		this.now = deps.now ?? (() => new Date());
+		this.quietHours = deps.quietHours;
 		if (existsSync(deps.file)) this.data = JSON.parse(readFileSync(deps.file, "utf8")) as OutboxFile;
+	}
+
+	/** New quiet hours apply from the next message on. Messages already held keep their time. */
+	setQuietHours(quietHours: QuietHours | undefined): void {
+		this.quietHours = quietHours;
 	}
 
 	pending(): readonly Readonly<Pending>[] {
@@ -137,7 +144,7 @@ export class Outbox {
 				this.deps.log?.(`outbox: dropped a duplicate${key ? ` about ${key}` : ""}`);
 				return "duplicate";
 			}
-			const until = quietUntil(this.deps.quietHours, now);
+			const until = quietUntil(this.quietHours, now);
 			if (until) {
 				entry.notBefore = until.toISOString();
 				outcome = "held";
