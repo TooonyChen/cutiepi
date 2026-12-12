@@ -1,155 +1,515 @@
-// Every word the app shows, in one place so it can be translated later.
+// Every word the app shows, in Chinese and English. The text lives in locales/app.yml and is
+// read through nsh/i18n's t(), so reading a value follows the language shown: a view that
+// shows `s.x` changes when the language changes. Screens use `s`, never t() directly.
+
+import { t } from "nsh/i18n";
+
+type Key = Parameters<typeof t>[0];
+/** A key built at run time (a month or a weekday by number). */
+const dynamic = (key: string): string => t(key as Key);
+
+const monthName = (m: number) => dynamic(`app.month${m}`);
 
 export const s = {
-  appName: "cutiepi",
+  get appName() {
+    return t("app.appName");
+  },
+  get navChat() {
+    return t("app.navChat");
+  },
+  get navActivity() {
+    return t("app.navActivity");
+  },
+  get navMemory() {
+    return t("app.navMemory");
+  },
+  get watching() {
+    return t("app.watching");
+  },
+  waitingBadge: (n: number) => t("app.waitingBadge", { n }),
+  get more() {
+    return t("app.more");
+  },
+  get menu() {
+    return t("app.menu");
+  },
+  get tidyContext() {
+    return t("app.tidyContext");
+  },
+  get statusOffline() {
+    return t("app.statusOffline");
+  },
+  get statusUserBrowser() {
+    return t("app.statusUserBrowser");
+  },
+  get statusAssistantBrowser() {
+    return t("app.statusAssistantBrowser");
+  },
+  statusWaiting: (n: number) => t("app.statusWaiting", { n }),
+  get statusReplying() {
+    return t("app.statusReplying");
+  },
+  get statusIdle() {
+    return t("app.statusIdle");
+  },
+  get statusUnauthorized() {
+    return t("app.statusUnauthorized");
+  },
+  get connectTitle() {
+    return t("app.connectTitle");
+  },
+  get connectIntro() {
+    return t("app.connectIntro");
+  },
+  get addressLabel() {
+    return t("app.addressLabel");
+  },
+  get addressPlaceholder() {
+    return t("app.addressPlaceholder");
+  },
+  get tokenLabel() {
+    return t("app.tokenLabel");
+  },
+  get tokenPlaceholder() {
+    return t("app.tokenPlaceholder");
+  },
+  get connect() {
+    return t("app.connect");
+  },
+  get connecting() {
+    return t("app.connecting");
+  },
+  get cancel() {
+    return t("app.cancel");
+  },
+  get save() {
+    return t("app.save");
+  },
+  get saved() {
+    return t("app.saved");
+  },
+  connectFailed: (why: string) => t("app.connectFailed", { why }),
+  get tokenRejected() {
+    return t("app.tokenRejected");
+  },
+  get today() {
+    return t("app.today");
+  },
+  get yesterday() {
+    return t("app.yesterday");
+  },
+  get composerPlaceholder() {
+    return t("app.composerPlaceholder");
+  },
+  get loadingOlder() {
+    return t("app.loadingOlder");
+  },
+  get beginning() {
+    return t("app.beginning");
+  },
+  get emptyConversation() {
+    return t("app.emptyConversation");
+  },
+  get sending() {
+    return t("app.sending");
+  },
+  taskRunning: (title: string) => t("app.taskRunning", { title }),
+  taskWaitingLine: (title: string) => t("app.taskWaitingLine", { title }),
+  taskDone: (title: string) => t("app.taskDone", { title }),
+  taskFailed: (title: string) => t("app.taskFailed", { title }),
+  get brief() {
+    return t("app.brief");
+  },
+  get questionsLabel() {
+    return t("app.questionsLabel");
+  },
+  get questionLabel() {
+    return t("app.questionLabel");
+  },
+  get answerLabel() {
+    return t("app.answerLabel");
+  },
+  get noAnswerYet() {
+    return t("app.noAnswerYet");
+  },
+  get summaryLabel() {
+    return t("app.summaryLabel");
+  },
+  get failureLabel() {
+    return t("app.failureLabel");
+  },
+  get taskLabel() {
+    return t("app.taskLabel");
+  },
+  get waitingFor() {
+    return t("app.waitingFor");
+  },
+  get waitingYou() {
+    return t("app.waitingYou");
+  },
+  get reply() {
+    return t("app.reply");
+  },
+  get otherOptions() {
+    return t("app.otherOptions");
+  },
+  get otherOptionsHeading() {
+    return t("app.otherOptionsHeading");
+  },
+  get stopTask() {
+    return t("app.stopTask");
+  },
+  get stopTaskShort() {
+    return t("app.stopTaskShort");
+  },
+  get assistantOperating() {
+    return t("app.assistantOperating");
+  },
+  get youOperating() {
+    return t("app.youOperating");
+  },
+  get takeOver() {
+    return t("app.takeOver");
+  },
+  get handBack() {
+    return t("app.handBack");
+  },
+  get expand() {
+    return t("app.expand");
+  },
+  get collapse() {
+    return t("app.collapse");
+  },
+  browserCaptionTask: (task: string) => t("app.browserCaptionTask", { task }),
+  get browserCaption() {
+    return t("app.browserCaption");
+  },
+  get doing() {
+    return t("app.doing");
+  },
+  get finished() {
+    return t("app.finished");
+  },
+  get stop() {
+    return t("app.stop");
+  },
+  get runNow() {
+    return t("app.runNow");
+  },
+  get delete() {
+    return t("app.delete");
+  },
+  deleteTitle: (name: string) => t("app.deleteTitle", { name }),
+  get deleteBody() {
+    return t("app.deleteBody");
+  },
+  get completed() {
+    return t("app.completed");
+  },
+  get failed() {
+    return t("app.failed");
+  },
+  get waitingAnswer() {
+    return t("app.waitingAnswer");
+  },
+  get running() {
+    return t("app.running");
+  },
+  lastRun: (when: string) => t("app.lastRun", { when }),
+  get neverRun() {
+    return t("app.neverRun");
+  },
+  fired: (n: number) => t("app.fired", { n }),
+  get showMore() {
+    return t("app.showMore");
+  },
+  get nothingDoing() {
+    return t("app.nothingDoing");
+  },
+  get nothingWatching() {
+    return t("app.nothingWatching");
+  },
+  get nothingFinished() {
+    return t("app.nothingFinished");
+  },
+  get fireStarted() {
+    return t("app.fireStarted");
+  },
+  fireDropped: (why: string) => t("app.fireDropped", { why }),
+  get onCall() {
+    return t("app.onCall");
+  },
+  daily: (time: string) => t("app.daily", { time }),
+  weekly: (day: string, time: string) => t("app.weekly", { day, time }),
+  weekdays: (time: string) => t("app.weekdays", { time }),
+  monthly: (day: number, time: string) => t("app.monthly", { day, time }),
+  everyMinutes: (n: number) => t("app.everyMinutes", { n }),
+  get hourly() {
+    return t("app.hourly");
+  },
+  seconds: (n: number) => t("app.seconds", { n }),
+  minutes: (n: number) => t("app.minutes", { n }),
+  hours: (n: number) => t("app.hours", { n }),
+  get searchPlaceholder() {
+    return t("app.searchPlaceholder");
+  },
+  get searchAria() {
+    return t("app.searchAria");
+  },
+  get searching() {
+    return t("app.searching");
+  },
+  get found() {
+    return t("app.found");
+  },
+  get foundHint() {
+    return t("app.foundHint");
+  },
+  get noResults() {
+    return t("app.noResults");
+  },
+  get noResultsHint() {
+    return t("app.noResultsHint");
+  },
+  get notes() {
+    return t("app.notes");
+  },
+  get notesTitle() {
+    return t("app.notesTitle");
+  },
+  notesVersion: (v: number) => t("app.notesVersion", { v }),
+  get notesEmpty() {
+    return t("app.notesEmpty");
+  },
+  get summaries() {
+    return t("app.summaries");
+  },
+  get summariesEmpty() {
+    return t("app.summariesEmpty");
+  },
+  summaryChipOne: (from: number) => t("app.summaryChipOne", { from }),
+  summaryChip: (from: number, to: number) => t("app.summaryChip", { from, to }),
+  rawChip: (n: number) => t("app.rawChip", { n }),
+  get rawTitle() {
+    return t("app.rawTitle");
+  },
+  get summaryBadge() {
+    return t("app.summaryBadge");
+  },
+  get rawMessages() {
+    return t("app.rawMessages");
+  },
+  get close() {
+    return t("app.close");
+  },
+  get you() {
+    return t("app.you");
+  },
+  get listSeparator() {
+    return t("app.listSeparator");
+  },
+  get tidyTitle() {
+    return t("app.tidyTitle");
+  },
+  get tidyBody() {
+    return t("app.tidyBody");
+  },
+  get tidyConfirm() {
+    return t("app.tidyConfirm");
+  },
+  get tidyDone() {
+    return t("app.tidyDone");
+  },
+  get ok() {
+    return t("app.ok");
+  },
+  get tidyRefusedTitle() {
+    return t("app.tidyRefusedTitle");
+  },
+  get refusedTurn() {
+    return t("app.refusedTurn");
+  },
+  get refusedTasks() {
+    return t("app.refusedTasks");
+  },
+  get refusedRotation() {
+    return t("app.refusedRotation");
+  },
+  get refusedNothing() {
+    return t("app.refusedNothing");
+  },
+  get tidyRefusedOther() {
+    return t("app.tidyRefusedOther");
+  },
+  get defaultName() {
+    return t("app.defaultName");
+  },
+  get notConnected() {
+    return t("app.notConnected");
+  },
+  get accountMenu() {
+    return t("app.accountMenu");
+  },
+  get settings() {
+    return t("app.settings");
+  },
+  get disconnect() {
+    return t("app.disconnect");
+  },
+  get disconnectTitle() {
+    return t("app.disconnectTitle");
+  },
+  get disconnectBody() {
+    return t("app.disconnectBody");
+  },
+  get settingsTitle() {
+    return t("app.settingsTitle");
+  },
+  get settingsSections() {
+    return t("app.settingsSections");
+  },
+  get back() {
+    return t("app.back");
+  },
+  get sectionGeneral() {
+    return t("app.sectionGeneral");
+  },
+  get sectionConnection() {
+    return t("app.sectionConnection");
+  },
+  get sectionAbout() {
+    return t("app.sectionAbout");
+  },
+  get groupApp() {
+    return t("app.groupApp");
+  },
+  get groupDaemon() {
+    return t("app.groupDaemon");
+  },
+  get nameLabel() {
+    return t("app.nameLabel");
+  },
+  get nameHint() {
+    return t("app.nameHint");
+  },
+  get languageLabel() {
+    return t("app.languageLabel");
+  },
+  get languageHint() {
+    return t("app.languageHint");
+  },
+  get followSystem() {
+    return t("app.followSystem");
+  },
+  get langZh() {
+    return t("app.langZh");
+  },
+  get langEn() {
+    return t("app.langEn");
+  },
+  get appearanceLabel() {
+    return t("app.appearanceLabel");
+  },
+  get appearanceHint() {
+    return t("app.appearanceHint");
+  },
+  get light() {
+    return t("app.light");
+  },
+  get dark() {
+    return t("app.dark");
+  },
+  get connectionState() {
+    return t("app.connectionState");
+  },
+  get stateOpen() {
+    return t("app.stateOpen");
+  },
+  get stateConnecting() {
+    return t("app.stateConnecting");
+  },
+  get stateReconnecting() {
+    return t("app.stateReconnecting");
+  },
+  get stateUnauthorized() {
+    return t("app.stateUnauthorized");
+  },
+  get addressHint() {
+    return t("app.addressHint");
+  },
+  get tokenHint() {
+    return t("app.tokenHint");
+  },
+  get tokenKeep() {
+    return t("app.tokenKeep");
+  },
+  get apiVersion() {
+    return t("app.apiVersion");
+  },
+  get daemonVersion() {
+    return t("app.daemonVersion");
+  },
+  get unknown() {
+    return t("app.unknown");
+  },
+  get browserFeature() {
+    return t("app.browserFeature");
+  },
+  get browserOn() {
+    return t("app.browserOn");
+  },
+  get browserOff() {
+    return t("app.browserOff");
+  },
+  get disconnectHint() {
+    return t("app.disconnectHint");
+  },
+  get appVersion() {
+    return t("app.appVersion");
+  },
+  get licenses() {
+    return t("app.licenses");
+  },
+  get licenseCutiepi() {
+    return t("app.licenseCutiepi");
+  },
+  get licenseBeautiful() {
+    return t("app.licenseBeautiful");
+  },
+  get licenseShadcn() {
+    return t("app.licenseShadcn");
+  },
+  get aboutHint() {
+    return t("app.aboutHint");
+  },
+  labelled: (label: string, text: string) => t("app.labelled", { label, text }),
+  get rawTitleYou() {
+    return t("app.rawTitleYou");
+  },
+  tidyDoneTitle: (title: string) => t("app.tidyDoneTitle", { title }),
 
-  // Sidebar and header
-  navChat: "对话",
-  navActivity: "活动",
-  navMemory: "记忆",
-  watching: "在留意",
-  connectionSettings: "连接设置",
-  waitingBadge: (n: number) => `${n} 个等你`,
-  more: "更多",
-  menu: "菜单",
-  tidyContext: "整理上下文",
-
-  // Header status
-  statusOffline: "已断开，正在重连",
-  statusUserBrowser: "你在操作浏览器",
-  statusAssistantBrowser: "正在用浏览器",
-  statusWaiting: (n: number) => `${n} 件事在等你`,
-  statusReplying: "正在回复",
-  statusIdle: "空闲",
-  statusUnauthorized: "令牌不对，请到连接设置里改",
-
-  // First run and settings
-  connectTitle: "连接到 cutiepi",
-  connectIntro: "填上 cutiepi 所在电脑的地址，和它的令牌（在 ~/.cutiepi/channel-token 里）。",
-  addressLabel: "地址",
-  addressPlaceholder: "http://192.168.1.5:4717",
-  tokenLabel: "令牌",
-  tokenPlaceholder: "粘贴令牌",
-  connect: "连接",
-  connecting: "正在连接…",
-  cancel: "取消",
-  save: "保存",
-  connectFailed: (why: string) => `连不上：${why}`,
-  tokenRejected: "令牌不对。",
-  forget: "断开并忘记",
-
-  // Conversation
-  today: "今天",
-  yesterday: "昨天",
-  monthDay: (m: number, d: number) => `${m} 月 ${d} 日`,
-  yearMonthDay: (y: number, m: number, d: number) => `${y} 年 ${m} 月 ${d} 日`,
-  composerPlaceholder: "回复 cutiepi",
-  loadingOlder: "正在加载更早的消息…",
-  beginning: "这是对话的开头",
-  emptyConversation: "说点什么吧。cutiepi 一直在。",
-  sending: "发送中",
-
-  // Tasks in the conversation
-  taskRunning: (title: string) => `正在${title}`,
-  taskWaitingLine: (title: string) => `${title}：等你回答`,
-  taskDone: (title: string) => `做完了：${title}`,
-  taskFailed: (title: string) => `没做成：${title}`,
-  brief: "任务说明",
-  questionsLabel: "问答",
-  answerLabel: "回答",
-  noAnswerYet: "还没回答",
-  summaryLabel: "结果",
-  failureLabel: "原因",
-  taskLabel: "任务",
-  waitingFor: "已经等了",
-  waitingYou: "等你处理",
-  reply: "回复",
-  otherOptions: "其他做法",
-  otherOptionsHeading: "其他做法",
-  stopTask: "停止任务",
-  stopTaskShort: "不做了，停下这个任务",
-
-  // Browser block
-  assistantOperating: "cutiepi 在操作",
-  youOperating: "你在操作，cutiepi 已暂停",
-  takeOver: "接管",
-  handBack: "完成，交还",
-  expand: "全屏",
-  collapse: "退出全屏",
-  browserCaption: (task?: string) => (task ? `任务 ${task} 的浏览器` : "cutiepi 的浏览器"),
-
-  // Activity
-  doing: "正在做",
-  finished: "已完成",
-  stop: "停止",
-  runNow: "立即运行",
-  delete: "删除",
-  deleteTitle: (name: string) => `删除「${name}」？`,
-  deleteBody: "cutiepi 不会再按时做这件事。",
-  completed: "已完成",
-  failed: "没做成",
-  waitingAnswer: "等你回答",
-  running: "进行中",
-  lastRun: (when: string) => `上次：${when}`,
-  neverRun: "还没运行过",
-  fired: (n: number) => `运行过 ${n} 次`,
-  showMore: "再显示 20 个",
-  nothingDoing: "现在没有在做的事。",
-  nothingWatching: "没有在留意的事。",
-  nothingFinished: "还没有做完的事。",
-  fireStarted: "已经开始",
-  fireDropped: (why: string) => `没有运行：${why}`,
-
-  // Schedules
-  onCall: "被调用时",
-  onceAt: (m: number, d: number, time: string) => `${m} 月 ${d} 日 ${time}`,
-  daily: (time: string) => `每天 ${time}`,
-  weekly: (day: string, time: string) => `每周${day} ${time}`,
-  weekdays: (time: string) => `工作日 ${time}`,
-  monthly: (day: number, time: string) => `每月 ${day} 日 ${time}`,
-  everyMinutes: (n: number) => `每 ${n} 分钟`,
-  hourly: "每小时",
-
-  // Durations
-  seconds: (n: number) => `${n} 秒`,
-  minutes: (n: number) => `${n} 分钟`,
-  hours: (n: number) => `${n} 小时`,
-
-  // Memory
-  searchPlaceholder: "搜索以前说过的事",
-  searchAria: "搜索记忆",
-  searching: "正在搜索，要几秒钟…",
-  found: "找到的内容",
-  foundHint: "这些是最接近的结果，不一定是答案。",
-  noResults: "没找到相关的内容",
-  noResultsHint: "换个说法再试试",
-  notes: "长期笔记",
-  notesTitle: "cutiepi 记住的关于你的事",
-  notesVersion: (v: number) => `第 ${v} 版`,
-  notesEmpty: "还没有笔记。",
-  summaries: "以前的摘要",
-  summariesEmpty: "上下文还没有整理过，所以还没有摘要。",
-  summaryChip: (from: number, to: number) => (from === to ? `对话摘要 m${from}` : `对话摘要 m${from} 到 m${to}`),
-  rawChip: (n: number) => `原始对话 m${n}`,
-  rawTitle: "原话",
-  summaryBadge: "MD",
-  rawMessages: "原始对话",
-  close: "关闭",
-  you: "你",
-
-  // Tidy context
-  tidyTitle: "整理上下文？",
-  tidyBody: "cutiepi 会把到现在为止的对话写成摘要，然后带着笔记和摘要重新开始。屏幕上的对话会留着，不会消失。",
-  tidyConfirm: "整理",
-  tidyDone: (title?: string) => (title ? `已整理，摘要：${title}` : "已整理"),
-  ok: "好",
-  tidyRefusedTitle: "现在不能整理",
-  /** Why the daemon refused, by its `code`. */
-  tidyRefused: {
-    turn_in_progress: "cutiepi 正在回复，等它说完再整理。",
-    tasks_running: "还有任务在做或在等你回答，做完再整理。",
-    rotation_in_progress: "正在整理，稍等一下。",
-    nothing_to_hand_off: "这段对话还没有可以整理的内容。",
-  } as Record<string, string>,
-  tidyRefusedOther: "稍后再试。",
+  // Built from more than one entry.
+  monthDay: (m: number, d: number) => t("app.monthDay", { m, d, month: monthName(m) }),
+  yearMonthDay: (y: number, m: number, d: number) => t("app.yearMonthDay", { y, m, d, month: monthName(m) }),
+  onceAt: (m: number, d: number, time: string) => t("app.onceAt", { m, d, time, month: monthName(m) }),
+  /** 0 is Sunday. */
+  weekday: (day: number) => dynamic(`app.weekday${day}`),
+  browserCaptionFor: (task?: string) => (task ? t("app.browserCaptionTask", { task }) : t("app.browserCaption")),
+  summaryChipFor: (from: number, to: number) => (from === to ? t("app.summaryChipOne", { from }) : t("app.summaryChip", { from, to })),
+  tidyDoneFor: (title?: string) => (title ? t("app.tidyDoneTitle", { title }) : t("app.tidyDone")),
+  /** Why the daemon refused to tidy up, by its `code` (docs/api.md). */
+  tidyRefusedFor: (code?: string): string => {
+    switch (code) {
+      case "turn_in_progress":
+        return t("app.refusedTurn");
+      case "tasks_running":
+        return t("app.refusedTasks");
+      case "rotation_in_progress":
+        return t("app.refusedRotation");
+      case "nothing_to_hand_off":
+        return t("app.refusedNothing");
+      default:
+        return t("app.tidyRefusedOther");
+    }
+  },
 };

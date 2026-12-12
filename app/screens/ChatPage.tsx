@@ -44,13 +44,13 @@ function taskTitle(task: TaskView, triggers: readonly TriggerView[]): string {
 }
 
 function traceRows(task: TaskView, detail: TaskDetail | undefined): TraceRow[] {
-  const rows: TraceRow[] = [{ primary: `${s.brief}：${task.brief}` }];
+  const rows: TraceRow[] = [{ primary: s.labelled(s.brief, task.brief) }];
   for (const q of detail?.questions ?? []) {
-    rows.push({ primary: `问：${q.text}` });
-    rows.push({ primary: `${s.answerLabel}：${q.answer ?? s.noAnswerYet}` });
+    rows.push({ primary: s.labelled(s.questionLabel, q.text) });
+    rows.push({ primary: s.labelled(s.answerLabel, q.answer ?? s.noAnswerYet) });
   }
-  if (detail?.summary) rows.push({ primary: `${s.summaryLabel}：${detail.summary}` });
-  if (task.failure) rows.push({ primary: `${s.failureLabel}：${task.failure}` });
+  if (detail?.summary) rows.push({ primary: s.labelled(s.summaryLabel, detail.summary) });
+  if (task.failure) rows.push({ primary: s.labelled(s.failureLabel, task.failure) });
   return rows;
 }
 

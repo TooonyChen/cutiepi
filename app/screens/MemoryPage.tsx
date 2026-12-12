@@ -22,13 +22,13 @@ function hitChunk(hit: SearchHit, now: number): ContextChunk {
       title: hit.title,
       meta: shortTime(hit.at, now),
       body: hit.text,
-      source: s.summaryChip(hit.from, hit.to),
+      source: s.summaryChipFor(hit.from, hit.to),
       badge: s.summaryBadge,
       badgeClass: "bg-red",
     };
   }
   return {
-    title: hit.role === "user" ? `${s.rawTitle}（${s.you}）` : s.rawTitle,
+    title: hit.role === "user" ? s.rawTitleYou : s.rawTitle,
     meta: shortTime(hit.at, now),
     body: hit.text,
     source: s.rawChip(hit.n),
@@ -49,8 +49,8 @@ function summaryChunk(c: ConversationSummary, now: number): ContextChunk {
   return {
     title: c.title,
     meta: shortTime(c.endedAt, now),
-    body: c.points.map((p) => p.text).join("；") || "–",
-    source: s.summaryChip(from, to),
+    body: c.points.map((p) => p.text).join(s.listSeparator) || "–",
+    source: s.summaryChipFor(from, to),
     badge: s.summaryBadge,
     badgeClass: "bg-red",
   };

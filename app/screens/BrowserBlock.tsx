@@ -26,7 +26,7 @@ export function BrowserBlock(props: { store: Store }) {
       expanded={fill}
       expandLabel={fill ? s.collapse : s.expand}
       onExpand={() => expanded.set(!fill)}
-      caption={s.browserCaption(state()?.task)}
+      caption={s.browserCaptionFor(state()?.task)}
       aspect={16 / 10}
     >
       <LiveView link={state()?.viewLink ?? ""} />
@@ -39,7 +39,7 @@ export function BrowserBlock(props: { store: Store }) {
         open={expanded()}
         animation="fade"
         onOpenChange={(e) => expanded.set(e.open)}
-        accessibilityLabel={s.browserCaption(state()?.task)}
+        accessibilityLabel={s.browserCaptionFor(state()?.task)}
         class="h-full w-full flex-col bg-page p-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)]"
       >
         {expanded() ? screen(true) : null}

@@ -3,7 +3,13 @@
     "theme": {
       "radius": "10px",
       "font-sans": "Inter, ui-sans-serif, system-ui, sans-serif",
-      "font-mono": "JetBrains Mono, ui-monospace, monospace"
+      "font-mono": "JetBrains Mono, ui-monospace, monospace",
+      "radius-md": "8px",
+      "radius-lg": "10px",
+      "radius-xl": "14px",
+      "scrim": "oklch(0 0 0 / 0.45)",
+      "media": "oklch(0.1869 0.0151 266.766)",
+      "on-media": "oklch(1 0 0)"
     },
     "light": {
       "page": "oklch(0.985 0.001 286.376)",
@@ -34,7 +40,6 @@
       "tooltip-fg": "oklch(0.976 0.002 247.839)",
       "tooltip-muted": "oklch(0.731 0.008 260.731)",
       "tooltip-border": "oklch(0.356 0.007 264.474)",
-
       "background": "var(--page)",
       "foreground": "var(--ink)",
       "card": "var(--surface)",
@@ -51,7 +56,19 @@
       "destructive": "var(--red)",
       "border": "var(--line)",
       "input": "var(--line-strong)",
-      "ring": "var(--accent)"
+      "ring": "var(--accent)",
+      "info": "var(--accent)",
+      "success": "var(--green)",
+      "warning": "var(--orange)",
+      "destructive-foreground": "oklch(1 0 0)",
+      "info-foreground": "oklch(1 0 0)",
+      "success-foreground": "oklch(1 0 0)",
+      "warning-foreground": "oklch(1 0 0)",
+      "chart-1": "var(--primary)",
+      "chart-2": "var(--info)",
+      "chart-3": "var(--success)",
+      "chart-4": "var(--warning)",
+      "chart-5": "var(--destructive)"
     },
     "dark": {
       "page": "oklch(0.209 0.004 264.477)",
@@ -82,7 +99,6 @@
       "tooltip-fg": "oklch(0.964 0.002 247.839)",
       "tooltip-muted": "oklch(0.731 0.008 260.731)",
       "tooltip-border": "oklch(0.308 0.006 258.354)",
-
       "background": "var(--page)",
       "foreground": "var(--ink)",
       "card": "var(--surface)",
@@ -99,7 +115,19 @@
       "destructive": "var(--red)",
       "border": "var(--line)",
       "input": "var(--line-strong)",
-      "ring": "var(--accent)"
+      "ring": "var(--accent)",
+      "info": "var(--accent)",
+      "success": "var(--green)",
+      "warning": "var(--orange)",
+      "destructive-foreground": "oklch(1 0 0)",
+      "info-foreground": "oklch(1 0 0)",
+      "success-foreground": "oklch(1 0 0)",
+      "warning-foreground": "oklch(1 0 0)",
+      "chart-1": "var(--primary)",
+      "chart-2": "var(--info)",
+      "chart-3": "var(--success)",
+      "chart-4": "var(--warning)",
+      "chart-5": "var(--destructive)"
     }
   }
 }

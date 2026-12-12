@@ -47,7 +47,6 @@ export function duration(fromIso: string, toIso: string): string {
   return s.hours(Math.round(minutes / 6) / 10);
 }
 
-const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 
 /** A cron schedule (five fields, local time) in words, for the common shapes; else as written. */
 export function scheduleInWords(kind: string, schedule: string | undefined): string {
@@ -65,7 +64,7 @@ export function scheduleInWords(kind: string, schedule: string | undefined): str
   const time = /^\d+$/.test(min) && /^\d+$/.test(hour) ? `${hour.padStart(2, "0")}:${min.padStart(2, "0")}` : null;
   if (time && dom === "*" && mon === "*") {
     if (dow === "*") return s.daily(time);
-    if (/^\d$/.test(dow)) return s.weekly(WEEKDAYS[Number(dow) % 7] ?? dow, time);
+    if (/^\d$/.test(dow)) return s.weekly(s.weekday(Number(dow) % 7), time);
     if (dow === "1-5") return s.weekdays(time);
   }
   if (time && /^\d+$/.test(dom) && mon === "*" && dow === "*") return s.monthly(Number(dom), time);

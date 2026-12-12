@@ -1,0 +1,795 @@
+# The app's own words, in Chinese and English. Keys are app.<name>; %{name} is filled in
+# by t(). strings.ts is the only reader: screens use `s`, never t() directly.
+_version: 2
+
+app.appName:
+  en: cutiepi
+  zh: cutiepi
+
+app.navChat:
+  en: Conversation
+  zh: 对话
+
+app.navActivity:
+  en: Activity
+  zh: 活动
+
+app.navMemory:
+  en: Memory
+  zh: 记忆
+
+app.watching:
+  en: Watching
+  zh: 在留意
+
+app.waitingBadge:
+  en: "%{n} waiting"
+  zh: "%{n} 个等你"
+
+app.more:
+  en: More
+  zh: 更多
+
+app.menu:
+  en: Menu
+  zh: 菜单
+
+app.tidyContext:
+  en: Tidy up the context
+  zh: 整理上下文
+
+app.statusOffline:
+  en: "Disconnected, reconnecting"
+  zh: 已断开，正在重连
+
+app.statusUserBrowser:
+  en: You have the browser
+  zh: 你在操作浏览器
+
+app.statusAssistantBrowser:
+  en: Using the browser
+  zh: 正在用浏览器
+
+app.statusWaiting:
+  en: "%{n} waiting for you"
+  zh: "%{n} 件事在等你"
+
+app.statusReplying:
+  en: Replying
+  zh: 正在回复
+
+app.statusIdle:
+  en: Idle
+  zh: 空闲
+
+app.statusUnauthorized:
+  en: The token is wrong; change it in Settings
+  zh: 令牌不对，请到设置里改
+
+app.connectTitle:
+  en: Connect to cutiepi
+  zh: 连接到 cutiepi
+
+app.connectIntro:
+  en: "Enter the address of the computer cutiepi runs on, and its token (in ~/.cutiepi/channel-token)."
+  zh: "填上 cutiepi 所在电脑的地址，和它的令牌（在 ~/.cutiepi/channel-token 里）。"
+
+app.addressLabel:
+  en: Address
+  zh: 地址
+
+app.addressPlaceholder:
+  en: "http://192.168.1.5:4717"
+  zh: "http://192.168.1.5:4717"
+
+app.tokenLabel:
+  en: Token
+  zh: 令牌
+
+app.tokenPlaceholder:
+  en: Paste the token
+  zh: 粘贴令牌
+
+app.connect:
+  en: Connect
+  zh: 连接
+
+app.connecting:
+  en: Connecting…
+  zh: 正在连接…
+
+app.cancel:
+  en: Cancel
+  zh: 取消
+
+app.save:
+  en: Save
+  zh: 保存
+
+app.saved:
+  en: Saved
+  zh: 已保存
+
+app.connectFailed:
+  en: "Cannot connect: %{why}"
+  zh: "连不上：%{why}"
+
+app.tokenRejected:
+  en: The token is wrong.
+  zh: 令牌不对。
+
+app.today:
+  en: Today
+  zh: 今天
+
+app.yesterday:
+  en: Yesterday
+  zh: 昨天
+
+app.monthDay:
+  en: "%{month} %{d}"
+  zh: "%{m} 月 %{d} 日"
+
+app.yearMonthDay:
+  en: "%{month} %{d}, %{y}"
+  zh: "%{y} 年 %{m} 月 %{d} 日"
+
+app.month1:
+  en: Jan
+  zh: 1 月
+
+app.month2:
+  en: Feb
+  zh: 2 月
+
+app.month3:
+  en: Mar
+  zh: 3 月
+
+app.month4:
+  en: Apr
+  zh: 4 月
+
+app.month5:
+  en: May
+  zh: 5 月
+
+app.month6:
+  en: Jun
+  zh: 6 月
+
+app.month7:
+  en: Jul
+  zh: 7 月
+
+app.month8:
+  en: Aug
+  zh: 8 月
+
+app.month9:
+  en: Sep
+  zh: 9 月
+
+app.month10:
+  en: Oct
+  zh: 10 月
+
+app.month11:
+  en: Nov
+  zh: 11 月
+
+app.month12:
+  en: Dec
+  zh: 12 月
+
+app.composerPlaceholder:
+  en: Reply to cutiepi
+  zh: 回复 cutiepi
+
+app.loadingOlder:
+  en: Loading earlier messages…
+  zh: 正在加载更早的消息…
+
+app.beginning:
+  en: This is the start of the conversation
+  zh: 这是对话的开头
+
+app.emptyConversation:
+  en: Say something. cutiepi is always here.
+  zh: 说点什么吧。cutiepi 一直在。
+
+app.sending:
+  en: Sending
+  zh: 发送中
+
+app.taskRunning:
+  en: "Working on %{title}"
+  zh: "正在%{title}"
+
+app.taskWaitingLine:
+  en: "%{title}: waiting for your answer"
+  zh: "%{title}：等你回答"
+
+app.taskDone:
+  en: "Done: %{title}"
+  zh: "做完了：%{title}"
+
+app.taskFailed:
+  en: "Did not work out: %{title}"
+  zh: "没做成：%{title}"
+
+app.brief:
+  en: Brief
+  zh: 任务说明
+
+app.questionsLabel:
+  en: Questions
+  zh: 问答
+
+app.questionLabel:
+  en: Q
+  zh: 问
+
+app.answerLabel:
+  en: Answer
+  zh: 回答
+
+app.noAnswerYet:
+  en: Not answered yet
+  zh: 还没回答
+
+app.summaryLabel:
+  en: Result
+  zh: 结果
+
+app.failureLabel:
+  en: Reason
+  zh: 原因
+
+app.taskLabel:
+  en: Task
+  zh: 任务
+
+app.waitingFor:
+  en: has waited
+  zh: 已经等了
+
+app.waitingYou:
+  en: Waiting for you
+  zh: 等你处理
+
+app.reply:
+  en: Reply
+  zh: 回复
+
+app.otherOptions:
+  en: Other options
+  zh: 其他做法
+
+app.otherOptionsHeading:
+  en: Other options
+  zh: 其他做法
+
+app.stopTask:
+  en: Stop the task
+  zh: 停止任务
+
+app.stopTaskShort:
+  en: "Never mind, stop this task"
+  zh: 不做了，停下这个任务
+
+app.assistantOperating:
+  en: cutiepi has the browser
+  zh: cutiepi 在操作
+
+app.youOperating:
+  en: You have it; cutiepi is paused
+  zh: 你在操作，cutiepi 已暂停
+
+app.takeOver:
+  en: Take over
+  zh: 接管
+
+app.handBack:
+  en: "Done, hand back"
+  zh: 完成，交还
+
+app.expand:
+  en: Full window
+  zh: 全屏
+
+app.collapse:
+  en: Leave full window
+  zh: 退出全屏
+
+app.browserCaptionTask:
+  en: "Browser of task %{task}"
+  zh: "任务 %{task} 的浏览器"
+
+app.browserCaption:
+  en: "cutiepi's browser"
+  zh: cutiepi 的浏览器
+
+app.doing:
+  en: In progress
+  zh: 正在做
+
+app.finished:
+  en: Finished
+  zh: 已完成
+
+app.stop:
+  en: Stop
+  zh: 停止
+
+app.runNow:
+  en: Run now
+  zh: 立即运行
+
+app.delete:
+  en: Delete
+  zh: 删除
+
+app.deleteTitle:
+  en: "Delete \"%{name}\"?"
+  zh: "删除「%{name}」？"
+
+app.deleteBody:
+  en: cutiepi will stop doing this on schedule.
+  zh: cutiepi 不会再按时做这件事。
+
+app.completed:
+  en: Done
+  zh: 已完成
+
+app.failed:
+  en: Failed
+  zh: 没做成
+
+app.waitingAnswer:
+  en: Waiting for you
+  zh: 等你回答
+
+app.running:
+  en: Running
+  zh: 进行中
+
+app.lastRun:
+  en: "Last: %{when}"
+  zh: "上次：%{when}"
+
+app.neverRun:
+  en: Has not run yet
+  zh: 还没运行过
+
+app.fired:
+  en: "Ran %{n} times"
+  zh: "运行过 %{n} 次"
+
+app.showMore:
+  en: Show 20 more
+  zh: 再显示 20 个
+
+app.nothingDoing:
+  en: Nothing in progress.
+  zh: 现在没有在做的事。
+
+app.nothingWatching:
+  en: Nothing to watch.
+  zh: 没有在留意的事。
+
+app.nothingFinished:
+  en: Nothing finished yet.
+  zh: 还没有做完的事。
+
+app.fireStarted:
+  en: Started
+  zh: 已经开始
+
+app.fireDropped:
+  en: "Did not run: %{why}"
+  zh: "没有运行：%{why}"
+
+app.onCall:
+  en: When called
+  zh: 被调用时
+
+app.onceAt:
+  en: "%{month} %{d} at %{time}"
+  zh: "%{m} 月 %{d} 日 %{time}"
+
+app.daily:
+  en: "Every day at %{time}"
+  zh: "每天 %{time}"
+
+app.weekly:
+  en: "Every %{day} at %{time}"
+  zh: "每周%{day} %{time}"
+
+app.weekdays:
+  en: "Weekdays at %{time}"
+  zh: "工作日 %{time}"
+
+app.monthly:
+  en: "Monthly on day %{day} at %{time}"
+  zh: "每月 %{day} 日 %{time}"
+
+app.everyMinutes:
+  en: "Every %{n} minutes"
+  zh: "每 %{n} 分钟"
+
+app.hourly:
+  en: Every hour
+  zh: 每小时
+
+app.weekday0:
+  en: Sunday
+  zh: 日
+
+app.weekday1:
+  en: Monday
+  zh: 一
+
+app.weekday2:
+  en: Tuesday
+  zh: 二
+
+app.weekday3:
+  en: Wednesday
+  zh: 三
+
+app.weekday4:
+  en: Thursday
+  zh: 四
+
+app.weekday5:
+  en: Friday
+  zh: 五
+
+app.weekday6:
+  en: Saturday
+  zh: 六
+
+app.seconds:
+  en: "%{n} s"
+  zh: "%{n} 秒"
+
+app.minutes:
+  en: "%{n} min"
+  zh: "%{n} 分钟"
+
+app.hours:
+  en: "%{n} h"
+  zh: "%{n} 小时"
+
+app.searchPlaceholder:
+  en: Search what was said before
+  zh: 搜索以前说过的事
+
+app.searchAria:
+  en: Search memory
+  zh: 搜索记忆
+
+app.searching:
+  en: "Searching, this takes a few seconds…"
+  zh: 正在搜索，要几秒钟…
+
+app.found:
+  en: Found
+  zh: 找到的内容
+
+app.foundHint:
+  en: "These are the closest matches, not necessarily answers."
+  zh: 这些是最接近的结果，不一定是答案。
+
+app.noResults:
+  en: Nothing related found
+  zh: 没找到相关的内容
+
+app.noResultsHint:
+  en: Try other words
+  zh: 换个说法再试试
+
+app.notes:
+  en: Notes
+  zh: 长期笔记
+
+app.notesTitle:
+  en: What cutiepi remembers about you
+  zh: cutiepi 记住的关于你的事
+
+app.notesVersion:
+  en: "Version %{v}"
+  zh: "第 %{v} 版"
+
+app.notesEmpty:
+  en: No notes yet.
+  zh: 还没有笔记。
+
+app.summaries:
+  en: Earlier summaries
+  zh: 以前的摘要
+
+app.summariesEmpty:
+  en: "The context has not been tidied yet, so there are no summaries."
+  zh: 上下文还没有整理过，所以还没有摘要。
+
+app.summaryChipOne:
+  en: "Summary m%{from}"
+  zh: "对话摘要 m%{from}"
+
+app.summaryChip:
+  en: "Summary m%{from} to m%{to}"
+  zh: "对话摘要 m%{from} 到 m%{to}"
+
+app.rawChip:
+  en: "Raw m%{n}"
+  zh: "原始对话 m%{n}"
+
+app.rawTitle:
+  en: Said
+  zh: 原话
+
+app.summaryBadge:
+  en: MD
+  zh: MD
+
+app.rawMessages:
+  en: Raw messages
+  zh: 原始对话
+
+app.close:
+  en: Close
+  zh: 关闭
+
+app.you:
+  en: You
+  zh: 你
+
+app.listSeparator:
+  en: "; "
+  zh: ；
+
+app.tidyTitle:
+  en: "Tidy up the context?"
+  zh: 整理上下文？
+
+app.tidyBody:
+  en: cutiepi writes a summary of the conversation so far and starts again from the notes and the summary. The conversation on screen stays.
+  zh: cutiepi 会把到现在为止的对话写成摘要，然后带着笔记和摘要重新开始。屏幕上的对话会留着，不会消失。
+
+app.tidyConfirm:
+  en: Tidy up
+  zh: 整理
+
+app.tidyDone:
+  en: Tidied up
+  zh: 已整理
+
+app.ok:
+  en: OK
+  zh: 好
+
+app.tidyRefusedTitle:
+  en: Cannot tidy up now
+  zh: 现在不能整理
+
+app.refusedTurn:
+  en: cutiepi is replying; tidy up once it has finished.
+  zh: cutiepi 正在回复，等它说完再整理。
+
+app.refusedTasks:
+  en: A task is still running or waiting for your answer; tidy up once it is done.
+  zh: 还有任务在做或在等你回答，做完再整理。
+
+app.refusedRotation:
+  en: Already tidying up; wait a moment.
+  zh: 正在整理，稍等一下。
+
+app.refusedNothing:
+  en: There is nothing to tidy up in this conversation yet.
+  zh: 这段对话还没有可以整理的内容。
+
+app.tidyRefusedOther:
+  en: Try again later.
+  zh: 稍后再试。
+
+app.defaultName:
+  en: Me
+  zh: 我
+
+app.notConnected:
+  en: Not connected
+  zh: 未连接
+
+app.accountMenu:
+  en: Account menu
+  zh: 账户菜单
+
+app.settings:
+  en: Settings
+  zh: 设置
+
+app.disconnect:
+  en: Disconnect
+  zh: 断开连接
+
+app.disconnectTitle:
+  en: "Disconnect?"
+  zh: 断开连接？
+
+app.disconnectBody:
+  en: This device forgets the saved address and token and goes back to the connect screen. cutiepi itself is not affected.
+  zh: 这台设备会忘掉保存的地址和令牌，回到连接页。cutiepi 本身不受影响。
+
+app.settingsTitle:
+  en: Settings
+  zh: 设置
+
+app.settingsSections:
+  en: Settings sections
+  zh: 设置分类
+
+app.back:
+  en: Back
+  zh: 返回
+
+app.sectionGeneral:
+  en: General
+  zh: 通用
+
+app.sectionConnection:
+  en: Connection
+  zh: 连接
+
+app.sectionAbout:
+  en: About
+  zh: 关于
+
+app.groupApp:
+  en: This device
+  zh: 这台设备
+
+app.groupDaemon:
+  en: cutiepi
+  zh: cutiepi
+
+app.nameLabel:
+  en: Name
+  zh: 名字
+
+app.nameHint:
+  en: What this device calls you.
+  zh: cutiepi 在这台设备上这样称呼你。
+
+app.languageLabel:
+  en: Language
+  zh: 语言
+
+app.languageHint:
+  en: "The language of the app's own words. What cutiepi says is not affected."
+  zh: 界面文字的语言。cutiepi 说的话不受影响。
+
+app.followSystem:
+  en: System
+  zh: 跟随系统
+
+app.langZh:
+  en: 中文
+  zh: 中文
+
+app.langEn:
+  en: English
+  zh: English
+
+app.appearanceLabel:
+  en: Appearance
+  zh: 外观
+
+app.appearanceHint:
+  en: "Light, dark, or the system's."
+  zh: 浅色、深色，或跟随系统。
+
+app.light:
+  en: Light
+  zh: 浅色
+
+app.dark:
+  en: Dark
+  zh: 深色
+
+app.connectionState:
+  en: State
+  zh: 状态
+
+app.stateOpen:
+  en: Connected
+  zh: 已连接
+
+app.stateConnecting:
+  en: Connecting
+  zh: 正在连接
+
+app.stateReconnecting:
+  en: "Disconnected, reconnecting"
+  zh: 已断开，正在重连
+
+app.stateUnauthorized:
+  en: Wrong token
+  zh: 令牌不对
+
+app.addressHint:
+  en: The address of the computer cutiepi runs on.
+  zh: cutiepi 所在电脑的地址。
+
+app.tokenHint:
+  en: "In ~/.cutiepi/channel-token. Kept on this device only and never shown."
+  zh: "在 ~/.cutiepi/channel-token 里。只存在这台设备上，不会显示。"
+
+app.tokenKeep:
+  en: Set; leave empty to keep it
+  zh: 已设置，留空则不变
+
+app.apiVersion:
+  en: API version
+  zh: 接口版本
+
+app.daemonVersion:
+  en: cutiepi version
+  zh: cutiepi 版本
+
+app.unknown:
+  en: Unknown
+  zh: 不知道
+
+app.browserFeature:
+  en: Browser
+  zh: 浏览器
+
+app.browserOn:
+  en: On
+  zh: 已开启
+
+app.browserOff:
+  en: Off
+  zh: 没有开启
+
+app.disconnectHint:
+  en: Forget the address and token on this device.
+  zh: 忘掉这台设备上的地址和令牌。
+
+app.appVersion:
+  en: App version
+  zh: 应用版本
+
+app.licenses:
+  en: Licenses
+  zh: 许可
+
+app.licenseCutiepi:
+  en: "cutiepi is released under the AGPL-3.0."
+  zh: "cutiepi 以 AGPL-3.0 发布。"
+
+app.licenseBeautiful:
+  en: "The interface components are adapted from Beautiful UI (MIT, © 2026 Shane Levine)."
+  zh: 界面组件改编自 Beautiful UI（MIT，© 2026 Shane Levine）。
+
+app.licenseShadcn:
+  en: "Settings and other new screens use shadcn-nsh (MIT, © 2026 Aning; parts Apache-2.0, © Longbridge)."
+  zh: "设置等界面用了 shadcn-nsh（MIT，© 2026 Aning；部分 Apache-2.0，© Longbridge）。"
+
+app.aboutHint:
+  en: A personal assistant that is always on.
+  zh: 一个一直在的私人助手。
+
+app.labelled:
+  en: "%{label}: %{text}"
+  zh: "%{label}：%{text}"
+
+app.rawTitleYou:
+  en: Said (you)
+  zh: 原话（你）
+
+app.tidyDoneTitle:
+  en: "Tidied up. Summary: %{title}"
+  zh: "已整理，摘要：%{title}"

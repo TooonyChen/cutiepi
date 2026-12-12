@@ -19,11 +19,11 @@ const num = (id: string) => Number(id.replace(/^\D+/, "")) || undefined;
 function details(task: TaskView, detail: TaskDetail | undefined): TaskRow["details"] {
   const lines: TaskRow["details"] = [];
   for (const q of detail?.questions ?? []) {
-    lines.push({ label: `问：${q.text}`, meta: q.answer ? "" : s.noAnswerYet });
-    if (q.answer) lines.push({ label: `${s.answerLabel}：${q.answer}`, meta: "" });
+    lines.push({ label: s.labelled(s.questionLabel, q.text), meta: q.answer ? "" : s.noAnswerYet });
+    if (q.answer) lines.push({ label: s.labelled(s.answerLabel, q.answer), meta: "" });
   }
-  if (detail?.summary) lines.push({ label: `${s.summaryLabel}：${detail.summary}`, meta: "" });
-  if (task.failure) lines.push({ label: `${s.failureLabel}：${task.failure}`, meta: "" });
+  if (detail?.summary) lines.push({ label: s.labelled(s.summaryLabel, detail.summary), meta: "" });
+  if (task.failure) lines.push({ label: s.labelled(s.failureLabel, task.failure), meta: "" });
   lines.push({ label: shortTime(task.createdAt, Date.now()), meta: `${task.tokens} tokens` });
   return lines;
 }
