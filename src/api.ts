@@ -7,6 +7,7 @@ import { bearerAuth } from "hono/bearer-auth";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
+import { requestHost } from "./app-files.ts";
 import type { BrowserView, ConversationView, MemoryHitView, MessageView, TaskDetail, TaskView, TriggerView } from "./channel.ts";
 import { TriggerError, type TriggerInput } from "./triggers.ts";
 
@@ -34,6 +35,8 @@ export interface ApiDeps {
 	token: string;
 	/** Web origins whose pages may call the API. A request from any other page is refused. */
 	allowedOrigins: readonly string[];
+	/** Answers a request for a file of the web app, undefined when there is none. Absent when no app is served. */
+	appFiles?: (request: Request) => Response | undefined;
 	status(): StatusView;
 	messages(options: { limit: number; before?: number; after?: number }): { entries: MessageView[]; hasMore: boolean };
 	/** Records what the user wrote and hands it to the assistant. */
@@ -64,7 +67,33 @@ export interface ApiDeps {
 /** A page in a browser names itself in Origin. Other programs send none. */
 export function originAllowed(request: Request, allowedOrigins: readonly string[]): boolean {
 	const origin = request.headers.get("origin");
-	return !origin || allowedOrigins.includes(origin);
+	return !origin || allowedOrigins.includes(origin) || sameOrigin(origin, request);
+}
+
+/**
+ * The page was loaded from the address this request goes to: the app the daemon serves.
+ * A browser sets Host from the address it connects to and Origin from the page, and a
+ * page can set neither, so a page on another site always names a host other than the
+ * one in Host. A program can send both, but a program needs no Origin to get in.
+ * A site that rebinds its own name to this machine passes, as it would anywhere: the
+ * token, which such a page does not have, still guards everything.
+ */
+export function sameOrigin(origin: string, request: Request): boolean {
+	const host = requestHost(request);
+	if (!host) return false;
+	let page: URL;
+	try {
+		page = new URL(origin);
+	} catch {
+		return false;
+	}
+	if ((page.protocol !== "http:" && page.protocol !== "https:") || page.origin !== origin) return false;
+	try {
+		// The same scheme on both sides, so that a port left out means the same default port.
+		return new URL(`${page.protocol}//${host}`).host === page.host;
+	} catch {
+		return false;
+	}
 }
 
 const fail = (message: string) => ({ error: message });
@@ -77,6 +106,17 @@ function wholeNumber(raw: string | undefined): number | undefined {
 
 export function createApi(deps: ApiDeps): Hono {
 	const app = new Hono();
+
+	// The web app's files hold no secret, and a browser cannot send a header on a page
+	// load, so they are served without the token. The API and the webhooks come first.
+	const appFiles = deps.appFiles;
+	if (appFiles) {
+		app.use("*", async (c, next) => {
+			const path = c.req.path;
+			if ((c.req.method !== "GET" && c.req.method !== "HEAD") || path === "/api/v1" || path.startsWith("/api/v1/") || path.startsWith("/hooks/")) return next();
+			return appFiles(c.req.raw) ?? c.text("not found", 404);
+		});
+	}
 
 	// Webhooks carry their own secret and are called by other programs, not by the user.
 	app.post("/hooks/:name", bodyLimit({ maxSize: WEBHOOK_MAX_BYTES, onError: (c) => c.text("payload too large", 413) }), async (c) => {

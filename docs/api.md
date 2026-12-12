@@ -6,10 +6,22 @@ What a client with a screen talks to. Everything is served by the daemon on one 
 
 - The daemon listens on `127.0.0.1` unless `CUTIEPI_HOST` says otherwise. For a phone, put both devices on a private network and set `CUTIEPI_HOST` to the address the daemon has on it. Do not expose the port to the internet.
 - Every request carries the token from `~/.cutiepi/channel-token`: `Authorization: Bearer <token>`.
-- A page in a browser also sends `Origin`. It is let in only when that origin is listed in `CUTIEPI_ALLOWED_ORIGINS` (comma-separated, for example `http://localhost:5173`). Any other page gets 403, with or without the token. Programs that send no `Origin`, such as a native app, are not affected.
+- A page in a browser also sends `Origin`. It is let in when that origin is listed in `CUTIEPI_ALLOWED_ORIGINS` (comma-separated, for example `http://localhost:5173`), or when its host and port are those of the request's own `Host` header: the app the daemon serves itself (see below). Any other page gets 403, with or without the token. Programs that send no `Origin`, such as a native app, are not affected.
 - A browser cannot set a header on a WebSocket, so the socket also accepts the token in the address: `ws://host:port/?token=<token>`.
 
 Errors are JSON: `{"error": "what went wrong"}` with status 400, 401, 403, 404, 409 or 413.
+
+## The web app
+
+When `CUTIEPI_APP_DIR` names the folder of the app's web build (`nsh package . --target web` writes it to `app/.nsh/out/<app name>/`), the daemon serves it on the same port, so opening `http://<host>:<port>/` in a browser shows the app. Without the setting nothing changes. When the folder is missing or has no `index.html`, the daemon says so once in its log and serves no app.
+
+- A plain `GET /` returns `index.html`. Any other `GET` or `HEAD` returns the file at that path, or 404. There is no fallback to `index.html`. The WebSocket at `/`, everything under `/api/v1` and `/hooks/` come first and are unchanged.
+- The files need no token: they hold no secret, and a browser cannot send a header when it loads a page.
+- Only plain names inside the folder are served: no `..`, no dot-files, no folder listings, no symbolic link that leads outside.
+- File names with a content hash (`app.95a3423725.js`), and files in a folder named that way (`browser.51da39d2f0/`), are cached for a year; `index.html`, the manifest and other files are revalidated each time. A `.br` or `.gz` copy next to a file is sent when the browser accepts it.
+- `index.html` comes with a Content-Security-Policy that allows the app's own scripts and WebAssembly, connections to the daemon's own address over http(s) and ws(s), and a frame of the browser's live view, plus `referrer-policy: no-referrer`, since the token may be in the address of the WebSocket.
+
+The page then calls the API and opens the WebSocket at the address it was loaded from, which the origin rule above lets in. A browser sets `Host` from the address it connects to, and a page cannot change it, so a page on another site never matches. The token is still needed for everything but the files.
 
 ## The WebSocket
 

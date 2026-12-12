@@ -106,6 +106,8 @@ Limits: Linux only for now, since the display is Xvfb. Playwright MCP is pinned 
 
 Not built yet. What exists is the component kit it will be made of, in [`app/`](app/README.md): the components of [Beautiful UI](https://www.beautifului.dev) (MIT) ported to [NSH](https://nsh.dev) 0.9.0, with a gallery, tests and screenshots. The app is designed around one assistant and one conversation that never ends, with one pane beside it at a time: activity, the browser, or memory. It talks to the daemon through the API in [docs/api.md](docs/api.md).
 
+The daemon can serve the web build itself: run `nsh package . --target web` in `app/`, set `CUTIEPI_APP_DIR` to the folder it writes (`app/.nsh/out/<app name>/`), and open the daemon's address in a browser, on the same machine or, with `CUTIEPI_HOST` set to a private network address, on a phone.
+
 ## Where things live
 
 Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DATA_DIR`):
@@ -148,7 +150,7 @@ Search is done by [zg](https://github.com/zvec-ai/zvec-grep) (zvec-grep, Apache-
 
 The embedding model is `local/multilingual-e5-small` unless `CUTIEPI_SEARCH_MODEL` names another of zg's local models. Changing it rebuilds the index on the next search. Remote embedding models are refused, because they would send the whole history to a third party. The first search downloads the model (about 130 MB for the default, into `~/.zvec-grep`). Indexing runs in the background after each new session and replies do not wait for it. zg publishes binaries for macOS, Windows and glibc Linux.
 
-The user channel is a WebSocket on `127.0.0.1`, and next to it on the same port is an HTTP API for a client with a screen: the conversation so far, tasks, triggers, notes and the link to the browser's live view. Both require the token. A page in a browser is let in only from an origin listed in `CUTIEPI_ALLOWED_ORIGINS`. The API is described in [docs/api.md](docs/api.md).
+The user channel is a WebSocket on `127.0.0.1`, and next to it on the same port is an HTTP API for a client with a screen: the conversation so far, tasks, triggers, notes and the link to the browser's live view. Both require the token. A page in a browser is let in only from an origin listed in `CUTIEPI_ALLOWED_ORIGINS`, or from the daemon's own address when the daemon serves the web app. The API is described in [docs/api.md](docs/api.md).
 
 ## Evals
 

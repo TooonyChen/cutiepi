@@ -42,6 +42,8 @@ export interface Config {
 	allowedOrigins: string[];
 	/** Present when background sessions get a browser. */
 	browser?: BrowserConfig;
+	/** The web build of the app, served at the daemon's address. Absent when no app is served. */
+	appDir?: string;
 	limits: {
 		/** Background sessions that may run at the same time. */
 		maxLiveSessions: number;
@@ -181,6 +183,7 @@ function telegram(env: Record<string, string | undefined>): Pick<Config, "telegr
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
 	const dataDir = resolve(env.CUTIEPI_DATA_DIR?.trim() || join(homedir(), ".cutiepi"));
+	const appDir = env.CUTIEPI_APP_DIR?.trim();
 	const contextWindow = integer(env, "CUTIEPI_CONTEXT_WINDOW", 128_000);
 	return {
 		dataDir,
@@ -209,6 +212,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 		allowedOrigins: allowedOrigins(env),
 		...telegram(env),
 		...browser(env),
+		...(appDir ? { appDir: resolve(appDir) } : {}),
 		rotation: {
 			atTokens: integer(env, "CUTIEPI_ROTATE_AT_TOKENS", Math.round(contextWindow * 0.6)),
 			quietMs: integer(env, "CUTIEPI_ROTATE_QUIET_S", 120) * 1000,

@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AgentSession, createMcpExtension, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { API_VERSION, createApi } from "./api.ts";
-import { BROWSER_NOTE, type Browser, BrowserLease, FRONT_BROWSER_NOTE, startBrowser } from "./browser.ts";
+import { createAppFiles, openAppDir } from "./app-files.ts";
+import { BROWSER_NOTE, type Browser, BrowserLease, FRONT_BROWSER_NOTE, liveViewOrigin, startBrowser } from "./browser.ts";
 import { Bus } from "./bus.ts";
 import {
 	type BrowserView,
@@ -510,10 +511,23 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	});
 	const triggerViews = (): TriggerView[] => triggers.list().map(triggerView);
 
+	const appDir = config.appDir ? openAppDir(config.appDir) : undefined;
+	if (appDir && "problem" in appDir) log(`app: CUTIEPI_APP_DIR is set, but ${appDir.problem}, so no web app is served`);
+	if (appDir && "root" in appDir) log(`app: serving the web app from ${appDir.root}`);
+	const appFiles =
+		appDir && "root" in appDir
+			? createAppFiles({
+					root: appDir.root,
+					liveViewOrigins: config.browser ? [liveViewOrigin(config.browser)] : [],
+					...(config.browser ? { liveViewPort: config.browser.viewPort } : {}),
+				})
+			: undefined;
+
 	// The HTTP API reads the same things the channel commands read, and changes them the same way.
 	const api = createApi({
 		token: channelToken,
 		allowedOrigins: config.allowedOrigins,
+		...(appFiles ? { appFiles } : {}),
 		status: () => ({
 			api: API_VERSION,
 			sessionId: front.session.sessionId,

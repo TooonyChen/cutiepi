@@ -208,6 +208,12 @@ function viewToken(file: string): string {
 	return token;
 }
 
+/** Where the user's device reaches the live view. */
+export function liveViewOrigin(config: Pick<BrowserConfig, "viewAddr" | "viewHost" | "viewPort">): string {
+	const host = config.viewHost ?? (config.viewAddr === "127.0.0.1" || config.viewAddr === "0.0.0.0" ? "localhost" : config.viewAddr);
+	return `http://${host}:${config.viewPort}`;
+}
+
 export async function startBrowser(config: BrowserConfig, paths: BrowserPaths, log: (line: string) => void): Promise<Browser> {
 	const profileDir = join(paths.dir, "profile");
 	const outputDir = join(paths.dir, "output");
@@ -289,8 +295,7 @@ export async function startBrowser(config: BrowserConfig, paths: BrowserPaths, l
 				"the live view",
 				10_000,
 			);
-			const host = config.viewHost ?? (config.viewAddr === "127.0.0.1" || config.viewAddr === "0.0.0.0" ? "localhost" : config.viewAddr);
-			link = `http://${host}:${config.viewPort}/?token=${token}`;
+			link = `${liveViewOrigin(config)}/?token=${token}`;
 		}
 
 		log(`browser: ready on display :${config.display}${link ? `, live view on port ${config.viewPort}` : ""}`);
