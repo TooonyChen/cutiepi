@@ -1,16 +1,27 @@
 // The long-running process: one front session bound to one user channel,
 // the background sessions it delegates to, and the memory that outlives both.
 
-import { existsSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AgentSession, createMcpExtension, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { API_VERSION, createApi } from "./api.ts";
 import { BROWSER_NOTE, type Browser, BrowserLease, FRONT_BROWSER_NOTE, startBrowser } from "./browser.ts";
 import { Bus } from "./bus.ts";
-import { type ClientMessage, renderServerMessage, type ServerMessage, type TaskView, type TriggerView, type UserChannel } from "./channel.ts";
+import {
+	type ClientMessage,
+	type MessageView,
+	renderServerMessage,
+	type ServerMessage,
+	type TaskDetail,
+	type TaskView,
+	type TriggerView,
+	type UserChannel,
+} from "./channel.ts";
 import { type Config, dataPaths } from "./config.ts";
 import { FRONT_SYSTEM_PROMPT, FRONT_TOOLS } from "./front-prompt.ts";
 import { type Handoff, HandoffStore, writeHandoff } from "./handoff.ts";
-import { Ledger } from "./ledger.ts";
+import { Ledger, type Task } from "./ledger.ts";
 import { createZgIndex, type HistoryIndex } from "./history-index.ts";
 import { createMemoryTools } from "./memory-tools.ts";
 import { BACKGROUND_PROVIDER_ID, createModel } from "./model.ts";
@@ -22,6 +33,7 @@ import { requestLogExtension } from "./request-log.ts";
 import { buildFrontPrompt, rotationReason } from "./rotation.ts";
 import { createSession, type SessionFactoryDeps } from "./session-factory.ts";
 import { loadState, saveState } from "./state.ts";
+import { Timeline, type TimelineEntry } from "./timeline.ts";
 import { Supervisor } from "./supervisor.ts";
 import { startTelegramChannel, type TelegramChannel } from "./telegram-channel.ts";
 import { loadTranscript, recentTurns } from "./transcript.ts";
@@ -44,6 +56,7 @@ export interface Daemon {
 	readonly index: HistoryIndex;
 	readonly triggers: TriggerRunner;
 	readonly outbox: Outbox;
+	readonly timeline: Timeline;
 	/** Present when background sessions have a browser. */
 	readonly browser: Browser | undefined;
 	/**
@@ -89,7 +102,6 @@ const SILENT = /^\s*\[silent\]\s*$/i;
 const GUARD_CHECK_MS = 1000;
 /** How often waiting messages are offered to the channels again. */
 const OUTBOX_RETRY_MS = 15_000;
-const WEBHOOK_MAX_BYTES = 256 * 1024;
 const WEBHOOK_PAYLOAD_CHARS = 16_000;
 
 /** The brief of a task that a trigger started: the trigger's own brief plus what the session needs to know around it. */
@@ -117,15 +129,35 @@ const ROTATION_RETRY_MS = 10 * 60 * 1000;
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function taskViews(ledger: Ledger): TaskView[] {
-	return ledger.list().map((task) => ({
+function taskView(task: Task): TaskView {
+	return {
 		id: task.id,
 		status: task.status,
 		brief: task.brief,
 		...(task.failure ? { failure: task.failure } : {}),
 		tokens: task.tokens.input + task.tokens.output,
-	}));
+		createdAt: task.createdAt,
+		updatedAt: task.updatedAt,
+		...(task.finishedAt ? { finishedAt: task.finishedAt } : {}),
+		...(task.origin ? { trigger: task.origin } : {}),
+		waiting: task.status === "running" && task.questions.some((question) => question.answer === undefined),
+	};
 }
+
+/** A result longer than this is cut in the detail view. The file has all of it. */
+const RESULT_VIEW_CHARS = 100_000;
+
+function taskDetail(task: Task): TaskDetail {
+	const result = existsSync(task.resultPath) ? readFileSync(task.resultPath, "utf8") : undefined;
+	return {
+		...taskView(task),
+		...(task.summary ? { summary: task.summary } : {}),
+		questions: task.questions.map((question) => ({ ...question })),
+		...(result !== undefined ? { result: result.slice(0, RESULT_VIEW_CHARS), ...(result.length > RESULT_VIEW_CHARS ? { resultTruncated: true } : {}) } : {}),
+	};
+}
+
+const messageView = (entry: TimelineEntry): MessageView => ({ id: entry.id, at: entry.at, role: entry.role, text: entry.text });
 
 export async function startDaemon(config: Config, log: (line: string) => void = () => {}): Promise<Daemon> {
 	const paths = dataPaths(config.dataDir);
@@ -143,6 +175,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 
 	const ledger = new Ledger(paths.ledgerFile);
 	const notes = new Notes(paths.notesDir);
+	const timeline = new Timeline(paths.timelineFile);
 	const handoffs = new HandoffStore(paths.handoffsDir);
 	const index = createZgIndex({ dir: paths.searchDir, sessionsDir: paths.sessionsDir, handoffs, embedding: config.searchModel });
 	/** Indexing embeds new text, which takes seconds. It runs in the background and replies do not wait for it. */
@@ -373,14 +406,22 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	};
 
 	// `rotate` is declared further down. It is only called once a client message arrives.
+	/** Records what the user wrote, shows it to every open client, and hands it to the front session. */
+	const receiveUserMessage = (text: string, respond: (message: ServerMessage) => void): MessageView => {
+		const entry = timeline.append({ role: "user", text });
+		channel?.send({ type: "user_message", text, id: entry.id, at: entry.at });
+		if (rotating) held.push(text);
+		else sendToFront(text, respond);
+		return messageView(entry);
+	};
+
 	const onClientMessage = (message: ClientMessage, respond: (message: ServerMessage) => void) => {
 		switch (message.type) {
 			case "user_message":
-				if (rotating) held.push(message.text);
-				else sendToFront(message.text, respond);
+				receiveUserMessage(message.text, respond);
 				break;
 			case "list_tasks":
-				respond({ type: "tasks", tasks: taskViews(ledger) });
+				respond({ type: "tasks", tasks: ledger.list().map(taskView) });
 				break;
 			case "cancel_task":
 				supervisor.kill(message.taskId, "cancelled by the user").then(
@@ -424,28 +465,75 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		}
 	};
 
+	const channelToken = ensureChannelToken(paths.channelTokenFile);
+	const triggerView = (trigger: Trigger): TriggerView => ({
+		name: trigger.name,
+		kind: trigger.kind,
+		...(trigger.schedule ? { schedule: trigger.schedule } : {}),
+		brief: trigger.brief,
+		fired: trigger.fired,
+		dropped: trigger.dropped,
+		...(trigger.lastFiredAt ? { lastFiredAt: trigger.lastFiredAt } : {}),
+	});
+	const triggerViews = (): TriggerView[] => triggers.list().map(triggerView);
+
+	// The HTTP API reads the same things the channel commands read, and changes them the same way.
+	const api = createApi({
+		token: channelToken,
+		allowedOrigins: config.allowedOrigins,
+		status: () => ({
+			api: API_VERSION,
+			sessionId: front.session.sessionId,
+			busy: front.session.isStreaming,
+			runningTasks: ledger.list().filter((task) => task.status === "running").length,
+			lastMessageId: timeline.lastId,
+			heldMessages: outbox.pending().length,
+			browser: { enabled: browser !== undefined, liveView: browser?.viewLink() !== undefined },
+			time: new Date().toISOString(),
+		}),
+		messages: (options) => {
+			const page = timeline.page(options);
+			return { entries: page.entries.map(messageView), hasMore: page.hasMore };
+		},
+		sendUserMessage: (text) => receiveUserMessage(text, (message) => channel?.send(message)),
+		tasks: () => ledger.list().map(taskView),
+		task: (id) => {
+			const task = ledger.get(id);
+			return task ? taskDetail(task) : undefined;
+		},
+		cancelTask: (id) => supervisor.kill(id, "cancelled by the user"),
+		triggers: triggerViews,
+		setTrigger: (input) => {
+			const trigger = triggers.set(input);
+			return { view: triggerView(trigger), ...(trigger.secret ? { secret: trigger.secret } : {}) };
+		},
+		removeTrigger: (name) => triggers.remove(name),
+		fireTrigger: (name) => triggers.fire(name),
+		fireWebhook: (name, secret, payload) => triggers.fireWebhook(name, secret, payload),
+		notes: () => notes.read(),
+		browser: () => {
+			const viewLink = browser?.viewLink();
+			return { enabled: browser !== undefined, ...(viewLink ? { viewLink } : {}) };
+		},
+		newSession: async () => {
+			const handoff = await rotate("requested by the user");
+			return handoff ? { title: handoff.title } : undefined;
+		},
+	});
+
 	const userChannel = startWsChannel(
-		{ host: config.host, port: config.port, token: ensureChannelToken(paths.channelTokenFile) },
+		{ host: config.host, port: config.port, token: channelToken, allowedOrigins: config.allowedOrigins },
 		{
-			greeting: () => ({ type: "ready", sessionId: front.session.sessionId }),
+			greeting: () => ({ type: "ready", sessionId: front.session.sessionId, lastMessageId: timeline.lastId }),
 			onClientMessage,
 			// Someone is listening now: hand over what was waiting.
 			onConnect: () => void outbox.flush(),
-			async onHttp(request, url) {
-				const hook = url.pathname.match(/^\/hooks\/([a-z0-9-]+)$/);
-				if (!hook?.[1]) return undefined;
-				if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
-				if (Number(request.headers.get("content-length") ?? 0) > WEBHOOK_MAX_BYTES) return new Response("payload too large", { status: 413 });
-				const bearer = request.headers.get("authorization");
-				const secret = bearer?.startsWith("Bearer ") ? bearer.slice("Bearer ".length) : (url.searchParams.get("token") ?? "");
-				const outcome = await triggers.fireWebhook(hook[1], secret, await request.text());
-				// A wrong name and a wrong secret look the same from outside.
-				if (outcome === "refused") return new Response("not found", { status: 404 });
-				return Response.json({ outcome }, { status: outcome === "started" ? 202 : 200 });
-			},
+			onHttp: (request) => api.fetch(request),
 		},
 	);
 	channel = userChannel;
+	// A client with a task list keeps it current without asking again.
+	ledger.onChange((task) => userChannel.send({ type: "task", task: taskView(task) }));
 
 	const telegram: TelegramChannel | undefined = config.telegram
 		? startTelegramChannel({ ...config.telegram, log }, { onClientMessage })
@@ -457,24 +545,39 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 
 	/** Errors and notices that no single client asked for. */
 	function tell(message: ServerMessage): void {
-		userChannel.send(message);
+		if (message.type === "error") {
+			// An error the user was shown is part of what they saw.
+			const entry = timeline.append({ role: "error", text: message.message });
+			userChannel.send({ ...message, id: entry.id, at: entry.at });
+		} else {
+			userChannel.send(message);
+		}
 		const rendered = renderServerMessage(message);
 		if (telegramDelivers && rendered) telegram.sendText(rendered).catch((error: unknown) => log(`telegram: could not send: ${errorText(error)}`));
 	}
 
 	/** Hands one finished message to the user. Telegram, when set up, decides whether it arrived. */
-	async function deliver(text: string, attempt: number): Promise<boolean> {
+	/**
+	 * A message enters the history once, when it is free to go, however many attempts it
+	 * takes to hand it over. A client that connects later finds it there.
+	 */
+	const recordSaid = (text: string, id: number) =>
+		timeline.append({ role: "assistant", text, key: `outbox-${id}-${createHash("sha256").update(text).digest("hex").slice(0, 12)}` });
+
+	async function deliver(text: string, attempt: number, id: number): Promise<boolean> {
+		const entry = recordSaid(text, id);
+		const message: ServerMessage = { type: "assistant_message", text, id: entry.id, at: entry.at };
 		if (telegramDelivers) {
-			if (attempt === 1) userChannel.send({ type: "assistant_message", text });
+			if (attempt === 1) userChannel.send(message);
 			await telegram.sendText(text);
 			return true;
 		}
 		if (userChannel.clients() === 0) return false;
-		userChannel.send({ type: "assistant_message", text });
+		userChannel.send(message);
 		return true;
 	}
 
-	const outbox = new Outbox({ file: paths.outboxFile, quietHours: parseQuietHours(config.quietHours), deliver, log });
+	const outbox = new Outbox({ file: paths.outboxFile, quietHours: parseQuietHours(config.quietHours), deliver, onDue: recordSaid, log });
 	const outboxTimer = setInterval(() => void outbox.flush(), OUTBOX_RETRY_MS);
 	outboxTimer.unref();
 
@@ -498,16 +601,6 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			}
 		},
 	});
-	const triggerViews = (): TriggerView[] =>
-		triggers.list().map((trigger) => ({
-			name: trigger.name,
-			kind: trigger.kind,
-			...(trigger.schedule ? { schedule: trigger.schedule } : {}),
-			brief: trigger.brief,
-			fired: trigger.fired,
-			dropped: trigger.dropped,
-			...(trigger.lastFiredAt ? { lastFiredAt: trigger.lastFiredAt } : {}),
-		}));
 
 	// What reaches the front session decides how its next words are sent.
 	bus.observe((message) => {
@@ -694,6 +787,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		index,
 		triggers,
 		outbox,
+		timeline,
 		browser,
 		rotate,
 		async stop() {

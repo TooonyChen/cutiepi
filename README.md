@@ -6,7 +6,7 @@ Design rules are in [AGENTS.md](AGENTS.md), the build order is in [PLAN.md](PLAN
 
 ## Status
 
-M0 to M6 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools: it delegates work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over.
+M0 to M7 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools: it delegates work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over.
 
 Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. This is a decision, the same as the default local backend of Hermes Agent, and no separate sandbox for background sessions is planned.
 
@@ -118,7 +118,8 @@ Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DAT
 | `handoffs/` | One handoff per finished front session. Each bullet points at the raw messages behind it |
 | `search/` | Markdown views of handoffs and transcripts, and zg's index over them. Derived: delete it and it is rebuilt |
 | `workspace/` | Working directory of background sessions (override with `CUTIEPI_WORKSPACE_DIR`) |
-| `channel-token` | Bearer token for the local user channel, readable by you only |
+| `channel-token` | Bearer token for the local user channel and the API, readable by you only |
+| `timeline.jsonl` | The conversation as you saw it: what you wrote, what the assistant said to you, errors you were shown. A client reads its history from here |
 | `browser/` | The browser's profile (cookies, logins), the page snapshots its tools write, and the token of the live view |
 | `logs/browser.log` | Output of the display, the tool server and the live view |
 | `logs/model-calls.jsonl` | One line per model call event: sent, HTTP status, first piece of the stream, how it ended, retries, turns that were stopped. No prompts and no replies |
@@ -143,7 +144,7 @@ Search is done by [zg](https://github.com/zvec-ai/zvec-grep) (zvec-grep, Apache-
 
 The embedding model is `local/multilingual-e5-small` unless `CUTIEPI_SEARCH_MODEL` names another of zg's local models. Changing it rebuilds the index on the next search. Remote embedding models are refused, because they would send the whole history to a third party. The first search downloads the model (about 130 MB for the default, into `~/.zvec-grep`). Indexing runs in the background after each new session and replies do not wait for it. zg publishes binaries for macOS, Windows and glibc Linux.
 
-The user channel is a WebSocket on `127.0.0.1`. It requires the token and refuses requests that carry a browser `Origin` header.
+The user channel is a WebSocket on `127.0.0.1`, and next to it on the same port is an HTTP API for a client with a screen: the conversation so far, tasks, triggers, notes and the link to the browser's live view. Both require the token. A page in a browser is let in only from an origin listed in `CUTIEPI_ALLOWED_ORIGINS`. The API is described in [docs/api.md](docs/api.md).
 
 ## Evals
 

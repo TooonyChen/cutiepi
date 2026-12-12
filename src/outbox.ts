@@ -61,6 +61,8 @@ interface Pending {
 	/** Held until then (quiet hours). */
 	notBefore?: string;
 	attempts: number;
+	/** `onDue` has been called for it. */
+	announced?: boolean;
 }
 
 interface Sent {
@@ -78,8 +80,17 @@ interface OutboxFile {
 export interface OutboxDeps {
 	file: string;
 	quietHours?: QuietHours | undefined;
-	/** Hands one message to the channels. Resolves to false when no channel took it. `attempt` starts at 1. */
-	deliver(text: string, attempt: number): Promise<boolean>;
+	/**
+	 * Hands one message to the channels. Resolves to false when no channel took it. `attempt`
+	 * starts at 1, and `id` is the same on every attempt for one message.
+	 */
+	deliver(text: string, attempt: number, id: number): Promise<boolean>;
+	/**
+	 * Called once for every message when it is free to go: at once, or when its quiet
+	 * hours end. This is the moment the assistant has said it, whether or not a channel
+	 * is there to take it.
+	 */
+	onDue?(text: string, id: number): void;
 	now?: () => Date;
 	log?: (line: string) => void;
 }
@@ -152,12 +163,21 @@ export class Outbox {
 	private async run(): Promise<void> {
 		for (;;) {
 			const now = this.now();
+			// A message that nobody takes holds up the ones behind it, but they have all been said.
+			let announced = false;
+			for (const entry of this.data.pending) {
+				if (entry.announced || (entry.notBefore && new Date(entry.notBefore).getTime() > now.getTime())) continue;
+				entry.announced = true;
+				announced = true;
+				this.deps.onDue?.(entry.text, entry.id);
+			}
+			if (announced) this.save();
 			const next = this.data.pending.find((entry) => !entry.notBefore || new Date(entry.notBefore).getTime() <= now.getTime());
 			if (!next) return;
 			next.attempts++;
 			let taken = false;
 			try {
-				taken = await this.deps.deliver(next.text, next.attempts);
+				taken = await this.deps.deliver(next.text, next.attempts, next.id);
 			} catch (error) {
 				this.deps.log?.(`outbox: delivery failed: ${error instanceof Error ? error.message : String(error)}`);
 			}

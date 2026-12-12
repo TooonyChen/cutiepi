@@ -1,9 +1,11 @@
-// WebSocket implementation of the user channel. Local only: it binds to the
-// configured host and requires a bearer token read from the data directory.
+// WebSocket implementation of the user channel. It binds to the configured host and
+// requires a bearer token read from the data directory. Requests that are not a
+// WebSocket handshake go to the HTTP API.
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { ServerWebSocket } from "bun";
+import { originAllowed } from "./api.ts";
 import { parseClientMessage, type ServerMessage, type UserChannel, type UserChannelHandlers } from "./channel.ts";
 
 /** Returns the channel token, creating it on first use. Only the owner can read the file. */
@@ -26,7 +28,7 @@ function tokenMatches(expected: string, header: string | null): boolean {
 }
 
 export function startWsChannel(
-	options: { host: string; port: number; token: string },
+	options: { host: string; port: number; token: string; allowedOrigins: readonly string[] },
 	handlers: UserChannelHandlers,
 ): UserChannel {
 	const clients = new Set<ServerWebSocket<undefined>>();
@@ -35,13 +37,13 @@ export function startWsChannel(
 		hostname: options.host,
 		port: options.port,
 		async fetch(req, srv) {
-			// Webhooks carry their own secret and are not WebSocket clients.
-			const handled = await handlers.onHttp?.(req, new URL(req.url));
-			if (handled) return handled;
-			// Browsers always send Origin on a WebSocket handshake. No browser client exists yet,
-			// so refusing it keeps arbitrary web pages from reaching a daemon on localhost.
-			if (req.headers.get("origin")) return new Response("forbidden", { status: 403 });
-			if (!tokenMatches(options.token, req.headers.get("authorization"))) {
+			if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return handlers.onHttp(req);
+			// Browsers always send Origin on a WebSocket handshake. Only pages from an allowed
+			// origin get through, which keeps arbitrary web pages away from a daemon on localhost.
+			if (!originAllowed(req, options.allowedOrigins)) return new Response("forbidden", { status: 403 });
+			// A browser cannot set a header on a WebSocket handshake, so the token may come in the address.
+			const inAddress = new URL(req.url).searchParams.get("token");
+			if (!tokenMatches(options.token, req.headers.get("authorization")) && !tokenMatches(options.token, inAddress ? `Bearer ${inAddress}` : null)) {
 				return new Response("unauthorized", { status: 401 });
 			}
 			if (srv.upgrade(req)) return undefined;

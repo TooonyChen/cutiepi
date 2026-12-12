@@ -38,6 +38,8 @@ export interface Config {
 		chatId?: number;
 		apiRoot?: string;
 	};
+	/** Web origins whose pages may use the channel and the API, for a client that runs in a browser. */
+	allowedOrigins: string[];
 	/** Present when background sessions get a browser. */
 	browser?: BrowserConfig;
 	limits: {
@@ -122,6 +124,20 @@ function quietHours(env: Record<string, string | undefined>): string {
 	return value;
 }
 
+/** A comma-separated list such as "http://localhost:5173,https://box.tailnet.ts.net". */
+function allowedOrigins(env: Record<string, string | undefined>): string[] {
+	const origins = (env.CUTIEPI_ALLOWED_ORIGINS ?? "")
+		.split(",")
+		.map((origin) => origin.trim().replace(/\/$/, ""))
+		.filter(Boolean);
+	for (const origin of origins) {
+		if (!/^https?:\/\/[\w.-]+(:\d+)?$/.test(origin)) {
+			throw new ConfigError(`CUTIEPI_ALLOWED_ORIGINS must list origins such as http://localhost:5173, got "${origin}".`);
+		}
+	}
+	return origins;
+}
+
 /** CUTIEPI_BROWSER=1 gives background sessions a browser. */
 function browser(env: Record<string, string | undefined>): Pick<Config, "browser"> {
 	if (env.CUTIEPI_BROWSER?.trim() !== "1") return {};
@@ -189,6 +205,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 		...backgroundModel(env, contextWindow),
 		searchModel: searchModel(env),
 		quietHours: quietHours(env),
+		allowedOrigins: allowedOrigins(env),
 		...telegram(env),
 		...browser(env),
 		rotation: {
@@ -228,5 +245,6 @@ export function dataPaths(dataDir: string) {
 		resultsDir: join(dataDir, "results"),
 		channelTokenFile: join(dataDir, "channel-token"),
 		browserDir: join(dataDir, "browser"),
+		timelineFile: join(dataDir, "timeline.jsonl"),
 	};
 }

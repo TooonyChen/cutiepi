@@ -23,6 +23,31 @@ export interface TaskView {
 	brief: string;
 	failure?: string;
 	tokens: number;
+	createdAt: string;
+	updatedAt: string;
+	finishedAt?: string;
+	/** The trigger that started the task, when the user did not. */
+	trigger?: string;
+	/** The background session has asked something and is waiting for the answer. */
+	waiting: boolean;
+}
+
+/** Everything about one task, for a detail view. */
+export interface TaskDetail extends TaskView {
+	/** What the background session reported when it finished. */
+	summary?: string;
+	questions: Array<{ id: string; text: string; askedAt: string; answer?: string; answeredAt?: string }>;
+	/** The full result the session wrote, cut when it is very long. */
+	result?: string;
+	resultTruncated?: boolean;
+}
+
+/** One line of the conversation as the user saw it. */
+export interface MessageView {
+	id: number;
+	at: string;
+	role: "user" | "assistant" | "error";
+	text: string;
 }
 
 /** A trigger as shown to the person. Never carries a webhook secret. */
@@ -38,13 +63,19 @@ export interface TriggerView {
 
 /** Sent by the daemon. */
 export type ServerMessage =
-	| { type: "ready"; sessionId: string }
+	/** First message on a connection. `lastMessageId` tells a client whether it has to fetch history. */
+	| { type: "ready"; sessionId: string; lastMessageId?: number }
 	| { type: "assistant_delta"; text: string }
-	| { type: "assistant_message"; text: string }
+	/** A finished message. `id` and `at` are its place in the conversation history. */
+	| { type: "assistant_message"; text: string; id?: number; at?: string }
+	/** What the user wrote, from any client or channel, so every open client shows the same conversation. */
+	| { type: "user_message"; text: string; id: number; at: string }
 	| { type: "tasks"; tasks: TaskView[] }
+	/** One task changed: it started, asked, was answered, spent tokens or ended. */
+	| { type: "task"; task: TaskView }
 	| { type: "triggers"; triggers: TriggerView[] }
 	| { type: "notice"; text: string }
-	| { type: "error"; message: string };
+	| { type: "error"; message: string; id?: number; at?: string };
 
 export interface UserChannel {
 	readonly port: number;
@@ -62,8 +93,8 @@ export interface UserChannelHandlers {
 	greeting(): ServerMessage;
 	/** Called once a client is connected and has its greeting. */
 	onConnect?(): void;
-	/** Plain HTTP requests (webhooks). Return undefined to let the request fall through. */
-	onHttp?(request: Request, url: URL): Promise<Response | undefined>;
+	/** Every request that is not a WebSocket handshake: the HTTP API and webhooks. */
+	onHttp(request: Request): Response | Promise<Response>;
 }
 
 /** Turns a line a person typed into a client message. Commands never go through a model. */

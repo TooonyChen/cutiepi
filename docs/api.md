@@ -1,0 +1,114 @@
+# Client API
+
+What a client with a screen talks to. Everything is served by the daemon on one port (`CUTIEPI_PORT`, 4717 unless set): a WebSocket for what happens while the client is open, and HTTP under `/api/v1` for what it asks for. The command line client and Telegram use the same paths inside the daemon, so nothing here can do more than they can.
+
+## Reaching the daemon
+
+- The daemon listens on `127.0.0.1` unless `CUTIEPI_HOST` says otherwise. For a phone, put both devices on a private network and set `CUTIEPI_HOST` to the address the daemon has on it. Do not expose the port to the internet.
+- Every request carries the token from `~/.cutiepi/channel-token`: `Authorization: Bearer <token>`.
+- A page in a browser also sends `Origin`. It is let in only when that origin is listed in `CUTIEPI_ALLOWED_ORIGINS` (comma-separated, for example `http://localhost:5173`). Any other page gets 403, with or without the token. Programs that send no `Origin`, such as a native app, are not affected.
+- A browser cannot set a header on a WebSocket, so the socket also accepts the token in the address: `ws://host:port/?token=<token>`.
+
+Errors are JSON: `{"error": "what went wrong"}` with status 400, 401, 403, 404, 409 or 413.
+
+## The WebSocket
+
+Connect to `/`. Messages are JSON objects with a `type`.
+
+From the daemon:
+
+| type | Fields | Meaning |
+|---|---|---|
+| `ready` | `sessionId`, `lastMessageId` | First message. Compare `lastMessageId` with the newest message the client has, and fetch what is missing |
+| `user_message` | `id`, `at`, `text` | The user wrote something, in this client or another one, or in Telegram |
+| `assistant_delta` | `text` | A piece of the reply being written. Not part of the history |
+| `assistant_message` | `id`, `at`, `text` | A finished message. Replaces the deltas shown so far |
+| `error` | `id`, `at`, `message` | Something the user has to know about, for example a model that stopped answering |
+| `task` | `task` | One task changed: started, asked something, was answered, spent tokens, ended |
+| `tasks`, `triggers`, `notice` | | Answers to the commands below |
+
+From the client:
+
+| type | Fields | Meaning |
+|---|---|---|
+| `user_message` | `text` | Say something to the assistant |
+| `list_tasks`, `list_triggers` | | Answered with `tasks` or `triggers` |
+| `cancel_task` | `taskId` | Stop a background task |
+| `fire_trigger` | `name` | Run a trigger now |
+| `new_session` | | Replace the conversation now |
+| `browser_view` | | Answered with a `notice` that holds the link to the live view |
+
+`id` counts up from 1 over the whole history. A message that is pushed again, because no client was there the first time, has the same `id`, so a client drops what it already shows.
+
+## HTTP
+
+### Status
+
+`GET /api/v1/status`
+
+```json
+{ "api": 1, "sessionId": "…", "busy": false, "runningTasks": 0, "lastMessageId": 4, "heldMessages": 0, "browser": { "enabled": true, "liveView": true }, "time": "2026-12-12T09:00:00.000Z" }
+```
+
+`heldMessages` counts messages that wait for quiet hours to end or for a channel to take them.
+
+### Conversation
+
+`GET /api/v1/messages?limit=50` returns the newest messages, oldest first:
+
+```json
+{ "messages": [{ "id": 3, "at": "…", "role": "user", "text": "…" }, { "id": 4, "at": "…", "role": "assistant", "text": "…" }], "hasMore": true }
+```
+
+- `before=<id>` gives the messages just before that one, for scrolling back.
+- `after=<id>` gives what is new since that one, for catching up after a reconnect.
+- `role` is `user`, `assistant` or `error`. `limit` is at most 500.
+
+The history is what the user saw. It is not emptied when the assistant's conversation is replaced, and it holds a message from the moment the assistant said it, also when no client was connected.
+
+`POST /api/v1/messages` with `{"text": "…"}` says something to the assistant. The answer is 202 with the recorded message. The reply arrives on the WebSocket and in the history.
+
+### Tasks
+
+`GET /api/v1/tasks`
+
+```json
+{ "tasks": [{ "id": "t1", "status": "running", "brief": "…", "tokens": 15361, "createdAt": "…", "updatedAt": "…", "waiting": true, "trigger": "morning-mail" }] }
+```
+
+`status` is `running`, `done` or `failed`. `failure` says why a task failed. `waiting` is true while the background session waits for an answer to a question. `trigger` is present when a trigger started the task. `finishedAt` is present once it has ended.
+
+`GET /api/v1/tasks/:id` adds `summary` (what was reported), `questions` (each with `id`, `text`, `askedAt`, and `answer` and `answeredAt` once answered) and `result` (the full result file, cut at 100,000 characters, with `resultTruncated` when it was).
+
+`POST /api/v1/tasks/:id/cancel` answers `{"cancelled": true}`, or `false` when the task had already ended.
+
+### Triggers
+
+`GET /api/v1/triggers`
+
+```json
+{ "triggers": [{ "name": "morning-mail", "kind": "cron", "schedule": "30 7 * * *", "brief": "…", "fired": 12, "dropped": 0, "lastFiredAt": "…" }] }
+```
+
+`PUT /api/v1/triggers/:name` creates or replaces one:
+
+```json
+{ "kind": "cron", "schedule": "30 7 * * *", "brief": "Check the inbox for mail that needs an answer today." }
+```
+
+- `kind` is `cron` (five fields, local time), `at` (one moment, such as `2026-12-13T09:00`) or `webhook` (no schedule).
+- `minIntervalMinutes` is optional: a firing closer than this to the last one is dropped.
+- The name is lowercase letters, digits and hyphens.
+- For a webhook the answer also holds `secret` and `path`. The secret is shown here and nowhere else. The caller posts to `path` with `Authorization: Bearer <secret>`.
+
+`DELETE /api/v1/triggers/:name` removes one. `POST /api/v1/triggers/:name/fire` runs it now and answers `{"outcome": "started"}` or says why the firing was dropped.
+
+### Notes, browser, conversation
+
+- `GET /api/v1/notes` gives `{"version": 3, "text": "…"}`: the assistant's durable notes about the user. Read only.
+- `GET /api/v1/browser` gives `{"enabled": true, "viewLink": "http://…/?token=…"}`. The link signs in to the live view of the browser. Whoever opens it can operate a browser that is logged in as the user, so it is for the user's own devices.
+- `POST /api/v1/session/new` replaces the assistant's conversation with a fresh one that starts from the notes and a handoff. It answers `{"started": true, "previous": "<title of the handoff>"}`, or 409 when the assistant is busy or nothing has been said yet.
+
+## Webhooks
+
+`POST /hooks/:name` fires a webhook trigger. It takes the trigger's own secret, as `Authorization: Bearer <secret>` or `?token=<secret>`, and a body of up to 256 KB that is handed to the background session as data. A wrong name and a wrong secret both answer 404.

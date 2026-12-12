@@ -300,3 +300,11 @@ Measured with the fake model server, which can now leave a request unanswered (`
 
 - Token budget and prompt caching. The endpoint now reports prompt caching: one call of a browser task came back as `input: 2, cacheRead: 13745, cacheWrite: 174, output: 111`. The supervisor added up `input` and `output` only, so a task whose five calls processed 72,514 tokens was recorded with 757 and the task token budget could not trigger. `cacheRead` and `cacheWrite` now count as input. Pi's own figure for the size of the context (`calculateContextTokens`) already includes them, so the rotation threshold was not affected.
 - Two clients of one Playwright MCP server started with `--shared-browser-context` share one tab. Client A opened `/a`, client B opened `/b`, and A's next snapshot showed `/b`. The daemon therefore lets one task at a time use the browser: a `tool_call` handler on every background session holds calls to `mcp__browser__*` until the task has the lease, and the lease is released when the task's result is sent.
+
+## Facts added while building M7 (client API)
+
+- Hono 5.0.1 runs on Bun's own server: `Bun.serve({ fetch })` hands every request that is not a WebSocket handshake to `app.fetch(request)`. The handshake has to be handled before Hono, with `server.upgrade`.
+- `bearerAuth` refuses by throwing an `HTTPException`. An `app.onError` that turns every error into a 500 hides that, so it returns `error.getResponse()` for those.
+- `cors` answers a preflight itself, before the token check, which is what a browser needs: a preflight carries no `Authorization` header. The origin check runs before both, so a page from a site that is not listed gets 403 for the preflight too.
+- Until now nothing recorded what the user actually saw. The front session's transcript also holds messages that were never sent (`[silent]`, half a reply that was stopped) and peer messages. `timeline.jsonl` is written at the two points where words cross the channel: when a user message arrives and when the outbox hands a message over.
+- The outbox pushes a message again when no client was connected. Each attempt carries the same outbox id, the timeline keys its entry on that id, and the pushed message carries the entry's id, so a client that already read it from the history can drop it.

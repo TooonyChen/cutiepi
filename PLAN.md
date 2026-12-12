@@ -68,8 +68,16 @@ Done when: one command prints a score per category and a prompt change can be ju
 
 Done when: asked to read a page that refuses stock headless Chromium, the assistant answers from the page, the user can watch it happen in a tab, takes over to log in, and the login is still there after a restart.
 
+## M7. Client API
+
+- What a client with a screen needs beyond the chat stream: the conversation so far when it connects, tasks as they change, task detail, triggers it can make and remove, the notes, the link to the browser's live view.
+- HTTP under `/api/v1` with Hono, next to the WebSocket, on the same port and behind the same token. Described in [docs/api.md](docs/api.md).
+- A page in a browser is let in only from an origin on a list. The daemon is reached over a private network, never exposed to the internet.
+
+Done when: a client that connects after a conversation shows that conversation, sees a task appear, wait and end without asking again, and can create, fire and remove a trigger.
+
 ## Later, not now
 
 - Relevance-based pruning of the front session's context (stub plus recall). Only worth doing once M3 shows the front window still fills too fast.
-- Web or mobile frontend with a task status view. The owner wants to build it with NSH (Native Shell, https://nsh.dev).
+- Web or mobile frontend with a task status view, built with NSH (Native Shell, https://nsh.dev). Web and desktop first, phone second. The design comes before the code.
 - CLA for outside contributors if dual licensing is ever wanted.

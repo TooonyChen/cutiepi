@@ -48,6 +48,7 @@ export type TaskOutcome = { status: "done"; summary: string } | { status: "faile
 
 export class Ledger {
 	private data: LedgerFile = { nextTask: 1, nextQuestion: 1, tasks: [] };
+	private readonly listeners = new Set<(task: Task) => void>();
 
 	constructor(
 		private readonly file: string,
@@ -77,7 +78,18 @@ export class Ledger {
 		};
 		this.data.tasks.push(task);
 		this.save();
+		this.changed(task);
 		return task;
+	}
+
+	/** Calls `listener` after every change to a task. Returns a function that stops it. */
+	onChange(listener: (task: Task) => void): () => void {
+		this.listeners.add(listener);
+		return () => this.listeners.delete(listener);
+	}
+
+	private changed(task: Task): void {
+		for (const listener of this.listeners) listener(task);
 	}
 
 	get(id: string): Task | undefined {
@@ -150,6 +162,7 @@ export class Ledger {
 	private touch(task: Task): void {
 		task.updatedAt = this.now().toISOString();
 		this.save();
+		this.changed(task);
 	}
 
 	/** Writes through a temporary file so a crash cannot leave a half-written ledger. */

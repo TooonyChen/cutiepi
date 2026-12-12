@@ -1,0 +1,188 @@
+// The HTTP side of the daemon, for a client with a screen: the conversation so far,
+// tasks, triggers, notes and the browser's live view. What changes while a client is
+// open is pushed over the WebSocket; this is what it asks for. No Pi imports here.
+
+import { Hono } from "hono";
+import { bearerAuth } from "hono/bearer-auth";
+import { bodyLimit } from "hono/body-limit";
+import { cors } from "hono/cors";
+import { HTTPException } from "hono/http-exception";
+import type { MessageView, TaskDetail, TaskView, TriggerView } from "./channel.ts";
+import { TriggerError, type TriggerInput } from "./triggers.ts";
+
+export const API_VERSION = 1;
+const WEBHOOK_MAX_BYTES = 256 * 1024;
+const BODY_MAX_BYTES = 256 * 1024;
+
+export interface StatusView {
+	api: number;
+	/** The front session's current conversation. It changes when the conversation is replaced. */
+	sessionId: string;
+	/** The assistant is in the middle of a turn. */
+	busy: boolean;
+	runningTasks: number;
+	/** Id of the newest entry of the conversation history. */
+	lastMessageId: number;
+	/** Messages held back until quiet hours end or a channel takes them. */
+	heldMessages: number;
+	browser: { enabled: boolean; liveView: boolean };
+	time: string;
+}
+
+/** What the API needs from the daemon. */
+export interface ApiDeps {
+	token: string;
+	/** Web origins whose pages may call the API. A request from any other page is refused. */
+	allowedOrigins: readonly string[];
+	status(): StatusView;
+	messages(options: { limit: number; before?: number; after?: number }): { entries: MessageView[]; hasMore: boolean };
+	/** Records what the user wrote and hands it to the assistant. */
+	sendUserMessage(text: string): MessageView;
+	tasks(): TaskView[];
+	task(id: string): TaskDetail | undefined;
+	cancelTask(id: string): Promise<boolean>;
+	triggers(): TriggerView[];
+	/** Creates or replaces a trigger. Throws TriggerError when the input is not valid. */
+	setTrigger(input: TriggerInput): { view: TriggerView; secret?: string };
+	removeTrigger(name: string): boolean;
+	fireTrigger(name: string): Promise<string>;
+	fireWebhook(name: string, secret: string, payload: string): Promise<string>;
+	notes(): { version: number; text: string };
+	browser(): { enabled: boolean; viewLink?: string };
+	/** Replaces the conversation now. Undefined when that is not possible at the moment. */
+	newSession(): Promise<{ title: string } | undefined>;
+}
+
+/** A page in a browser names itself in Origin. Other programs send none. */
+export function originAllowed(request: Request, allowedOrigins: readonly string[]): boolean {
+	const origin = request.headers.get("origin");
+	return !origin || allowedOrigins.includes(origin);
+}
+
+const fail = (message: string) => ({ error: message });
+
+function wholeNumber(raw: string | undefined): number | undefined {
+	if (raw === undefined || raw === "") return undefined;
+	const value = Number(raw);
+	return Number.isInteger(value) && value >= 0 ? value : Number.NaN;
+}
+
+export function createApi(deps: ApiDeps): Hono {
+	const app = new Hono();
+
+	// Webhooks carry their own secret and are called by other programs, not by the user.
+	app.post("/hooks/:name", bodyLimit({ maxSize: WEBHOOK_MAX_BYTES, onError: (c) => c.text("payload too large", 413) }), async (c) => {
+		const name = c.req.param("name");
+		if (!/^[a-z0-9-]+$/.test(name)) return c.text("not found", 404);
+		const bearer = c.req.header("authorization");
+		const secret = bearer?.startsWith("Bearer ") ? bearer.slice("Bearer ".length) : (c.req.query("token") ?? "");
+		const outcome = await deps.fireWebhook(name, secret, await c.req.text());
+		// A wrong name and a wrong secret look the same from outside.
+		if (outcome === "refused") return c.text("not found", 404);
+		return c.json({ outcome }, outcome === "started" ? 202 : 200);
+	});
+	app.all("/hooks/:name", (c) => c.text("method not allowed", 405));
+
+	// Everything else belongs to the user. A page from an unknown site is turned away
+	// before the token is even looked at, so a web page cannot probe a daemon on localhost.
+	const guarded = new Hono();
+	guarded.use("*", async (c, next) => {
+		if (!originAllowed(c.req.raw, deps.allowedOrigins)) return c.json(fail("this origin is not allowed"), 403);
+		return next();
+	});
+	guarded.use(
+		"*",
+		cors({
+			origin: (origin) => (deps.allowedOrigins.includes(origin) ? origin : null),
+			allowMethods: ["GET", "POST", "PUT", "DELETE"],
+			allowHeaders: ["authorization", "content-type"],
+		}),
+	);
+	guarded.use("*", bearerAuth({ token: deps.token, noAuthenticationHeader: { message: fail("unauthorized") }, invalidToken: { message: fail("unauthorized") } }));
+	guarded.use("*", bodyLimit({ maxSize: BODY_MAX_BYTES, onError: (c) => c.json(fail("the request is too large"), 413) }));
+
+	const api = new Hono();
+
+	api.get("/status", (c) => c.json(deps.status()));
+
+	api.get("/messages", (c) => {
+		const limit = wholeNumber(c.req.query("limit")) ?? 50;
+		const before = wholeNumber(c.req.query("before"));
+		const after = wholeNumber(c.req.query("after"));
+		if ([limit, before, after].some((value) => Number.isNaN(value)) || limit < 1) return c.json(fail("limit, before and after must be whole numbers"), 400);
+		if (before !== undefined && after !== undefined) return c.json(fail("give before or after, not both"), 400);
+		const page = deps.messages({ limit, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) });
+		return c.json({ messages: page.entries, hasMore: page.hasMore });
+	});
+
+	api.post("/messages", async (c) => {
+		const body = (await c.req.json().catch(() => undefined)) as { text?: unknown } | undefined;
+		if (typeof body?.text !== "string" || body.text.trim() === "") return c.json(fail('send {"text": "..."}'), 400);
+		// The reply arrives over the WebSocket and in the history, not in this answer.
+		return c.json({ message: deps.sendUserMessage(body.text) }, 202);
+	});
+
+	api.get("/tasks", (c) => c.json({ tasks: deps.tasks() }));
+	api.get("/tasks/:id", (c) => {
+		const task = deps.task(c.req.param("id"));
+		return task ? c.json({ task }) : c.json(fail("there is no such task"), 404);
+	});
+	api.post("/tasks/:id/cancel", async (c) => {
+		const id = c.req.param("id");
+		if (!deps.task(id)) return c.json(fail("there is no such task"), 404);
+		return c.json({ cancelled: await deps.cancelTask(id) });
+	});
+
+	api.get("/triggers", (c) => c.json({ triggers: deps.triggers() }));
+	api.put("/triggers/:name", async (c) => {
+		const body = (await c.req.json().catch(() => undefined)) as Record<string, unknown> | undefined;
+		if (!body || typeof body !== "object") return c.json(fail("send a JSON object"), 400);
+		const { kind, schedule, brief, minIntervalMinutes } = body;
+		if (kind !== "cron" && kind !== "at" && kind !== "webhook") return c.json(fail('kind must be "cron", "at" or "webhook"'), 400);
+		if (typeof brief !== "string" || brief.trim() === "") return c.json(fail("brief must say what the background session should do"), 400);
+		if (schedule !== undefined && typeof schedule !== "string") return c.json(fail("schedule must be text"), 400);
+		if (minIntervalMinutes !== undefined && (typeof minIntervalMinutes !== "number" || !(minIntervalMinutes >= 0))) {
+			return c.json(fail("minIntervalMinutes must be a number of at least 0"), 400);
+		}
+		try {
+			const { view, secret } = deps.setTrigger({
+				name: c.req.param("name"),
+				kind,
+				brief,
+				...(schedule !== undefined ? { schedule } : {}),
+				...(minIntervalMinutes !== undefined ? { minIntervalS: Math.round(minIntervalMinutes * 60) } : {}),
+			});
+			// The secret of a webhook is shown to its owner here and nowhere else.
+			return c.json({ trigger: view, ...(secret ? { secret, path: `/hooks/${view.name}` } : {}) });
+		} catch (error) {
+			if (error instanceof TriggerError) return c.json(fail(error.message), 400);
+			throw error;
+		}
+	});
+	api.delete("/triggers/:name", (c) => (deps.removeTrigger(c.req.param("name")) ? c.json({ removed: true }) : c.json(fail("there is no such trigger"), 404)));
+	api.post("/triggers/:name/fire", async (c) => {
+		const outcome = await deps.fireTrigger(c.req.param("name"));
+		return outcome === "unknown trigger" ? c.json(fail("there is no such trigger"), 404) : c.json({ outcome });
+	});
+
+	api.get("/notes", (c) => c.json(deps.notes()));
+	api.get("/browser", (c) => c.json(deps.browser()));
+
+	api.post("/session/new", async (c) => {
+		const handoff = await deps.newSession();
+		return handoff ? c.json({ started: true, previous: handoff.title }) : c.json({ started: false, reason: "The assistant is in the middle of something, or there is nothing to hand off yet." }, 409);
+	});
+
+	guarded.route("/api/v1", api);
+	// A plain request to the root reaches the address the WebSocket lives at.
+	guarded.all("/", (c) => c.text("expected a WebSocket upgrade", 426));
+	guarded.notFound((c) => c.json(fail("not found"), 404));
+	app.route("/", guarded);
+
+	app.onError((error, c) => {
+		// A refusal by a middleware (no token, a wrong one) already carries its answer.
+		if (error instanceof HTTPException) return error.getResponse();
+		return c.json(fail(error instanceof Error ? error.message : String(error)), 500);
+	});
+	return app;
+}
