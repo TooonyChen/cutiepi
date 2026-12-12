@@ -15,6 +15,7 @@ import { FRONT_SYSTEM_PROMPT } from "../src/front-prompt.ts";
 import { HANDOFF_WRITER_PROMPT } from "../src/handoff.ts";
 import { Ledger } from "../src/ledger.ts";
 import { pageConversation, redactor, STEP_OUTPUT_CHARS, summariseCall } from "../src/task-conversation.ts";
+import { splitHeld, TaskFeed } from "../src/task-feed.ts";
 import { REOPENED_NOTICE, TASK_CONVERSATION_NOTE, UNREAD_PERSON_MESSAGE } from "../src/task-talk.ts";
 import { loadTranscript } from "../src/transcript.ts";
 import { conversationOf, type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf } from "./support/fake-llm.ts";
@@ -72,10 +73,10 @@ interface Turn {
 }
 
 /** The front delegates each user message and relays what comes back. Background sessions follow `worker`. */
-function script(worker: (turn: Turn) => FakeReply | undefined, front?: (last: { role: string; text: string }) => FakeReply | undefined) {
+function script(worker: (turn: Turn) => FakeReply | undefined, front?: (last: { role: string; text: string }) => FakeReply | undefined, handoffDelayMs = 0) {
 	llm.setResponder((request) => {
 		const last = lastMessageOf(request);
-		if (systemPromptOf(request).startsWith(HANDOFF_WRITER_PROMPT)) return { text: "TITLE: Talk\n\n## Decisions\n- Talked [m1-m2]" };
+		if (systemPromptOf(request).startsWith(HANDOFF_WRITER_PROMPT)) return { text: "TITLE: Talk\n\n## Decisions\n- Talked [m1-m2]", delayMs: handoffDelayMs };
 		if (isFront(request)) {
 			const own = front?.(last);
 			if (own) return own;
@@ -401,6 +402,77 @@ test("reopening is refused with a code when the session file is gone, when the c
 	expect((await say(first, "Again.")).body).toMatchObject({ delivered: false, code: "transcript_missing" });
 	expect((await say(second, "Go on, but quickly.")).body).toMatchObject({ delivered: true, outcome: "reopened" });
 	expect(statusOf(second)).toBe("running");
+});
+
+test("two messages that reach a finished task together reopen it once: the second one steers the reopened session", async () => {
+	script(({ request }) => {
+		const wire = conversationOf(request);
+		if (!wire.some(([, text]) => text.includes("has been reopened"))) return call("report", { summary: "FIRST" });
+		// The reopened session works for a moment, so the second message finds it busy.
+		if (!wire.some(([, text]) => text === "And add a title.")) return { ...call("bash", { command: "sleep 0.5" }) };
+		return call("report", { summary: "SECOND" });
+	});
+	const d = await start();
+	const taskId = await delegate("Draft a note.");
+	await waitFor(() => statusOf(taskId) === "done" && !d.supervisor.isLive(taskId) && !d.frontBusy, "the task to finish");
+
+	// Both reach the supervisor in the same moment, as two messages can over two channels.
+	const [first, second] = await Promise.all([d.supervisor.talk(taskId, "Make it shorter."), d.supervisor.talk(taskId, "And add a title.")]);
+	expect([first, second]).toEqual([{ outcome: "reopened" }, { outcome: "steered" }]);
+	expect(d.ledger.get(taskId)?.events?.filter((event) => event.kind === "reopened")).toHaveLength(1);
+	await waitFor(() => d.ledger.get(taskId)?.summary === "SECOND", "the reopened task to report");
+	await waitFor(() => !d.supervisor.isLive(taskId), "the session to be retired");
+	// One session wrote the file: every request of the second opening carries the first message.
+	const reopenedRequests = workerRequests(taskId).filter((r) => conversationOf(r).some(([, text]) => text.includes("has been reopened")));
+	expect(reopenedRequests.every((r) => conversationOf(r).filter(([, text]) => text === "Make it shorter.").length === 1)).toBe(true);
+});
+
+test("a message that reopens a task while the conversation is being handed over waits, and the result reaches the new front session", async () => {
+	script(({ request }) => (conversationOf(request).some(([, text]) => text.includes("has been reopened")) ? call("report", { summary: "SECOND" }) : call("report", { summary: "FIRST" })), undefined, 1500);
+	const d = await start();
+	const taskId = await delegate("Check the backups.");
+	await waitFor(() => statusOf(taskId) === "done" && !d.supervisor.isLive(taskId) && !d.frontBusy, "the task to finish");
+	const oldFront = d.frontSessionId;
+
+	const rotation = api("/session/new", { method: "POST" });
+	await waitFor(() => llm.requests.some((r) => systemPromptOf(r).startsWith(HANDOFF_WRITER_PROMPT)), "the handoff to be written");
+	const reopened = await say(taskId, "Check again.");
+	expect((await rotation).body).toMatchObject({ started: true });
+	expect(reopened.body).toMatchObject({ outcome: "reopened" });
+	expect(d.frontSessionId).not.toBe(oldFront);
+	expect(d.ledger.get(taskId)?.requester).toBe(d.frontSessionId);
+	await waitFor(() => frontRequests().some((r) => lastMessageOf(r).text.includes("SECOND")), "the result at the new front session");
+});
+
+test("a text piece never carries a secret, also when the secret is split across pieces", () => {
+	const secret = "sk-local-0123456789";
+	const sent: string[] = [];
+	const feed = new TaskFeed({
+		read: () => [],
+		sendToFollowers: (_taskId, message) => {
+			if (message.type === "task_delta") sent.push(message.text);
+		},
+		isFollowed: () => true,
+		secrets: () => [secret, "short", null],
+	});
+	const pieces = ["The key is sk-lo", "cal-0123", "456789 and", " that is short, so it stays.", ` Once more: ${secret}!`, " The end of a long enough tail."];
+	for (const piece of pieces) feed.delta("t1", piece);
+	const text = sent.join("");
+	expect(sent.some((piece) => piece.includes("sk-lo") || piece.includes("0123"))).toBe(false);
+	// Text that cannot be the start of a secret is not held back.
+	expect(text).toBe(pieces.join("").split(secret).join("[redacted]"));
+
+	// The finished message arrives as its entry, so what was held is dropped rather than sent late.
+	feed.delta("t1", " Ends with sk-loc");
+	expect(sent.at(-1)).toBe(" Ends with ");
+	feed.changed("t1");
+	feed.delta("t1", "Next message.");
+	expect(sent.at(-1)).toBe("Next message.");
+	expect(splitHeld("abc sk-local-01", [secret])).toEqual({ safe: "abc ", held: "sk-local-01" });
+	expect(splitHeld(`abc ${secret} def`, [secret])).toEqual({ safe: `abc ${secret} def`, held: "" });
+	expect(splitHeld("ends with s", [secret])).toEqual({ safe: "ends with ", held: "s" });
+	expect(splitHeld("no secrets here", [])).toEqual({ safe: "no secrets here", held: "" });
+	feed.stop();
 });
 
 test("each opening of a task gets the whole token budget and a time limit of its own", async () => {

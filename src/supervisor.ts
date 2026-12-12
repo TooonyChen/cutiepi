@@ -262,12 +262,29 @@ export class Supervisor implements PeerOps {
 	 * answered with them; a task at work gets them as a user message that steers it; a task
 	 * that has finished is reopened with them. The runtime's limits apply as always.
 	 */
-	async talk(taskId: string, text: string): Promise<TalkResult> {
+	talk(taskId: string, text: string): Promise<TalkResult> {
+		// Messages to one task are handled one after the other. A second message that arrives
+		// while the first reopens the task finds it running, so a task is never reopened twice.
+		const previous = this.talking.get(taskId) ?? Promise.resolve();
+		const turn = previous.then(() => this.talkInTurn(taskId, text));
+		const settled = turn.then(
+			() => undefined,
+			() => undefined,
+		);
+		this.talking.set(taskId, settled);
+		void settled.then(() => {
+			if (this.talking.get(taskId) === settled) this.talking.delete(taskId);
+		});
+		return turn;
+	}
+
+	/** Messages to each task that are being handled, chained in the order they came. */
+	private readonly talking = new Map<string, Promise<void>>();
+
+	private async talkInTurn(taskId: string, text: string): Promise<TalkResult> {
 		const { ledger } = this.deps;
 		if (this.stopped) return { refused: "shutting_down" };
 		if (!ledger.get(taskId)) return { refused: "unknown_task" };
-		// A second message while the task is being reopened waits for the reopening.
-		await this.opening.get(taskId);
 		const task = ledger.get(taskId) as Task;
 
 		if (task.status === "running") {
@@ -301,8 +318,6 @@ export class Supervisor implements PeerOps {
 		return this.reopen(taskId, text);
 	}
 
-	/** Tasks being reopened right now. */
-	private readonly opening = new Map<string, Promise<unknown>>();
 	/** Sessions being removed from the runtime right now, by task. */
 	private readonly retiring = new Map<string, Promise<void>>();
 
@@ -315,7 +330,7 @@ export class Supervisor implements PeerOps {
 
 		// The slot is taken before the first await, as in delegate.
 		this.starting++;
-		const job = (async (): Promise<TalkResult> => {
+		return (async (): Promise<TalkResult> => {
 			let peer: PeerSession;
 			try {
 				peer = await this.deps.spawn(taskId, task.transcript);
@@ -339,10 +354,7 @@ export class Supervisor implements PeerOps {
 			return { outcome: "reopened" };
 		})().finally(() => {
 			this.starting--;
-			this.opening.delete(taskId);
 		});
-		this.opening.set(taskId, job);
-		return job;
 	}
 
 	describeTasks(callerId: string): string {

@@ -158,7 +158,7 @@ Each entry has `n`, `at` (when it was written) and `kind`:
 Send `{"type": "follow_task", "taskId": "t3"}` on the WebSocket, then fetch `GET /api/v1/tasks/t3/messages`. The answer `task_following` has `lastEntry`, the newest `n` at that moment. From then on:
 
 - `task_entry` carries each new entry, and each entry that changed, with the same `n`. An entry may arrive more than once and also be in the page fetched; keep the newest by `n`.
-- `task_delta` carries pieces of what the session is writing, for showing it as it is written. It is not an entry: the next `assistant` entry replaces what the deltas showed.
+- `task_delta` carries pieces of what the session is writing, for showing it as it is written. It is not an entry: the next `assistant` entry replaces what the deltas showed. The daemon's secrets are replaced with `[redacted]`, as in the entries. When a piece ends with what could be the start of a secret, that end is held back until the next piece shows whether it is one, so a secret split across pieces never goes out.
 - `{"type": "unfollow_task", "taskId": "t3"}` stops it. Closing the connection stops all of it.
 
 Only a client that follows a task gets these three. The main channel's events are unchanged for clients that follow nothing; the `task` event still says when a task's status changes.
@@ -173,6 +173,8 @@ Only a client that follows a task gets these three. The main channel's events ar
 | `steered` | The task is working | The text reaches the session as the person's own message. It is read as soon as the step running now has finished (a running command is not interrupted), before the session's next model call. If the session is about to report, it reads the message first |
 | `reopened` | The task has finished: done, failed, cancelled or timed out | The task's session is resumed from its file, with everything it did before, and is told the task was reopened. The task is `running` again with the same id, and when it reports again its result reaches the assistant as the first did |
 
+Messages to one task are handled one after the other, in the order they came: two that reach a finished task together reopen it once, and the second steers the reopened session. A message that would reopen a task while the conversation is being handed over to a new front session waits for the handover, so the result reaches the new session; a handover asked for while such a message is being handled is refused with `tasks_running`.
+
 The answer is 202 with `{"delivered": true, "outcome": "steered"}` (and `questionId` for `answered`). A message that could not be delivered is 409 with `{"delivered": false, "code", "reason"}`, or 404 with `code` `unknown_task`. `reason` is English text for a person; `code` is stable:
 
 | `code` | Cause |
@@ -181,7 +183,7 @@ The answer is 202 with `{"delivered": true, "outcome": "steered"}` (and `questio
 | `live_sessions_full` | Reopening needs a background session, and as many are running as the limit allows. Nothing is queued: try again when one has finished. |
 | `transcript_missing` | The task's session file is gone, so it cannot be reopened. |
 | `no_model` | No model is configured, so a finished task cannot be reopened. |
-| `task_busy` | The task's session is just closing. Try again in a moment. |
+| `task_busy` | The task's session is just closing, or the conversation with the assistant was being handed over for too long. Try again in a moment. |
 | `task_not_live` | The ledger says running, but no session runs it in this daemon. |
 | `reopen_failed` | The session could not be started again. |
 | `shutting_down` | The daemon is stopping. |

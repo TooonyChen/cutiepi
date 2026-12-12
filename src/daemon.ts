@@ -294,6 +294,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		read: (taskId) => readTaskConversation(taskId),
 		sendToFollowers: (taskId, message) => channel?.sendToFollowers(taskId, message),
 		isFollowed: (taskId) => channel?.isFollowed(taskId) ?? false,
+		secrets: () => daemonSecrets(),
 	});
 	const supervisor: Supervisor = new Supervisor({
 		ledger,
@@ -327,7 +328,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	});
 
 	/** The daemon's own secrets. None of them is ever shown in a task's conversation, even when a session came across one. */
-	const redact = redactor(() => {
+	const daemonSecrets = () => {
 		const effective = settings.effective;
 		const viewToken = (() => {
 			const link = browser?.viewLink();
@@ -341,7 +342,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			viewToken,
 			...triggers.list().map((trigger) => trigger.secret),
 		];
-	});
+	};
+	const redact = redactor(daemonSecrets);
 
 	/** A task's whole conversation as the person reads it. Undefined when there is no such task. */
 	function readTaskConversation(taskId: string): TaskEntryView[] | undefined {
@@ -505,6 +507,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	/** Records of direct exchanges with tasks that arrived meanwhile. */
 	const heldRecords: string[] = [];
 	let rotating = false;
+	/** Messages to tasks being handled right now. Each may reopen a task that reports to the front session. */
+	let talksInFlight = 0;
 
 	/**
 	 * The person's own words to a task, from its view. They never reach the conversation
@@ -516,7 +520,18 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		if (!task) return { refused: "unknown_task" };
 		// A task that is not running would need a new session, and there is no model for one.
 		if (task.status !== "running" && !models.ready) return { refused: "no_model" };
-		const result = await supervisor.talk(taskId, text);
+		// A message may reopen the task, which then reports to the front session. The front
+		// session is not replaced while a message is being handled, and a message waits
+		// while it is being replaced, so the result never goes to a session that is gone.
+		talksInFlight++;
+		let result: TalkResult;
+		try {
+			for (let waited = 0; rotating && waited < 600; waited++) await Bun.sleep(100);
+			if (rotating) return { refused: "task_busy" };
+			result = await supervisor.talk(taskId, text);
+		} finally {
+			talksInFlight--;
+		}
 		if (!("outcome" in result)) return result;
 		const record: TaskTalkRecord =
 			result.outcome === "answered"
@@ -918,7 +933,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		// A turn in flight belongs to an exchange with the user, and results of running
 		// tasks are addressed to this session. Neither may be cut off.
 		if (front.session.isStreaming) return "turn_in_progress";
-		if (runningFrontTasks() > 0 || startingTriggerTasks > 0) return "tasks_running";
+		if (runningFrontTasks() > 0 || startingTriggerTasks > 0 || talksInFlight > 0) return "tasks_running";
 		const file = front.session.sessionFile;
 		if (!file || !existsSync(file)) return "nothing_to_hand_off";
 		return undefined;
@@ -1031,7 +1046,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 						now: new Date(),
 						contextTokens: front.session.getContextUsage()?.tokens ?? null,
 						frontBusy: front.session.isStreaming,
-						runningTasks: runningFrontTasks(),
+						runningTasks: runningFrontTasks() + talksInFlight,
 						lastActivityAt,
 						sessionStartedAt: front.startedAt,
 						userTurns: front.userTurns,
