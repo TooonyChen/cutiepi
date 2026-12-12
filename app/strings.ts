@@ -488,6 +488,223 @@ export const s = {
   },
   tidyDoneTitle: (title: string) => t("app.tidyDoneTitle", { title }),
 
+  get sectionModels() {
+    return t("app.sectionModels");
+  },
+  get sectionChannels() {
+    return t("app.sectionChannels");
+  },
+  get sectionNotifications() {
+    return t("app.sectionNotifications");
+  },
+  get settingsUnsupported() {
+    return t("app.settingsUnsupported");
+  },
+  get settingsLoading() {
+    return t("app.settingsLoading");
+  },
+  get keyNotSet() {
+    return t("app.keyNotSet");
+  },
+  get modelMain() {
+    return t("app.modelMain");
+  },
+  get modelBackground() {
+    return t("app.modelBackground");
+  },
+  get modelBackgroundHint() {
+    return t("app.modelBackgroundHint");
+  },
+  get backgroundRunsOn() {
+    return t("app.backgroundRunsOn");
+  },
+  get backgroundSame() {
+    return t("app.backgroundSame");
+  },
+  get backgroundOwn() {
+    return t("app.backgroundOwn");
+  },
+  get modelEndpoint() {
+    return t("app.modelEndpoint");
+  },
+  get modelEndpointHint() {
+    return t("app.modelEndpointHint");
+  },
+  get modelName() {
+    return t("app.modelName");
+  },
+  get modelNameHint() {
+    return t("app.modelNameHint");
+  },
+  get apiKey() {
+    return t("app.apiKey");
+  },
+  get apiKeyHint() {
+    return t("app.apiKeyHint");
+  },
+  get apiKeyPlaceholder() {
+    return t("app.apiKeyPlaceholder");
+  },
+  get inheritPlaceholder() {
+    return t("app.inheritPlaceholder");
+  },
+  get contextWindow() {
+    return t("app.contextWindow");
+  },
+  get contextWindowHint() {
+    return t("app.contextWindowHint");
+  },
+  get maxTokens() {
+    return t("app.maxTokens");
+  },
+  get maxTokensHint() {
+    return t("app.maxTokensHint");
+  },
+  get testConnection() {
+    return t("app.testConnection");
+  },
+  testOk: (ms: string | number) => t("app.testOk", { ms }),
+  testFailed: (why: string | number) => t("app.testFailed", { why }),
+  get testUnsaved() {
+    return t("app.testUnsaved");
+  },
+  get searchGroup() {
+    return t("app.searchGroup");
+  },
+  get searchModel() {
+    return t("app.searchModel");
+  },
+  get searchModelHint() {
+    return t("app.searchModelHint");
+  },
+  get notReadyTitle() {
+    return t("app.notReadyTitle");
+  },
+  get notReadyBody() {
+    return t("app.notReadyBody");
+  },
+  get notReadyAction() {
+    return t("app.notReadyAction");
+  },
+  get noModelError() {
+    return t("app.noModelError");
+  },
+  get statusNoModel() {
+    return t("app.statusNoModel");
+  },
+  get errBaseUrl() {
+    return t("app.errBaseUrl");
+  },
+  get errModelId() {
+    return t("app.errModelId");
+  },
+  get errModelIdMissing() {
+    return t("app.errModelIdMissing");
+  },
+  get errApiKey() {
+    return t("app.errApiKey");
+  },
+  get errContextWindow() {
+    return t("app.errContextWindow");
+  },
+  get errMaxTokens() {
+    return t("app.errMaxTokens");
+  },
+  get errTelegramToken() {
+    return t("app.errTelegramToken");
+  },
+  get errChatId() {
+    return t("app.errChatId");
+  },
+  get errQuietHours() {
+    return t("app.errQuietHours");
+  },
+  get errSearchModel() {
+    return t("app.errSearchModel");
+  },
+  get telegramGroup() {
+    return t("app.telegramGroup");
+  },
+  get tgState() {
+    return t("app.tgState");
+  },
+  get tgOff() {
+    return t("app.tgOff");
+  },
+  get tgStarting() {
+    return t("app.tgStarting");
+  },
+  get tgRunning() {
+    return t("app.tgRunning");
+  },
+  tgRunningAs: (bot: string | number) => t("app.tgRunningAs", { bot }),
+  tgError: (why: string | number) => t("app.tgError", { why }),
+  get tgToken() {
+    return t("app.tgToken");
+  },
+  get tgTokenHint() {
+    return t("app.tgTokenHint");
+  },
+  get tgTokenPlaceholder() {
+    return t("app.tgTokenPlaceholder");
+  },
+  get tgRemove() {
+    return t("app.tgRemove");
+  },
+  get tgRemoveTitle() {
+    return t("app.tgRemoveTitle");
+  },
+  get tgRemoveBody() {
+    return t("app.tgRemoveBody");
+  },
+  get tgChat() {
+    return t("app.tgChat");
+  },
+  get tgBoundHint() {
+    return t("app.tgBoundHint");
+  },
+  tgChatNumber: (id: string | number) => t("app.tgChatNumber", { id }),
+  get tgUnbind() {
+    return t("app.tgUnbind");
+  },
+  get tgWaitingHint() {
+    return t("app.tgWaitingHint");
+  },
+  tgWaitingHintBot: (bot: string | number) => t("app.tgWaitingHintBot", { bot }),
+  get tgNoWaiting() {
+    return t("app.tgNoWaiting");
+  },
+  get tgNeedToken() {
+    return t("app.tgNeedToken");
+  },
+  get tgBind() {
+    return t("app.tgBind");
+  },
+  tgWrote: (when: string | number) => t("app.tgWrote", { when }),
+  get quietHours() {
+    return t("app.quietHours");
+  },
+  get quietHoursHint() {
+    return t("app.quietHoursHint");
+  },
+  get quietFrom() {
+    return t("app.quietFrom");
+  },
+  get quietTo() {
+    return t("app.quietTo");
+  },
+  get repository() {
+    return t("app.repository");
+  },
+  get repositoryHint() {
+    return t("app.repositoryHint");
+  },
+  get open() {
+    return t("app.open");
+  },
+
+  fieldOf: (group: string, field: string) => t("app.fieldOf", { group, field }),
+
   // Built from more than one entry.
   monthDay: (m: number, d: number) => t("app.monthDay", { d, month: monthName(m) }),
   yearMonthDay: (y: number, m: number, d: number) => t("app.yearMonthDay", { y, d, month: monthName(m) }),
@@ -497,6 +714,34 @@ export const s = {
   browserCaptionFor: (task?: string) => (task ? t("app.browserCaptionTask", { task }) : t("app.browserCaption")),
   summaryChipFor: (from: number, to: number) => (from === to ? t("app.summaryChipOne", { from }) : t("app.summaryChip", { from, to })),
   tidyDoneFor: (title?: string) => (title ? t("app.tidyDoneTitle", { title }) : t("app.tidyDone")),
+  /**
+   * Why the daemon refused a setting, in the app's language, by the field it named (a dotted
+   * path, docs/api.md). A field the app does not know keeps the daemon's own text.
+   */
+  settingError: (field: string, fallback: string): string => {
+    switch (field.split(".").pop()) {
+      case "baseUrl":
+        return t("app.errBaseUrl");
+      case "id":
+        return t("app.errModelId");
+      case "apiKey":
+        return t("app.errApiKey");
+      case "contextWindow":
+        return t("app.errContextWindow");
+      case "maxTokens":
+        return t("app.errMaxTokens");
+      case "token":
+        return t("app.errTelegramToken");
+      case "chatId":
+        return t("app.errChatId");
+      case "quietHours":
+        return t("app.errQuietHours");
+      case "model":
+        return t("app.errSearchModel");
+      default:
+        return fallback;
+    }
+  },
   /** Why the daemon refused to tidy up, by its `code` (docs/api.md). */
   tidyRefusedFor: (code?: string): string => {
     switch (code) {

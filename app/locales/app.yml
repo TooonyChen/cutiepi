@@ -793,3 +793,312 @@ app.rawTitleYou:
 app.tidyDoneTitle:
   en: "Tidied up. Summary: %{title}"
   zh: "已整理，摘要：%{title}"
+
+app.sectionModels:
+  en: "Models"
+  zh: "模型"
+
+app.sectionChannels:
+  en: "Channels"
+  zh: "渠道"
+
+app.sectionNotifications:
+  en: "Notifications"
+  zh: "通知"
+
+app.settingsUnsupported:
+  en: "This version of cutiepi cannot be set up from the app. Update it, then come back here."
+  zh: "这个版本的 cutiepi 还不能在应用里设置，升级后再来这里。"
+
+app.settingsLoading:
+  en: "Reading the settings…"
+  zh: "正在读取设置…"
+
+app.keyNotSet:
+  en: "Not set yet"
+  zh: "还没有设置"
+
+app.modelMain:
+  en: "Main model"
+  zh: "主模型"
+
+
+app.modelBackground:
+  en: "Background model"
+  zh: "后台模型"
+
+app.modelBackgroundHint:
+  en: "The model background tasks run on."
+  zh: "后台任务用的模型。"
+
+app.backgroundRunsOn:
+  en: "Runs on"
+  zh: "用哪个模型"
+
+app.backgroundSame:
+  en: "Same as main"
+  zh: "跟主模型一样"
+
+app.backgroundOwn:
+  en: "Its own"
+  zh: "单独设置"
+
+app.modelEndpoint:
+  en: "Endpoint"
+  zh: "地址"
+
+app.modelEndpointHint:
+  en: "An OpenAI-compatible address, http or https."
+  zh: "兼容 OpenAI 的接口地址，http 或 https。"
+
+app.modelName:
+  en: "Model name"
+  zh: "模型名"
+
+app.modelNameHint:
+  en: "The model's name at that endpoint."
+  zh: "这个接口里的模型名。"
+
+app.apiKey:
+  en: "API key"
+  zh: "API 密钥"
+
+app.apiKeyHint:
+  en: "Sent to cutiepi only and never shown again."
+  zh: "只发给 cutiepi，以后不会再显示。"
+
+app.apiKeyPlaceholder:
+  en: "Paste the key"
+  zh: "填入密钥"
+
+app.inheritPlaceholder:
+  en: "Empty uses the main model's"
+  zh: "留空则用主模型的"
+
+app.contextWindow:
+  en: "Context window"
+  zh: "上下文窗口"
+
+app.contextWindowHint:
+  en: "How many tokens the model reads at once, at least 1024."
+  zh: "模型一次能读多少 token，至少 1024。"
+
+app.maxTokens:
+  en: "Output limit"
+  zh: "输出上限"
+
+app.maxTokensHint:
+  en: "The most tokens in one answer, at least 16."
+  zh: "一次回答最多多少 token，至少 16。"
+
+app.testConnection:
+  en: "Test connection"
+  zh: "测试连接"
+
+app.testOk:
+  en: "Connected in %{ms} ms."
+  zh: "连上了，用时 %{ms} 毫秒。"
+
+app.testFailed:
+  en: "Could not connect: %{why}"
+  zh: "没连上：%{why}"
+
+app.testUnsaved:
+  en: "Tests what is typed here; nothing is saved."
+  zh: "测试的是这里填的值，不会保存。"
+
+app.searchGroup:
+  en: "History search"
+  zh: "历史搜索"
+
+app.searchModel:
+  en: "Search model"
+  zh: "搜索模型"
+
+app.searchModelHint:
+  en: "Local models only, so no conversation leaves the computer. A new one rebuilds the index on the next search."
+  zh: "只能选本地模型，对话不会离开那台电脑。换了以后，下次搜索时会重建索引。"
+
+app.notReadyTitle:
+  en: "No model is configured yet"
+  zh: "还没有配置模型"
+
+app.notReadyBody:
+  en: "cutiepi needs a model to answer. Fill in the endpoint, the model name and the key in Settings, Models."
+  zh: "cutiepi 要有一个模型才能回答。在 设置 > 模型 里填上地址、模型名和密钥。"
+
+app.notReadyAction:
+  en: "Set up a model"
+  zh: "去设置模型"
+
+app.noModelError:
+  en: "No model is configured yet, so nobody could answer. Choose one in Settings, Models; the next message will reach it."
+  zh: "还没有配置模型，所以没人回答。在 设置 > 模型 里选一个，下一条消息就能收到回复。"
+
+app.statusNoModel:
+  en: "No model yet"
+  zh: "还没有模型"
+
+app.errBaseUrl:
+  en: "Use an http or https address without a user name or password in it."
+  zh: "要填 http 或 https 地址，里面不能有用户名和密码。"
+
+app.errModelId:
+  en: "A model name has no spaces."
+  zh: "模型名里不能有空格。"
+
+app.errModelIdMissing:
+  en: "A background model of its own needs a model name."
+  zh: "单独设置的后台模型要填模型名。"
+
+app.errApiKey:
+  en: "A key has no spaces."
+  zh: "密钥里不能有空格。"
+
+app.errContextWindow:
+  en: "A whole number, at least 1024."
+  zh: "要填一个整数，至少 1024。"
+
+app.errMaxTokens:
+  en: "A whole number, at least 16."
+  zh: "要填一个整数，至少 16。"
+
+app.errTelegramToken:
+  en: "This does not look like a token from BotFather (digits, a colon, then letters)."
+  zh: "这不像 BotFather 给的令牌（数字、冒号，再跟一串字母）。"
+
+app.errChatId:
+  en: "That is not a chat id."
+  zh: "这不是一个对话编号。"
+
+app.errQuietHours:
+  en: "Write two times such as 23:00 and 08:00."
+  zh: "要写成 23:00、08:00 这样的时间。"
+
+app.errSearchModel:
+  en: "Choose one of the local models listed."
+  zh: "只能选列表里的本地模型。"
+
+app.telegramGroup:
+  en: "Telegram"
+  zh: "Telegram"
+
+app.tgState:
+  en: "State"
+  zh: "状态"
+
+app.tgOff:
+  en: "Off"
+  zh: "没有开启"
+
+app.tgStarting:
+  en: "Starting"
+  zh: "正在启动"
+
+app.tgRunning:
+  en: "Running"
+  zh: "在运行"
+
+app.tgRunningAs:
+  en: "Running as @%{bot}"
+  zh: "在运行：@%{bot}"
+
+app.tgError:
+  en: "Error: %{why}"
+  zh: "出错了：%{why}"
+
+app.tgToken:
+  en: "Bot token"
+  zh: "机器人令牌"
+
+app.tgTokenHint:
+  en: "From BotFather in Telegram. Sent to cutiepi only and never shown again."
+  zh: "在 Telegram 里找 BotFather 创建机器人后拿到。只发给 cutiepi，以后不会再显示。"
+
+app.tgTokenPlaceholder:
+  en: "The token from BotFather"
+  zh: "BotFather 给的令牌"
+
+app.tgRemove:
+  en: "Remove token"
+  zh: "移除令牌"
+
+app.tgRemoveTitle:
+  en: "Remove the bot token?"
+  zh: "移除机器人令牌？"
+
+app.tgRemoveBody:
+  en: "The bot stops, and no Telegram chat gets messages until a token is added again."
+  zh: "机器人会停下，再填令牌之前，Telegram 里不会收到消息。"
+
+app.tgChat:
+  en: "Chat"
+  zh: "对话"
+
+app.tgBoundHint:
+  en: "Only this chat gets answers from cutiepi."
+  zh: "只有这个对话会收到 cutiepi 的回复。"
+
+app.tgChatNumber:
+  en: "Chat %{id}"
+  zh: "对话 %{id}"
+
+app.tgUnbind:
+  en: "Unbind"
+  zh: "解除绑定"
+
+app.tgWaitingHint:
+  en: "Send the bot a message in Telegram and the chat shows up here. Bind one; only it gets answers."
+  zh: "在 Telegram 里给机器人发一条消息，那个对话就会出现在这里。绑定一个，只有它会得到回复。"
+
+app.tgWaitingHintBot:
+  en: "Send @%{bot} a message in Telegram and the chat shows up here. Bind one; only it gets answers."
+  zh: "在 Telegram 里给 @%{bot} 发一条消息，那个对话就会出现在这里。绑定一个，只有它会得到回复。"
+
+app.tgNoWaiting:
+  en: "No chat has written yet."
+  zh: "还没有对话发来消息。"
+
+app.tgNeedToken:
+  en: "Add the bot token first."
+  zh: "先填机器人令牌。"
+
+app.tgBind:
+  en: "Bind"
+  zh: "绑定"
+
+app.tgWrote:
+  en: "Wrote %{when}"
+  zh: "%{when} 发来消息"
+
+app.quietHours:
+  en: "Quiet hours"
+  zh: "免打扰时段"
+
+app.quietHoursHint:
+  en: "Messages nobody asked for wait until the quiet hours end. In the time of the computer cutiepi runs on."
+  zh: "这段时间里，没人问起的消息先留着，结束后再发。按 cutiepi 所在电脑的时间。"
+
+app.quietFrom:
+  en: "From"
+  zh: "开始"
+
+app.quietTo:
+  en: "Until"
+  zh: "结束"
+
+app.repository:
+  en: "Source code"
+  zh: "源代码"
+
+app.repositoryHint:
+  en: "github.com/TooonyChen/cutiepi"
+  zh: "github.com/TooonyChen/cutiepi"
+
+app.open:
+  en: "Open"
+  zh: "打开"
+
+app.fieldOf:
+  en: "%{group}, %{field}"
+  zh: "%{group}：%{field}"

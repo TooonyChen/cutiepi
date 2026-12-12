@@ -5,9 +5,12 @@ import type {
   BrowserState,
   ConversationSummary,
   Message,
+  ModelTestResult,
   Notes,
   RawMessage,
   SearchHit,
+  SettingsPatch,
+  SettingsView,
   Status,
   TaskDetail,
   TaskView,
@@ -33,6 +36,8 @@ export class ApiError extends Error {
     message: string,
     /** The daemon's machine-readable reason, when it gives one (such as a refused new conversation). */
     readonly code?: string,
+    /** The refused setting as a dotted path (`models.main.baseUrl`), when the daemon names one. */
+    readonly field?: string,
   ) {
     super(message);
   }
@@ -83,9 +88,14 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
       parsed = undefined;
     }
     if (response.status >= 400) {
-      const body = (parsed && typeof parsed === "object" ? parsed : {}) as { error?: unknown; reason?: unknown; code?: unknown };
+      const body = (parsed && typeof parsed === "object" ? parsed : {}) as { error?: unknown; reason?: unknown; code?: unknown; field?: unknown };
       const message = body.error !== undefined ? String(body.error) : body.reason !== undefined ? String(body.reason) : text;
-      throw new ApiError(response.status, message, typeof body.code === "string" ? body.code : undefined);
+      throw new ApiError(
+        response.status,
+        message,
+        typeof body.code === "string" ? body.code : undefined,
+        typeof body.field === "string" ? body.field : undefined,
+      );
     }
     return parsed as T;
   }
@@ -117,5 +127,9 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
     takeover: () => call<{ browser: BrowserState }>("POST", "/browser/takeover"),
     handback: () => call<{ browser: BrowserState }>("POST", "/browser/handback"),
     newSession: () => call<{ started: boolean; previous?: string }>("POST", "/session/new"),
+    settings: () => call<SettingsView>("GET", "/settings"),
+    patchSettings: (patch: SettingsPatch) => call<SettingsView>("PATCH", "/settings", patch),
+    testModel: (body: { which: "main" | "background"; baseUrl?: string; id?: string; apiKey?: string }) =>
+      call<ModelTestResult>("POST", "/settings/models/test", body),
   };
 }

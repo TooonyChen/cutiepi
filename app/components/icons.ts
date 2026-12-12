@@ -92,6 +92,9 @@ export const glyphs = {
   browser: { d: [roundRect(3, 4.5, 18, 15, 2.5), "M3 9h18", "M6 6.8h.01M8.5 6.8h.01"] },
   activity: { d: ["M3 12h4l2.5-6 5 12 2.5-6H21"] },
   signOut: { d: ["M10 20.5H6a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2h4", "M15.5 16.5 20 12l-4.5-4.5M20 12H9.5"] },
+  send: { d: ["M21 3 10.5 13.5", "M21 3l-6.5 18-4-7.5L3 9.5z"] },
+  bell: { d: ["M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z", "M10 21h4"] },
+  model: { d: [roundRect(6, 6, 12, 12, 2), roundRect(9.5, 9.5, 5, 5, 1), "M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"] },
 } satisfies Record<string, Glyph>;
 
 export type GlyphName = keyof typeof glyphs;

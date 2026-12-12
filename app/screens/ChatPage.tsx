@@ -5,6 +5,7 @@
 // holds the browser, and the composer.
 
 import { Text, View, cleanup, signal } from "nsh";
+import { Button } from "../components/ui/button";
 import { AssistantMarkdown, AssistantMessage, Conversation, DateSeparator, Turn, UserMessage } from "../components/Conversation";
 import { Icon } from "../components/Icon";
 import type { GlyphName } from "../components/icons";
@@ -18,6 +19,36 @@ import { arrangeThread, type ThreadEntry } from "../data/thread";
 import type { TaskDetail, TaskView, TriggerView } from "../data/types";
 import { s } from "../strings";
 import { BrowserBlock } from "./BrowserBlock";
+import type { SettingsKey } from "./settings/Settings";
+
+/**
+ * The daemon's one answer while no model is configured (docs/api.md). It is shown in the app's
+ * language; any other error keeps the daemon's words.
+ */
+const NO_MODEL = /^No model is configured yet\b/;
+export const errorText = (text: string): string => (NO_MODEL.test(text) ? s.noModelError : text);
+
+/** While no model is configured: what is missing, and the way straight to 设置 > 模型. */
+function NotReady(props: { onOpenSettings?: (section: SettingsKey) => void }) {
+  return (
+    <View testID="not-ready" class="max-w-[620px] gap-3 rounded-card border border-line bg-surface px-5 py-4">
+      <View class="flex-row items-center gap-2.5">
+        <View class="text-orange">
+          <Icon glyph="model" size={18} strokeWidth={1.8} />
+        </View>
+        <Text role="header" class="text-[14px] font-semibold text-ink">
+          {s.notReadyTitle}
+        </Text>
+      </View>
+      <Text class="text-[13px] leading-5 text-ink-2">{s.notReadyBody}</Text>
+      <View class="flex-row">
+        <Button onPress={() => props.onOpenSettings?.("models")} testID="not-ready-open">
+          {s.notReadyAction}
+        </Button>
+      </View>
+    </View>
+  );
+}
 
 type Entry = ThreadEntry;
 
@@ -132,7 +163,7 @@ function EntryView(props: { entry: Entry; store: Store; now: number; onReply: ()
         <If when={message().role === "error"} else={<AssistantMarkdown markdown={message().text} />}>
           <View class="max-w-[620px] flex-row items-start gap-2">
             <View class="mt-[7px] size-1.5 shrink-0 rounded-full bg-red" />
-            <Text class="select-text min-w-0 flex-1 text-[12.5px] leading-[20px] text-ink-3">{message().text}</Text>
+            <Text class="select-text min-w-0 flex-1 text-[12.5px] leading-[20px] text-ink-3">{errorText(message().text)}</Text>
           </View>
         </If>
       }
@@ -146,7 +177,7 @@ function EntryView(props: { entry: Entry; store: Store; now: number; onReply: ()
 
 const entryKey = (e: Entry) => (e.kind === "message" ? `m${e.message.id}` : e.kind === "task" ? e.task.id : `q-${e.task.id}`);
 
-export function ChatPage(props: { store: Store }) {
+export function ChatPage(props: { store: Store; onOpenSettings?: (section: SettingsKey) => void }) {
   const store = props.store;
   const now = signal(Date.now());
   const tick = setInterval(() => now.set(Date.now()), 30_000);
@@ -248,6 +279,11 @@ export function ChatPage(props: { store: Store }) {
       <If when={browserShown()}>
         <Turn>
           <BrowserBlock store={store} />
+        </Turn>
+      </If>
+      <If when={store.daemonSettings.notReady()}>
+        <Turn>
+          <NotReady {...(props.onOpenSettings ? { onOpenSettings: props.onOpenSettings } : {})} />
         </Turn>
       </If>
     </Conversation>

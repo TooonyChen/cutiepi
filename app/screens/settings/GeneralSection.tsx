@@ -13,7 +13,7 @@ import { s } from "../../strings";
  * Draws `render` again when the language changes. shadcn-nsh's tabs read a string label once,
  * so a segmented choice is rebuilt to show its labels in the new language.
  */
-function PerLanguage(props: { render: () => JSX.Element }) {
+export function PerLanguage(props: { render: () => JSX.Element }) {
   return (
     <Each of={[s.followSystem]} key={(label: string) => label}>
       {() => props.render()}
