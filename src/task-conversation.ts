@@ -116,13 +116,16 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 
 	// The ledger's events, placed where the session file stood when they happened.
 	const events = [...(task.events ?? [])];
-	const eventDraft = (event: TaskEvent): Draft => ({
-		at: event.at,
-		kind: "result",
-		status: event.status,
-		...(event.summary !== undefined ? { summary: event.summary } : {}),
-		...(event.failure !== undefined ? { failure: event.failure } : {}),
-	});
+	const eventDraft = (event: TaskEvent): Draft =>
+		event.kind === "reopened"
+			? { at: event.at, kind: "reopened" }
+			: {
+					at: event.at,
+					kind: "result",
+					status: event.status,
+					...(event.summary !== undefined ? { summary: event.summary } : {}),
+					...(event.failure !== undefined ? { failure: event.failure } : {}),
+				};
 	const placeEvents = (position: number) => {
 		while (events[0] && (events[0].anchor ?? Number.POSITIVE_INFINITY) <= position) drafts.push(eventDraft(events.shift() as TaskEvent));
 	};

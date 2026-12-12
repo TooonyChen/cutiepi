@@ -90,11 +90,11 @@ Done when: a daemon started with no model is set up from the app, the conversati
 
 - A task has a conversation of its own. The person opens a background task, reads what its session did and is doing (its words, each tool call as a step with a one-line summary and an excerpt of the output, questions and who answered them, the result), and talks to that session directly. The main conversation keeps one voice. AGENTS.md says so in "One voice in the main conversation, a conversation per task".
 - `GET` and `POST /api/v1/tasks/:id/messages`, and on the WebSocket `follow_task`, `task_entry`, `task_delta` and `task_message`. Read from the session file, so a running task and one that ended long ago read alike. Only clients that follow a task get its events. Described in [docs/api.md](docs/api.md#task-conversations).
-- A message answers the task's open question (marked as the person's answer; a later answer from the front session is refused), or steers a working task as a user message (Pi's steering, measured in `docs/pi-facts.md`). A finished task refuses with a code for now.
+- A message answers the task's open question (marked as the person's answer; a later answer from the front session is refused), steers a working task as a user message (Pi's steering, measured in `docs/pi-facts.md`), or reopens a finished one: its session is resumed from its file on the model in the settings, the ledger keeps its id and records the reopening, and it reports again.
 - The front session keeps a record of every direct exchange as a runtime notice that starts no turn. The person's words never enter the main conversation's history or memory search.
-- The runtime's limits hold: talking does not reset a task's time limit.
+- The runtime's limits hold: talking does not reset a task's time limit; a reopening gets a new time limit and the whole token budget for that opening; a reopening needs a free place under the cap on live sessions and is refused with a code otherwise.
 
-Done when: a task asks a question and the person answers it in the task's view while the assistant stays quiet; a working task is told to change course and does; a client that follows nothing sees no difference; and a task that is talked to still times out.
+Done when: a task asks a question and the person answers it in the task's view while the assistant stays quiet; a working task is told to change course and does; a finished task is continued and its new result reaches the main conversation; a client that follows nothing sees no difference; and a task that is talked to still times out.
 
 ## Later, not now
 

@@ -19,11 +19,13 @@ export interface Question {
 }
 
 /**
- * Something that happened to a task outside its session: it was closed.
+ * Something that happened to a task outside its session: it was closed, or reopened.
  * `anchor` is the number of entries its session file held at that moment, so a view of
  * the task's conversation can put the event at its place among them.
  */
-export type TaskEvent = { kind: "closed"; at: string; status: "done" | "failed"; summary?: string; failure?: string; anchor?: number };
+export type TaskEvent =
+	| { kind: "closed"; at: string; status: "done" | "failed"; summary?: string; failure?: string; anchor?: number }
+	| { kind: "reopened"; at: string; anchor?: number; /** Set when the result now goes to another session, because the old requester is gone. */ requester?: string };
 
 export interface Task {
 	id: string;
@@ -47,7 +49,7 @@ export interface Task {
 	finishedAt?: string;
 	tokens: { input: number; output: number };
 	questions: Question[];
-	/** Closings, oldest first. Absent in records from before M9. */
+	/** Closings and reopenings, oldest first. Absent in records from before M9. */
 	events?: TaskEvent[];
 }
 
@@ -175,6 +177,38 @@ export class Ledger {
 			...(outcome.status === "failed" ? { failure: outcome.failure } : {}),
 			...(anchor !== undefined ? { anchor } : {}),
 		});
+		this.touch(task);
+		return true;
+	}
+
+	/**
+	 * Opens a closed task again: same id, same session, same history. What its last closing
+	 * said stays in its events. `requester` is set when the result is to go to another session.
+	 * Returns false when the task is running.
+	 */
+	reopen(taskId: string, options: { anchor: number; requester?: string }): boolean {
+		const task = this.mustGet(taskId);
+		if (task.status === "running") return false;
+		const time = this.now().toISOString();
+		const events = (task.events ??= []);
+		// A task closed before M9 has no record of that closing. It is added now, where it happened.
+		if (!events.some((event) => event.kind === "closed")) {
+			events.push({
+				kind: "closed",
+				at: task.finishedAt ?? time,
+				status: task.status,
+				...(task.summary !== undefined ? { summary: task.summary } : {}),
+				...(task.failure !== undefined ? { failure: task.failure } : {}),
+				anchor: options.anchor,
+			});
+		}
+		const moved = options.requester !== undefined && options.requester !== task.requester;
+		events.push({ kind: "reopened", at: time, anchor: options.anchor, ...(moved ? { requester: options.requester } : {}) });
+		if (moved) task.requester = options.requester as string;
+		task.status = "running";
+		delete task.summary;
+		delete task.failure;
+		delete task.finishedAt;
 		this.touch(task);
 		return true;
 	}

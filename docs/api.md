@@ -103,7 +103,7 @@ The history is what the user saw. It is not emptied when the assistant's convers
 
 `POST /api/v1/tasks/:id/cancel` answers `{"cancelled": true}`, or `false` when the task had already ended.
 
-Since M9 a question in `GET /api/v1/tasks/:id` may carry `answeredBy`: `requester` (the session that delegated the task answered, normally the assistant on the person's behalf) or `person` (the person answered in the task's view). A question without it was answered by the requester.
+Since M9 a task in these answers may also carry `reopened`: how often the person reopened it after it had finished (absent when never). A question in `GET /api/v1/tasks/:id` may carry `answeredBy`: `requester` (the session that delegated the task answered, normally the assistant on the person's behalf) or `person` (the person answered in the task's view). A question without it was answered by the requester.
 
 ### Task conversations
 
@@ -144,7 +144,8 @@ Each entry has `n`, `at` (when it was written) and `kind`:
 | `question` | `questionId`, `text` | The session asked something and waits for the answer |
 | `answer` | `questionId`, `text`, `answeredBy` | The answer it got. `answeredBy` is `requester` (normally the assistant, on the person's behalf), `person`, or `nobody`: the question timed out or the task ended, and `text` says so |
 | `result` | `status`, `summary`, `failure` | The task closed: `done` or `failed`, with what it reported or why it failed |
-| `notice` | `text` | Something the runtime told the session (a reminder to report), or a model request that failed |
+| `reopened` | | The task had finished, and the person's message opened it again |
+| `notice` | `text` | Something the runtime told the session (a reminder to report, that the task was reopened), or a model request that failed |
 | `peer` | `text` | A message from another session: the result of, or a question from, a task this one delegated itself |
 
 - `text` of `brief`, `assistant`, `person` and `peer` is cut at 20,000 characters, with `truncated: true`.
@@ -170,22 +171,29 @@ Only a client that follows a task gets these three. The main channel's events ar
 |---|---|---|
 | `answered` | The task waits for an answer to a question | The text is the answer, exactly as if the assistant had answered it, and the task carries on. The question is recorded as answered by the person. `questionId` names it. If the assistant tries to answer it later, it is told that the person already did |
 | `steered` | The task is working | The text reaches the session as the person's own message. It is read as soon as the step running now has finished (a running command is not interrupted), before the session's next model call. If the session is about to report, it reads the message first |
+| `reopened` | The task has finished: done, failed, cancelled or timed out | The task's session is resumed from its file, with everything it did before, and is told the task was reopened. The task is `running` again with the same id, and when it reports again its result reaches the assistant as the first did |
 
 The answer is 202 with `{"delivered": true, "outcome": "steered"}` (and `questionId` for `answered`). A message that could not be delivered is 409 with `{"delivered": false, "code", "reason"}`, or 404 with `code` `unknown_task`. `reason` is English text for a person; `code` is stable:
 
 | `code` | Cause |
 |---|---|
 | `unknown_task` | There is no such task (404). |
-| `task_finished` | The task has finished. A finished task cannot be continued yet. |
+| `live_sessions_full` | Reopening needs a background session, and as many are running as the limit allows. Nothing is queued: try again when one has finished. |
+| `transcript_missing` | The task's session file is gone, so it cannot be reopened. |
+| `no_model` | No model is configured, so a finished task cannot be reopened. |
+| `task_busy` | The task's session is just closing. Try again in a moment. |
 | `task_not_live` | The ledger says running, but no session runs it in this daemon. |
+| `reopen_failed` | The session could not be started again. |
 | `shutting_down` | The daemon is stopping. |
 
 New codes may be added; a client treats an unknown one like a generic refusal. An empty `text` is 400.
 
 What stays the same:
 
-- The runtime's limits apply to a task that is talked to. Talking does not reset its time limit.
+- The runtime's limits apply to a task that is talked to. Talking does not reset its time limit. A reopened task gets a new time limit from the moment it is reopened, and the whole token budget again for that opening; its `tokens` keep adding up over all openings. The cap on live sessions counts it like any other.
 - The person's words never enter the main conversation's history (`GET /messages`) and are not searched by `GET /memory/search`. The assistant keeps a record of each exchange, which does not start a turn: it knows that the person told the task something, or answered its question, and what.
+- A reopened task that a trigger started reports as work the person asked for: the assistant always passes its result on.
+- When the conversation was replaced since the task started, a reopened task reports to the conversation of now.
 
 ### Triggers
 

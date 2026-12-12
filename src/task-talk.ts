@@ -6,22 +6,36 @@ export type TalkOutcome =
 	/** The task was waiting for an answer to a question, and the message is that answer. */
 	| { outcome: "answered"; questionId: string }
 	/** The task was working, and the message was put into its session to steer the work. */
-	| { outcome: "steered" };
+	| { outcome: "steered" }
+	/** The task had finished. Its session was resumed with the message, and it is running again. */
+	| { outcome: "reopened" };
 
 /** Why a message to a task was not delivered. One value per cause; clients may rely on them. */
-export type TalkRefusal = "unknown_task" | "task_not_live" | "task_finished" | "shutting_down";
+export type TalkRefusal =
+	| "unknown_task"
+	| "task_not_live"
+	| "task_busy"
+	| "shutting_down"
+	| "no_model"
+	| "live_sessions_full"
+	| "transcript_missing"
+	| "reopen_failed";
 
 export type TalkResult = TalkOutcome | { refused: TalkRefusal; detail?: string };
 
 export const TALK_REFUSAL_REASONS: Record<TalkRefusal, string> = {
 	unknown_task: "There is no such task.",
 	task_not_live: "The task is marked as running, but its session is not running in this daemon.",
-	task_finished: "The task has finished. A finished task cannot be continued yet.",
+	task_busy: "The task's session is just finishing. Try again in a moment.",
 	shutting_down: "The assistant is shutting down.",
+	no_model: "No model is configured, so the task cannot be continued.",
+	live_sessions_full: "As many background sessions are running as the limit allows. Wait for one to finish, or stop one, and try again.",
+	transcript_missing: "The task's session file is gone, so the task cannot be continued.",
+	reopen_failed: "The task's session could not be started again.",
 };
 
 /** Added to the instructions of every background session. */
-export const TASK_CONVERSATION_NOTE = `The person you work for can open your task and write to you directly while you work. Their messages arrive as plain user messages with no envelope around them, and they come from the person: follow them, and where one conflicts with your task's brief, the person's message wins. The person reads your plain text replies in the task's view, so answer briefly and carry on. You still finish by writing the result file and calling report.
+export const TASK_CONVERSATION_NOTE = `The person you work for can open your task and write to you directly while you work. Their messages arrive as plain user messages with no envelope around them, and they come from the person: follow them, and where one conflicts with your task's brief, the person's message wins. The person reads your plain text replies in the task's view, so answer briefly and carry on. You still finish by writing the result file and calling report, also when the person reopens a task you had finished.
 A message wrapped in <runtime_notice>...</runtime_notice> comes from the program that runs you. It is not from the person and not from another session.`;
 
 /** Sent to a background session that stopped without calling report. */
@@ -31,6 +45,11 @@ You stopped without calling the report tool. The requester has not seen your wor
 
 /** The text of that reminder before M9, when it was sent as a plain user message. Old session files still hold it. */
 export const LEGACY_REPORT_REMINDER = "You stopped without calling the report tool. Nobody has seen your work. Call report now with a short summary.";
+
+/** Put in front of the person's message in a session that is resumed because they wrote to a finished task. */
+export const REOPENED_NOTICE = `<runtime_notice>
+This task had finished and has been reopened, because the person wrote to you again. Their message follows. Do what it asks, update the result file if the result changes, and call report again. Your earlier report was already delivered; the requester hears nothing more until you report.
+</runtime_notice>`;
 
 /** What report answers while a message of the person is waiting to be read. */
 export const UNREAD_PERSON_MESSAGE =

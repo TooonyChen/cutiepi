@@ -8,7 +8,7 @@ import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-
 import type { Bus, Endpoint } from "./bus.ts";
 import type { Ledger, Task } from "./ledger.ts";
 import type { PeerOps, SendPeerMessage } from "./peer-tools.ts";
-import { REPORT_REMINDER, type TalkResult, UNREAD_PERSON_MESSAGE } from "./task-talk.ts";
+import { REOPENED_NOTICE, REPORT_REMINDER, type TalkResult, UNREAD_PERSON_MESSAGE } from "./task-talk.ts";
 import { sessionEntryCount } from "./transcript.ts";
 
 export interface Limits {
@@ -34,6 +34,11 @@ interface Worker {
 	/** Set once the session has been reminded to call report. */
 	nudged: boolean;
 	disposed: boolean;
+	/** Tokens the task had spent before this opening. The budget applies to each opening. */
+	spentBefore: number;
+	/** Settles once the session has been removed from the runtime. */
+	retired: Promise<void>;
+	markRetired: () => void;
 }
 
 interface PendingQuestion {
@@ -56,10 +61,15 @@ export class Supervisor implements PeerOps {
 			bus: Bus;
 			limits: Limits;
 			resultsDir: string;
-			/** Creates a background session. The supervisor never creates the front session. */
-			spawn: (taskId: string) => Promise<PeerSession>;
+			/**
+			 * Creates a background session. The supervisor never creates the front session.
+			 * `resumeFile` continues the session of a task that is reopened.
+			 */
+			spawn: (taskId: string, resumeFile?: string) => Promise<PeerSession>;
 			/** Every event of every background session, with the task it works on. */
 			onSessionEvent?: (taskId: string, event: AgentSessionEvent) => void;
+			/** Where the result of a reopened task goes when its requester is no longer live. */
+			fallbackRequester?: () => string;
 			log?: (line: string) => void;
 		},
 	) {
@@ -127,7 +137,7 @@ export class Supervisor implements PeerOps {
 				...(origin ? { origin } : {}),
 			});
 
-			this.startWorker(taskId, peer);
+			this.startWorker(taskId, peer, 0);
 			bus.send({ type: "task", taskId, from: callerId, to: assignee, brief, resultPath });
 			return { taskId };
 		} finally {
@@ -136,8 +146,12 @@ export class Supervisor implements PeerOps {
 	}
 
 	/** Puts a session to work on a task: its limits, its inbox, and what is watched of it. */
-	private startWorker(taskId: string, peer: PeerSession): Worker {
+	private startWorker(taskId: string, peer: PeerSession, spentBefore: number): Worker {
 		const { limits } = this.deps;
+		let markRetired = () => {};
+		const retired = new Promise<void>((resolve) => {
+			markRetired = resolve;
+		});
 		const worker: Worker = {
 			taskId,
 			session: peer.session,
@@ -149,6 +163,9 @@ export class Supervisor implements PeerOps {
 			unregister: this.attach(peer),
 			nudged: false,
 			disposed: false,
+			spentBefore,
+			retired,
+			markRetired,
 		};
 		worker.unsubscribe = peer.session.subscribe((event) => {
 			if (event.type === "message_end" && event.message.role === "assistant") {
@@ -242,14 +259,16 @@ export class Supervisor implements PeerOps {
 
 	/**
 	 * The person's own words to a task, from its view. A question the task is waiting on is
-	 * answered with them; a task at work gets them as a user message that steers it. The
-	 * runtime's limits apply as always.
+	 * answered with them; a task at work gets them as a user message that steers it; a task
+	 * that has finished is reopened with them. The runtime's limits apply as always.
 	 */
 	async talk(taskId: string, text: string): Promise<TalkResult> {
 		const { ledger } = this.deps;
 		if (this.stopped) return { refused: "shutting_down" };
-		const task = ledger.get(taskId);
-		if (!task) return { refused: "unknown_task" };
+		if (!ledger.get(taskId)) return { refused: "unknown_task" };
+		// A second message while the task is being reopened waits for the reopening.
+		await this.opening.get(taskId);
+		const task = ledger.get(taskId) as Task;
 
 		if (task.status === "running") {
 			const question = [...this.pending.entries()].find(([, waiting]) => waiting.taskId === taskId);
@@ -270,7 +289,60 @@ export class Supervisor implements PeerOps {
 			return { outcome: "steered" };
 		}
 
-		return { refused: "task_finished" };
+		// A session that has just closed its task is removed from the runtime in a moment. Two
+		// sessions must never write to one file, so the reopening waits until it is gone.
+		const closing = this.workers.get(taskId)?.retired ?? this.retiring.get(taskId);
+		if (closing) {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const gone = await Promise.race([closing.then(() => true), new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), 10_000)))]);
+			clearTimeout(timer);
+			if (!gone) return { refused: "task_busy" };
+		}
+		return this.reopen(taskId, text);
+	}
+
+	/** Tasks being reopened right now. */
+	private readonly opening = new Map<string, Promise<unknown>>();
+	/** Sessions being removed from the runtime right now, by task. */
+	private readonly retiring = new Map<string, Promise<void>>();
+
+	private reopen(taskId: string, text: string): Promise<TalkResult> {
+		const { ledger, bus, limits } = this.deps;
+		const task = ledger.get(taskId) as Task;
+		if (this.stopped) return Promise.resolve({ refused: "shutting_down" });
+		if (!task.transcript || !existsSync(task.transcript)) return Promise.resolve({ refused: "transcript_missing" });
+		if (this.workers.size + this.starting >= limits.maxLiveSessions) return Promise.resolve({ refused: "live_sessions_full" });
+
+		// The slot is taken before the first await, as in delegate.
+		this.starting++;
+		const job = (async (): Promise<TalkResult> => {
+			let peer: PeerSession;
+			try {
+				peer = await this.deps.spawn(taskId, task.transcript);
+			} catch (error) {
+				return { refused: "reopen_failed", detail: errorText(error) };
+			}
+			if (peer.session.sessionId !== task.assignee || this.stopped) {
+				peer.session.dispose();
+				return { refused: this.stopped ? "shutting_down" : "reopen_failed" };
+			}
+			// The result goes where it went before, unless that session is gone, as a front session is after a rotation.
+			const fallback = this.deps.fallbackRequester?.();
+			const requester = !bus.has(task.requester) && fallback ? fallback : undefined;
+			ledger.reopen(taskId, { anchor: peer.session.sessionManager.getEntryCount(), ...(requester ? { requester } : {}) });
+			const worker = this.startWorker(taskId, peer, task.tokens.input + task.tokens.output);
+			// The notice is written to the idle session without starting a turn, so it comes before the person's message.
+			worker.sendMessage({ customType: "runtime.notice", content: REOPENED_NOTICE }, { deliverAs: "steer", triggerTurn: false });
+			worker.session.prompt(text, { expandPromptTemplates: false, streamingBehavior: "steer" }).catch((error: unknown) => {
+				void this.fail(taskId, `the reopened session could not start: ${errorText(error)}`);
+			});
+			return { outcome: "reopened" };
+		})().finally(() => {
+			this.starting--;
+			this.opening.delete(taskId);
+		});
+		this.opening.set(taskId, job);
+		return job;
 	}
 
 	describeTasks(callerId: string): string {
@@ -326,6 +398,8 @@ export class Supervisor implements PeerOps {
 		const open = ledger.get(taskId);
 		if (!open || !ledger.finish(taskId, outcome, this.anchorOf(open))) return false;
 		const task = ledger.get(taskId) as Task;
+		// The person reopened it and is waiting for this result, so it is no longer scheduled work.
+		const reopened = task.events?.some((event) => event.kind === "reopened") ?? false;
 
 		const worker = this.workers.get(taskId);
 		if (worker) clearTimeout(worker.timeout);
@@ -350,7 +424,7 @@ export class Supervisor implements PeerOps {
 			status: outcome.status,
 			summary,
 			resultPath: task.resultPath,
-			...(task.origin ? { trigger: task.origin } : {}),
+			...(task.origin && !reopened ? { trigger: task.origin } : {}),
 		});
 		return true;
 	}
@@ -360,7 +434,8 @@ export class Supervisor implements PeerOps {
 		// model read from or wrote to the cache was still processed, so it counts.
 		const input = usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
 		const task = this.deps.ledger.addTokens(worker.taskId, { input, output: usage.output });
-		const spent = task.tokens.input + task.tokens.output;
+		// Each opening of a task has the whole budget: a reopening is the person's own new request.
+		const spent = task.tokens.input + task.tokens.output - worker.spentBefore;
 		if (task.status === "running" && spent > this.deps.limits.taskTokenBudget) {
 			void this.kill(worker.taskId, `token budget of ${this.deps.limits.taskTokenBudget} exceeded (${spent} spent)`);
 		}
@@ -403,10 +478,11 @@ export class Supervisor implements PeerOps {
 
 	/** Removes a background session from the runtime. Its transcript stays on disk. */
 	private async retire(worker: Worker, abort: boolean): Promise<void> {
-		if (worker.disposed) return;
+		if (worker.disposed) return worker.retired;
 		worker.disposed = true;
 		clearTimeout(worker.timeout);
-		this.workers.delete(worker.taskId);
+		if (this.workers.get(worker.taskId) === worker) this.workers.delete(worker.taskId);
+		this.retiring.set(worker.taskId, worker.retired);
 		worker.unsubscribe();
 		worker.unregister();
 		// This can be reached from inside one of the session's own event callbacks.
@@ -420,5 +496,7 @@ export class Supervisor implements PeerOps {
 			}
 		}
 		worker.session.dispose();
+		if (this.retiring.get(worker.taskId) === worker.retired) this.retiring.delete(worker.taskId);
+		worker.markRetired();
 	}
 }

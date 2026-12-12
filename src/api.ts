@@ -58,7 +58,7 @@ export interface ApiDeps {
 	cancelTask(id: string): Promise<boolean>;
 	/** A page of a task's conversation. Undefined when there is no such task. */
 	taskConversation(id: string, options: { limit: number; before?: number; after?: number }): { task: TaskView; live: boolean; entries: TaskEntryView[]; hasMore: boolean } | undefined;
-	/** The person's own words to a task: they answer its question or steer it. */
+	/** The person's own words to a task: they answer its question, steer it, or reopen it. */
 	talkToTask(id: string, text: string): Promise<TalkResult>;
 	triggers(): TriggerView[];
 	/** Creates or replaces a trigger. Throws TriggerError when the input is not valid. */

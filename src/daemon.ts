@@ -158,8 +158,11 @@ function taskView(task: Task): TaskView {
 		...(task.finishedAt ? { finishedAt: task.finishedAt } : {}),
 		...(task.origin ? { trigger: task.origin } : {}),
 		waiting: task.status === "running" && task.questions.some((question) => question.answer === undefined),
+		...(reopenings(task) > 0 ? { reopened: reopenings(task) } : {}),
 	};
 }
+
+const reopenings = (task: Task) => task.events?.filter((event) => event.kind === "reopened").length ?? 0;
 
 /** What one request for raw history may return. */
 const MEMORY_RANGE_MESSAGES = 40;
@@ -298,7 +301,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		limits: config.limits,
 		resultsDir: paths.resultsDir,
 		// Background sessions keep Pi's default coding prompt and tools, and get the same peer tools.
-		spawn: async (taskId) => {
+		// A task that is reopened continues its own session file, on the model in the settings now.
+		spawn: async (taskId, resumeFile) => {
 			if (!models.ready) throw new Error("no model is configured yet");
 			const peer = createPeerTools(supervisor);
 			const calls = modelLog(taskId);
@@ -307,6 +311,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				cwd: config.workspaceDir,
 				appendSystemPrompt: [PEER_PROTOCOL_NOTE, TASK_CONVERSATION_NOTE, ...(browser ? [BROWSER_NOTE] : [])].join("\n\n"),
 				contextFiles: true,
+				...(resumeFile ? { resumeFile } : {}),
 				extensions: [peer.extension, calls.extension, ...browserTools(taskId), ...requestLog(taskId)],
 			});
 			calls.attach(session);
@@ -316,6 +321,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") feed.delta(taskId, event.assistantMessageEvent.delta);
 			else if (event.type === "message_end" || event.type === "tool_execution_start" || event.type === "agent_settled") feed.changed(taskId);
 		},
+		// A task delegated by a front session that has since been replaced reports to the front session now.
+		fallbackRequester: () => front.session.sessionId,
 		log,
 	});
 
@@ -505,10 +512,16 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	 * no turn, so that it knows later what the person and the task said to each other.
 	 */
 	async function talkToTask(taskId: string, text: string): Promise<TalkResult> {
+		const task = ledger.get(taskId);
+		if (!task) return { refused: "unknown_task" };
+		// A task that is not running would need a new session, and there is no model for one.
+		if (task.status !== "running" && !models.ready) return { refused: "no_model" };
 		const result = await supervisor.talk(taskId, text);
 		if (!("outcome" in result)) return result;
 		const record: TaskTalkRecord =
-			result.outcome === "answered" ? { taskId, kind: "answer", text, questionId: result.questionId } : { taskId, kind: "message", text };
+			result.outcome === "answered"
+				? { taskId, kind: "answer", text, questionId: result.questionId }
+				: { taskId, kind: result.outcome === "reopened" ? "reopen" : "message", text };
 		const rendered = renderTaskTalkRecord(record);
 		if (rotating) heldRecords.push(rendered);
 		else front.record(rendered);

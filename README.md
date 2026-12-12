@@ -61,9 +61,9 @@ A background task is like a helper you can look in on. In the app, open a task t
 
 - While it waits for an answer to a question, what you write is the answer, without going through the assistant.
 - While it works, what you write reaches it as your own message and steers the work. It is read when the step running now has finished.
-- Once it has finished, you can read it, but writing to it is refused for now.
+- Once it has finished, what you write reopens it: its session continues from its file with everything it did before, and when it reports again the assistant tells you the result as usual. A cancelled, failed or timed-out task can be reopened too.
 
-The main conversation does not change: only the assistant speaks there. The assistant is told what you said to the task, so it does not tell you something stale later. Time limits and token budgets apply as always. In the chat client and Telegram, `/task t3 <text>` does the same, without the live view. The routes and events are in [docs/api.md](docs/api.md#task-conversations).
+The main conversation does not change: only the assistant speaks there. The assistant is told what you said to the task, so it does not tell you something stale later. Time limits, token budgets and the cap on running background sessions apply as always; a reopened task gets a new time limit and a fresh token budget. In the chat client and Telegram, `/task t3 <text>` does the same, without the live view. The routes and events are in [docs/api.md](docs/api.md#task-conversations).
 
 ## Triggers and proactive messages
 

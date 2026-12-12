@@ -4,7 +4,7 @@
 //   /tasks        list background tasks
 //   /kill <id>    stop a running background task
 //   /task <id> <text>  say something to a task directly: answer its question,
-//                 or steer it while it works
+//                 steer it, or reopen it when it has finished
 //   /new          start a new conversation now (earlier ones stay searchable)
 //   /triggers     list scheduled work and webhooks
 //   /fire <name>  run a trigger now

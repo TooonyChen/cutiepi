@@ -1,6 +1,6 @@
 // M9: task conversations. The person opens a background task, reads what its session
 // did and is doing, and talks to that session directly: their words answer its open
-// question or steer it while it works. The main
+// question, steer it while it works, or reopen it once it has finished. The main
 // conversation keeps one voice, and the front session keeps a record of what was said.
 
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
@@ -15,7 +15,7 @@ import { FRONT_SYSTEM_PROMPT } from "../src/front-prompt.ts";
 import { HANDOFF_WRITER_PROMPT } from "../src/handoff.ts";
 import { Ledger } from "../src/ledger.ts";
 import { pageConversation, redactor, STEP_OUTPUT_CHARS, summariseCall } from "../src/task-conversation.ts";
-import { TASK_CONVERSATION_NOTE, UNREAD_PERSON_MESSAGE } from "../src/task-talk.ts";
+import { REOPENED_NOTICE, TASK_CONVERSATION_NOTE, UNREAD_PERSON_MESSAGE } from "../src/task-talk.ts";
 import { loadTranscript } from "../src/transcript.ts";
 import { conversationOf, type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf } from "./support/fake-llm.ts";
 import { channelToken, connect, testConfig, waitFor } from "./support/harness.ts";
@@ -191,6 +191,13 @@ test("a running task is read live, a follower gets each entry as it happens, and
 	for (const type of ["task_entry", "task_delta", "task_following", "task_message_outcome"]) expect(kinds.has(type as never)).toBe(false);
 	expect([...kinds].every((type) => ["ready", "user_message", "assistant_message", "task", "assistant_delta"].includes(type))).toBe(true);
 
+	// Unfollowing stops the events.
+	follower.send({ type: "unfollow_task", taskId });
+	const after = follower.received.length;
+	await say(taskId, "One more nap.");
+	await waitFor(() => statusOf(taskId) === "done" && workerRequests(taskId).length >= 3, "the reopened task to finish");
+	await Bun.sleep(100);
+	expect(follower.received.slice(after).some((m) => m.type === "task_entry" || m.type === "task_delta")).toBe(false);
 	follower.close();
 	bystander.close();
 });
@@ -292,6 +299,49 @@ test("the runtime's time limit still ends a task that is being talked to", async
 	expect(Date.parse(task?.finishedAt as string) - Date.parse(task?.createdAt as string)).toBeLessThan(2800);
 });
 
+test("a finished task is reopened by a message: same id and session, on the model in the settings, and it reports again", async () => {
+	script(({ step, last, request }) => {
+		const reopened = conversationOf(request).some(([, text]) => text.includes("has been reopened"));
+		if (!reopened) return call("report", { summary: "FIRST RESULT" });
+		if (step === 1) return call("report", { summary: `SECOND RESULT after: ${last.text}` });
+		return undefined;
+	});
+	const d = await start();
+	const taskId = await delegate("Draft a letter.");
+	await waitFor(() => statusOf(taskId) === "done", "the task to finish");
+	const assignee = d.ledger.get(taskId)?.assignee;
+	await waitFor(() => !d.supervisor.isLive(taskId) && !d.frontBusy, "the session to be retired");
+
+	// The background model changes in between. The reopened session runs on the new one.
+	expect((await api("/settings", { method: "PATCH", json: { models: { background: { id: "fake-chat-2" } } } })).status).toBe(200);
+	const reopened = await say(taskId, "Make it shorter.");
+	expect(reopened).toEqual({ status: 202, body: { delivered: true, outcome: "reopened" } });
+	await waitFor(() => statusOf(taskId) === "done" && d.ledger.get(taskId)?.summary?.startsWith("SECOND") === true, "the task to report again");
+
+	const task = d.ledger.get(taskId);
+	expect(task).toMatchObject({ id: taskId, assignee, summary: "SECOND RESULT after: Make it shorter." });
+	expect(task?.events?.map((event) => event.kind)).toEqual(["closed", "reopened", "closed"]);
+	const resumed = workerRequests(taskId)[1] as RecordedRequest;
+	expect(resumed.body.model).toBe("fake-chat-2");
+	// The whole history, then the notice, then the person's words.
+	const wire = conversationOf(resumed);
+	expect(wire[0]?.[1]).toContain(`<task id="${taskId}">`);
+	expect(wire.slice(-2)).toEqual([
+		["user", REOPENED_NOTICE],
+		["user", "Make it shorter."],
+	]);
+
+	// The requester hears the second result as it heard the first.
+	await waitFor(() => frontRequests().filter((r) => lastMessageOf(r).text.includes("SECOND RESULT")).length === 1, "the second result at the front");
+	const view = await conversation(taskId);
+	expect(view.task).toMatchObject({ status: "done", reopened: 1 });
+	expect(view.entries.map((entry) => entry.kind)).toEqual(["brief", "result", "reopened", "notice", "person", "result"]);
+	expect(view.entries[1]).toMatchObject({ summary: "FIRST RESULT" });
+	expect(view.entries[5]).toMatchObject({ summary: "SECOND RESULT after: Make it shorter." });
+	const front = loadTranscript(d.frontSessionFile as string);
+	expect(front.messages.some((m) => m.role === "peer" && m.text.includes("it was reopened") && m.text.includes("Make it shorter."))).toBe(true);
+});
+
 test("the runtime's reminder to report shows as a notice, never as the person's words", async () => {
 	script(({ request }) => (conversationOf(request).some(([, text]) => text.includes("You stopped without calling the report tool")) ? call("report", { summary: "Reported." }) : { text: "All done, I think." }));
 	const d = await start();
@@ -305,14 +355,78 @@ test("the runtime's reminder to report shows as a notice, never as the person's 
 	expect(d.ledger.get(taskId)?.summary).toBe("Reported.");
 });
 
-test("a message to a finished task, or to no task, is refused with a code", async () => {
-	script(() => call("report", { summary: "Done." }));
+test("a task reopened after the conversation was replaced reports to the front session of now, and a reopened trigger task is no longer scheduled work", async () => {
+	script(({ request }) => (conversationOf(request).some(([, text]) => text.includes("has been reopened")) ? call("report", { summary: "SECOND" }) : call("report", { summary: "FIRST" })));
 	const d = await start();
-	const taskId = await delegate("Quick one.");
-	await waitFor(() => statusOf(taskId) === "done", "the task to finish");
-	expect(await say(taskId, "Again.")).toEqual({ status: 409, body: { delivered: false, code: "task_finished", reason: expect.any(String) } });
-	expect(await say("t99", "Hello?")).toMatchObject({ status: 404, body: { delivered: false, code: "unknown_task" } });
-	expect(d.ledger.get(taskId)?.status).toBe("done");
+	expect((await api("/triggers/nightly", { method: "PUT", json: { kind: "cron", schedule: "0 3 * * *", brief: "Check the backups." } })).status).toBe(200);
+	expect((await api("/triggers/nightly/fire", { method: "POST" })).body).toEqual({ outcome: "started" });
+	await waitFor(() => statusOf("t1") === "done" && !d.supervisor.isLive("t1"), "the triggered task to finish");
+	const firstResult = frontRequests().find((r) => lastMessageOf(r).text.includes("FIRST")) as RecordedRequest;
+	expect(lastMessageOf(firstResult).text).toContain('trigger="nightly"');
+	await waitFor(() => !d.frontBusy, "the front session to rest");
+
+	// Something was said, so the conversation can be handed off and replaced.
+	await api("/messages", { json: { text: "Hello there." } });
+	await waitFor(() => !d.frontBusy && statusOf("t2") !== undefined, "the front session to answer");
+	await waitFor(() => statusOf("t2") === "done" && !d.supervisor.isLive("t2") && !d.frontBusy, "the second task to finish");
+	const oldFront = d.frontSessionId;
+	expect((await api("/session/new", { method: "POST" })).body).toMatchObject({ started: true });
+	expect(d.frontSessionId).not.toBe(oldFront);
+
+	expect((await say("t1", "Check again.")).body).toMatchObject({ outcome: "reopened" });
+	await waitFor(() => d.ledger.get("t1")?.summary === "SECOND", "the reopened task to report");
+	expect(d.ledger.get("t1")?.requester).toBe(d.frontSessionId);
+	await waitFor(() => frontRequests().some((r) => lastMessageOf(r).text.includes("SECOND")), "the result at the new front session");
+	const secondResult = frontRequests().find((r) => lastMessageOf(r).text.includes("SECOND")) as RecordedRequest;
+	expect(systemPromptOf(secondResult)).not.toBe(systemPromptOf(firstResult));
+	expect(lastMessageOf(secondResult).text).not.toContain("trigger=");
+});
+
+test("reopening is refused with a code when the session file is gone, when the cap on live sessions is reached, and for an unknown task", async () => {
+	script(({ taskId }) => (taskId === "t2" ? call("bash", { command: "sleep 30" }) : call("report", { summary: `done ${taskId}` })));
+	const d = await start({ maxLiveSessions: 1 });
+	const first = await delegate("First.");
+	await waitFor(() => statusOf(first) === "done" && !d.supervisor.isLive(first), "the first task to finish");
+	const second = await delegate("Second.");
+	await waitFor(() => workerRequests(second).length === 1, "the second task to run");
+
+	expect(await say(first, "Again.")).toEqual({ status: 409, body: { delivered: false, code: "live_sessions_full", reason: expect.any(String) } });
+	expect((await say("t99", "Hello?")).body).toMatchObject({ delivered: false, code: "unknown_task" });
+	expect((await say("t99", "Hello?")).status).toBe(404);
+
+	// A cancelled task can be reopened too, once there is room.
+	await api(`/tasks/${second}/cancel`, { method: "POST" });
+	await waitFor(() => !d.supervisor.isLive(second), "the second session to be retired");
+	rmSync(d.ledger.get(first)?.transcript as string);
+	expect((await say(first, "Again.")).body).toMatchObject({ delivered: false, code: "transcript_missing" });
+	expect((await say(second, "Go on, but quickly.")).body).toMatchObject({ delivered: true, outcome: "reopened" });
+	expect(statusOf(second)).toBe("running");
+});
+
+test("each opening of a task gets the whole token budget and a time limit of its own", async () => {
+	script(({ request }) => {
+		const reopened = conversationOf(request).some(([, text]) => text.includes("has been reopened"));
+		if (!reopened) return call("report", { summary: "FIRST" }, { usage: { input: 50, output: 20 } });
+		const text = lastMessageOf(request).text;
+		return text === "Then sleep." ? call("bash", { command: "sleep 10" }) : call("report", { summary: "SECOND" }, { usage: { input: 50, output: 20 } });
+	});
+	const d = await start({ taskTokenBudget: 100, taskTimeoutMs: 1500 });
+	const taskId = await delegate("Spend a little.");
+	await waitFor(() => statusOf(taskId) === "done", "the first opening to finish");
+	await waitFor(() => !d.supervisor.isLive(taskId), "the session to be retired");
+	await Bun.sleep(800);
+
+	// 70 tokens before, 70 now: over the budget together, within it for this opening.
+	expect((await say(taskId, "Once more.")).body).toMatchObject({ outcome: "reopened" });
+	await waitFor(() => d.ledger.get(taskId)?.summary === "SECOND" || statusOf(taskId) === "failed", "the second opening to end");
+	expect(d.ledger.get(taskId)).toMatchObject({ status: "done", summary: "SECOND" });
+	expect(d.ledger.get(taskId)?.tokens).toEqual({ input: 100, output: 40 });
+	await waitFor(() => !d.supervisor.isLive(taskId), "the session to be retired");
+
+	// A third opening that hangs is ended by a time limit that started with it.
+	expect((await say(taskId, "Then sleep.")).body).toMatchObject({ outcome: "reopened" });
+	await waitFor(() => statusOf(taskId) === "failed", "the third opening to time out", 10_000);
+	expect(d.ledger.get(taskId)?.failure).toContain("timed out");
 });
 
 test("a text channel says something to a task with /task, and the WebSocket takes the same as a message", async () => {
@@ -343,7 +457,7 @@ test("the record for the front session keeps the person's words inside it, whate
 	expect(record).toContain("It was not said to you, and nothing needs doing now.");
 });
 
-test("small pieces: call summaries, redaction, paging, and the ledger's record of closings", () => {
+test("small pieces: call summaries, redaction, paging, and the ledger's record of closings and reopenings", () => {
 	expect(summariseCall({ command: "ls\n  -la   /tmp" })).toBe("ls -la /tmp");
 	expect(summariseCall({ path: "/a/b.txt", content: "a very long body" })).toBe("/a/b.txt");
 	expect(summariseCall({ x: 1 })).toBe('{"x":1}');
@@ -355,8 +469,15 @@ test("small pieces: call summaries, redaction, paging, and the ledger's record o
 
 	const ledger = new Ledger(join(dataDir, "ledger.json"));
 	ledger.createTask({ id: "t1", requester: "front", assignee: "s1", brief: "b", resultPath: "/r" });
+	expect(ledger.reopen("t1", { anchor: 3 })).toBe(false);
 	ledger.finish("t1", { status: "failed", failure: "killed: cancelled by the user" }, 4);
-	expect(ledger.get("t1")?.events).toEqual([{ kind: "closed", at: expect.any(String), status: "failed", failure: "killed: cancelled by the user", anchor: 4 }]);
+	expect(ledger.reopen("t1", { anchor: 4, requester: "front-2" })).toBe(true);
+	expect(ledger.get("t1")).toMatchObject({ status: "running", requester: "front-2" });
+	expect(ledger.get("t1")?.failure).toBeUndefined();
+	expect(ledger.get("t1")?.events).toEqual([
+		{ kind: "closed", at: expect.any(String), status: "failed", failure: "killed: cancelled by the user", anchor: 4 },
+		{ kind: "reopened", at: expect.any(String), anchor: 4, requester: "front-2" },
+	]);
 });
 
 /** Whether zg's embedding model is on this machine. Memory search needs it and cannot download it everywhere. */

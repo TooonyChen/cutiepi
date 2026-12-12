@@ -94,8 +94,8 @@ export function renderPeerMessage(message: PeerMessage): string {
 /** What the person said to a task directly, for the record the front session keeps of it. */
 export interface TaskTalkRecord {
 	taskId: string;
-	/** message: the task was working. answer: it answered the task's question. */
-	kind: "message" | "answer";
+	/** message: the task was working. answer: it answered the task's question. reopen: the task had finished and was reopened. */
+	kind: "message" | "answer" | "reopen";
 	text: string;
 	questionId?: string;
 }
@@ -111,7 +111,9 @@ export function renderTaskTalkRecord(record: TaskTalkRecord): string {
 	const what =
 		record.kind === "answer"
 			? `The person answered question ${question} of task ${task} themselves, in that task's own view. The task has the answer, so the question needs no reply from you.`
-			: `The person wrote to task ${task} in that task's own view while it was working. The task's session received it.`;
+			: record.kind === "reopen"
+				? `The person wrote to task ${task} in that task's own view. The task had finished, so it was reopened and is working again. Its result will reach you as before.`
+				: `The person wrote to task ${task} in that task's own view while it was working. The task's session received it.`;
 	let body = record.text;
 	for (const tag of ["person_to_task", "peer_message", "runtime_notice"]) body = neutralise(body, tag);
 	return [

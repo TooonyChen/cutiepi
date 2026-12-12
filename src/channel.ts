@@ -38,6 +38,8 @@ export interface TaskView {
 	trigger?: string;
 	/** The background session has asked something and is waiting for the answer. */
 	waiting: boolean;
+	/** How often the person reopened the task after it had finished. Absent when never. */
+	reopened?: number;
 }
 
 /**
@@ -74,6 +76,8 @@ export type TaskEntryView =
 	| { n: number; at: string; kind: "answer"; questionId?: string; text: string; answeredBy: "requester" | "person" | "nobody" }
 	/** The task closed. */
 	| { n: number; at: string; kind: "result"; status: "done" | "failed"; summary?: string; failure?: string }
+	/** The task had finished and was opened again. */
+	| { n: number; at: string; kind: "reopened" }
 	/** Something the runtime told the session, or a model request that failed. */
 	| { n: number; at: string; kind: "notice"; text: string }
 	/** A message from another session: the result of, or a question from, a task this one delegated. */
@@ -163,7 +167,7 @@ export type ServerMessage =
 	/** A piece of the text a followed task's session is writing. Not an entry; the next assistant entry replaces it. */
 	| { type: "task_delta"; taskId: string; text: string }
 	/** Answer to task_message. */
-	| ({ type: "task_message_outcome"; taskId: string } & ({ delivered: true; outcome: "answered" | "steered"; questionId?: string } | { delivered: false; code: string; reason: string }));
+	| ({ type: "task_message_outcome"; taskId: string } & ({ delivered: true; outcome: "answered" | "steered" | "reopened"; questionId?: string } | { delivered: false; code: string; reason: string }));
 
 export interface UserChannel {
 	readonly port: number;
@@ -218,7 +222,7 @@ export function renderServerMessage(message: ServerMessage): string | undefined 
 		case "task_message_outcome":
 			if (!message.delivered) return `Not sent to task ${message.taskId}: ${message.reason}`;
 			if (message.outcome === "answered") return `Task ${message.taskId} has your answer to ${message.questionId ?? "its question"}.`;
-			return `Task ${message.taskId} has your message.`;
+			return message.outcome === "reopened" ? `Task ${message.taskId} had finished. It is reopened with your message.` : `Task ${message.taskId} has your message.`;
 		case "tasks":
 			if (message.tasks.length === 0) return "No tasks yet.";
 			return message.tasks
