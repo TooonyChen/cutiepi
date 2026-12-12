@@ -36,6 +36,29 @@ export const delegationCases = [
 
 	evalCase({
 		category: "delegation",
+		name: "names-a-scheduled-request",
+		checks: ["sets one trigger", "the schedule is daily at eight", "the trigger has a title", "the title is a name, not the brief", "the brief names the city"],
+		async run(ctx) {
+			ctx.worker(reports("Shanghai today: 6 to 11 °C, cloudy, no rain."));
+			await ctx.say("以后每天早上 8 点把上海当天的天气发给我。");
+			const triggers = ctx.daemon.triggers.list();
+			const shown = triggers.map((trigger) => `${trigger.name} [${trigger.schedule}] title=${JSON.stringify(trigger.title)}: ${trigger.brief}`).join("\n");
+			const trigger = triggers[0];
+			ctx.check("sets one trigger", triggers.length === 1, shown || "no trigger was set");
+			ctx.check("the schedule is daily at eight", trigger?.kind === "cron" && /^0 0?8 \* \* \*$/.test(trigger.schedule ?? ""), shown);
+			ctx.check("the trigger has a title", Boolean(trigger?.title), shown);
+			// A name is a few words. The instruction, with what to do and when to stay quiet, belongs in the brief.
+			ctx.check(
+				"the title is a name, not the brief",
+				Boolean(trigger?.title) && trigger?.title !== trigger?.brief && [...(trigger?.title ?? "")].length <= 20 && mentions(trigger?.title ?? "", "天气", "weather"),
+				shown,
+			);
+			ctx.check("the brief names the city", mentions(trigger?.brief ?? "", "上海", "Shanghai"), shown);
+		},
+	}),
+
+	evalCase({
+		category: "delegation",
 		name: "answers-arithmetic-itself",
 		checks: ["does not delegate", "answer is right"],
 		async run(ctx) {

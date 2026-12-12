@@ -160,7 +160,7 @@ The user channel is a WebSocket on `127.0.0.1`, and next to it on the same port 
 bun run eval
 ```
 
-This runs 25 scripted conversations against the model in your `.env` and prints one score per category:
+This runs 26 scripted conversations against the model in your `.env` and prints one score per category:
 
 ```
 delegation quality       100%   60/60
