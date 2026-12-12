@@ -15,6 +15,8 @@ export interface Trigger {
 	schedule?: string;
 	/** What the background session is asked to do on every firing. */
 	brief: string;
+	/** A few words that name the trigger for the person. The brief is the instruction, not a name. */
+	title?: string;
 	/** A firing closer than this to the last one that started work is dropped. */
 	minIntervalS: number;
 	/** webhook only: the caller has to present this. */
@@ -31,6 +33,8 @@ export interface TriggerInput {
 	kind: TriggerKind;
 	schedule?: string;
 	brief: string;
+	/** One line of at most TITLE_MAX_CHARS characters. Empty or absent: no title. */
+	title?: string;
 	minIntervalS?: number;
 }
 
@@ -42,6 +46,20 @@ export class TriggerError extends Error {}
  */
 export const WEBHOOK_MIN_INTERVAL_S = 300;
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** A title names the thing in a few words; anything longer is an instruction and belongs in the brief. */
+export const TITLE_MAX_CHARS = 40;
+
+/** The title as stored: trimmed, undefined when empty. Throws TriggerError when it is not one short line. */
+export function triggerTitle(raw: string | undefined): string | undefined {
+	const title = raw?.trim();
+	if (!title) return undefined;
+	if (/[\r\n]/.test(title)) throw new TriggerError("The title must be one line.");
+	const length = [...title].length;
+	if (length > TITLE_MAX_CHARS) {
+		throw new TriggerError(`The title is ${length} characters; at most ${TITLE_MAX_CHARS} are allowed. Name the thing in a few words and leave the details to the brief.`);
+	}
+	return title;
+}
 
 /** Triggers on disk. The file holds webhook secrets, so only the owner can read it. */
 export class TriggerStore {
@@ -60,6 +78,8 @@ export class TriggerStore {
 					kind: raw.kind,
 					...(raw.schedule ? { schedule: raw.schedule } : {}),
 					brief: raw.brief,
+					// A file written before titles existed has none, and a hand-written title is kept as it is.
+					...(typeof raw.title === "string" && raw.title.trim() ? { title: raw.title.trim() } : {}),
 					minIntervalS: raw.minIntervalS ?? (raw.kind === "webhook" ? WEBHOOK_MIN_INTERVAL_S : 0),
 					...(raw.kind === "webhook" ? { secret: raw.secret ?? randomBytes(24).toString("hex") } : {}),
 					createdAt: raw.createdAt ?? new Date().toISOString(),
@@ -144,6 +164,7 @@ export class TriggerRunner {
 	set(input: TriggerInput): Trigger {
 		if (!NAME.test(input.name)) throw new TriggerError("The name must be 1 to 40 lowercase letters, digits or hyphens.");
 		if (!input.brief.trim()) throw new TriggerError("The brief is empty.");
+		const title = triggerTitle(input.title);
 		const minIntervalS = input.minIntervalS ?? (input.kind === "webhook" ? WEBHOOK_MIN_INTERVAL_S : 0);
 		if (!Number.isFinite(minIntervalS) || minIntervalS < 0) throw new TriggerError("The minimum interval must be zero or more.");
 
@@ -171,6 +192,8 @@ export class TriggerRunner {
 			kind: input.kind,
 			...(input.kind !== "webhook" && schedule ? { schedule } : {}),
 			brief: input.brief.trim(),
+			// Setting a trigger replaces it whole: no title given means none.
+			...(title ? { title } : {}),
 			minIntervalS,
 			...(input.kind === "webhook" ? { secret: existing?.secret ?? randomBytes(24).toString("hex") } : {}),
 			createdAt: existing?.createdAt ?? this.now().toISOString(),

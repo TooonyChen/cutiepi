@@ -504,6 +504,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const channelToken = ensureChannelToken(paths.channelTokenFile);
 	const triggerView = (trigger: Trigger): TriggerView => ({
 		name: trigger.name,
+		...(trigger.title ? { title: trigger.title } : {}),
 		kind: trigger.kind,
 		...(trigger.schedule ? { schedule: trigger.schedule } : {}),
 		brief: trigger.brief,

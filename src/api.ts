@@ -196,10 +196,11 @@ export function createApi(deps: ApiDeps): Hono {
 	api.put("/triggers/:name", async (c) => {
 		const body = (await c.req.json().catch(() => undefined)) as Record<string, unknown> | undefined;
 		if (!body || typeof body !== "object") return c.json(fail("send a JSON object"), 400);
-		const { kind, schedule, brief, minIntervalMinutes } = body;
+		const { kind, schedule, brief, title, minIntervalMinutes } = body;
 		if (kind !== "cron" && kind !== "at" && kind !== "webhook") return c.json(fail('kind must be "cron", "at" or "webhook"'), 400);
 		if (typeof brief !== "string" || brief.trim() === "") return c.json(fail("brief must say what the background session should do"), 400);
 		if (schedule !== undefined && typeof schedule !== "string") return c.json(fail("schedule must be text"), 400);
+		if (title !== undefined && title !== null && typeof title !== "string") return c.json(fail("title must be text"), 400);
 		if (minIntervalMinutes !== undefined && (typeof minIntervalMinutes !== "number" || !(minIntervalMinutes >= 0))) {
 			return c.json(fail("minIntervalMinutes must be a number of at least 0"), 400);
 		}
@@ -209,6 +210,7 @@ export function createApi(deps: ApiDeps): Hono {
 				kind,
 				brief,
 				...(schedule !== undefined ? { schedule } : {}),
+				...(typeof title === "string" ? { title } : {}),
 				...(minIntervalMinutes !== undefined ? { minIntervalS: Math.round(minIntervalMinutes * 60) } : {}),
 			});
 			// The secret of a webhook is shown to its owner here and nowhere else.

@@ -47,10 +47,33 @@ export function createFakeDaemon() {
       waiting: true,
       questions: [{ id: "q1", text: "要订带早餐的房间吗？", askedAt: iso(0, 9, 1, 30) }],
     },
+    {
+      id: "t3",
+      status: "done",
+      trigger: "osaka-flights",
+      brief: "查机票：上海到大阪 12 月 20 日，记下最低价。",
+      tokens: 12,
+      createdAt: iso(0, 8, 0),
+      updatedAt: iso(0, 8, 2),
+      finishedAt: iso(0, 8, 2),
+      waiting: false,
+      summary: "最低 1460 元，比昨天低 120 元。",
+      questions: [],
+    },
   ];
   let triggers: TriggerView[] = [
-    { name: "osaka-flights", kind: "cron", schedule: "0 8 * * *", brief: "大阪机票降价：每天查一次机票。", fired: 2, dropped: 0, lastFiredAt: iso(0, 8) },
-    { name: "disk-space", kind: "cron", schedule: "0 9 * * 1", brief: "磁盘空间：每周一检查一次。", fired: 0, dropped: 0 },
+    // Briefs as a model writes them: one titled, one not.
+    {
+      name: "osaka-flights",
+      title: "大阪机票降价",
+      kind: "cron",
+      schedule: "0 8 * * *",
+      brief: "每天早上查一次上海到大阪 12 月 20 日的机票价格，比现在低才告诉用户。",
+      fired: 2,
+      dropped: 0,
+      lastFiredAt: iso(0, 8),
+    },
+    { name: "disk-space", kind: "cron", schedule: "0 9 * * 1", brief: "每周一早上看一下电脑磁盘还剩多少空间，不到 20 GB 就提醒用户清理。", fired: 0, dropped: 0 },
   ];
   const browser: BrowserState = { enabled: true, control: "nobody", viewLink: "http://127.0.0.1:6901/?token=view" };
   const conversations: ConversationSummary[] = [

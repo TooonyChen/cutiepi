@@ -548,6 +548,34 @@ test("a refused new conversation says why with a stable code", async () => {
 	client.close();
 });
 
+test("a trigger's title goes in with PUT, comes back from GET and the channel, and a PUT without one clears it", async () => {
+	echo();
+	const running = await start();
+	const brief = "每天早上查一次上海到大阪 12 月 20 日的机票价格，比现在低才告诉用户。";
+	const made = await api("/api/v1/triggers/osaka-flights", { method: "PUT", json: { kind: "cron", schedule: "0 8 * * *", brief, title: " 大阪机票降价 " } });
+	expect(made.status).toBe(200);
+	expect(made.body.trigger).toEqual({ name: "osaka-flights", title: "大阪机票降价", kind: "cron", schedule: "0 8 * * *", brief, fired: 0, dropped: 0 });
+	expect((await api("/api/v1/triggers")).body.triggers).toEqual([made.body.trigger]);
+
+	const client = await connect(running.port, token());
+	const from = client.send({ type: "list_triggers" });
+	expect((await client.next("triggers", from)).triggers).toEqual([made.body.trigger]);
+	client.close();
+
+	// Refused in words a person can act on, and nothing changes.
+	const long = await api("/api/v1/triggers/osaka-flights", { method: "PUT", json: { kind: "cron", schedule: "0 8 * * *", brief, title: "x".repeat(41) } });
+	expect(long.status).toBe(400);
+	expect(long.body.error).toContain("at most 40");
+	expect((await api("/api/v1/triggers/osaka-flights", { method: "PUT", json: { kind: "cron", schedule: "0 8 * * *", brief, title: 7 } })).status).toBe(400);
+	expect((await api("/api/v1/triggers/osaka-flights", { method: "PUT", json: { kind: "cron", schedule: "0 8 * * *", brief, title: "a\nb" } })).status).toBe(400);
+	expect((await api("/api/v1/triggers")).body.triggers[0].title).toBe("大阪机票降价");
+
+	// PUT replaces the trigger: without a title it has none.
+	const replaced = await api("/api/v1/triggers/osaka-flights", { method: "PUT", json: { kind: "cron", schedule: "0 8 * * *", brief } });
+	expect(replaced.body.trigger).not.toHaveProperty("title");
+	expect((await api("/api/v1/triggers")).body.triggers[0]).not.toHaveProperty("title");
+});
+
 // ---------- the rest ----------
 
 test("notes, the browser and a new conversation are reachable too", async () => {

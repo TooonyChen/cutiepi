@@ -83,6 +83,8 @@ export interface MessageView {
 /** A trigger as shown to the person. Never carries a webhook secret. */
 export interface TriggerView {
 	name: string;
+	/** A few words naming the trigger for the person. Absent when it has none. */
+	title?: string;
 	kind: "cron" | "at" | "webhook";
 	schedule?: string;
 	brief: string;
@@ -164,7 +166,8 @@ export function renderServerMessage(message: ServerMessage): string | undefined 
 				.map((trigger) => {
 					const when = trigger.kind === "webhook" ? `POST /hooks/${trigger.name}` : (trigger.schedule ?? "");
 					const last = trigger.lastFiredAt ? `, last ${trigger.lastFiredAt.slice(0, 16)}` : "";
-					return `${trigger.name} [${trigger.kind} ${when}] started ${trigger.fired}, dropped ${trigger.dropped}${last}: ${trigger.brief.slice(0, 100).replace(/\s+/g, " ")}`;
+					const title = trigger.title ? ` "${trigger.title}"` : "";
+					return `${trigger.name}${title} [${trigger.kind} ${when}] started ${trigger.fired}, dropped ${trigger.dropped}${last}: ${trigger.brief.slice(0, 100).replace(/\s+/g, " ")}`;
 				})
 				.join("\n");
 		default:

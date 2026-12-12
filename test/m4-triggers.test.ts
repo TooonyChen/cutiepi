@@ -215,6 +215,31 @@ test("the front session sets up a one-off reminder with its tools, and the remin
 	expect(toolNamesOf(workerRequests()[0] as RecordedRequest)).not.toContain("trigger_set");
 });
 
+test("the front session sets a trigger with a title for the person, and sees the titles when it lists them", async () => {
+	const brief = "每天早上查一次上海到大阪 12 月 20 日的机票价格，比现在低才告诉用户。";
+	script("unused", (last) => {
+		if (last.role === "user" && last.text === "帮我留意大阪的机票") return call("trigger_set", { name: "osaka-flights", cron: "0 8 * * *", brief, title: "大阪机票降价" });
+		if (last.role === "tool" && last.text.startsWith("Saved trigger")) return call("triggers", {});
+		if (last.role === "tool" && last.text.startsWith("now: ")) return { text: "FRONT: listed" };
+		return undefined;
+	});
+	const running = await start();
+	running.triggers.set({ name: "disk-space", kind: "cron", schedule: "0 9 * * 1", brief: "Check the free disk space." });
+	const client = await connect(running.port, channelToken(dataDir));
+
+	expect(await client.say("帮我留意大阪的机票")).toBe("FRONT: listed");
+	expect(running.triggers.list().find((trigger) => trigger.name === "osaka-flights")).toMatchObject({ title: "大阪机票降价", brief });
+	const saved = lastMessageOf(llm.requests.filter(isFront)[1] as RecordedRequest).text;
+	expect(saved).toContain('Saved trigger osaka-flights, titled "大阪机票降价"');
+	const listed = lastMessageOf(llm.requests.filter(isFront)[2] as RecordedRequest).text;
+	expect(listed).toContain('- osaka-flights "大阪机票降价" (cron 0 8 * * *)');
+	expect(listed).toContain("- disk-space (no title) (cron 0 9 * * 1)");
+
+	// The model is told what the title is for.
+	const tools = JSON.stringify((llm.requests[0] as RecordedRequest).body);
+	expect(tools).toContain("A few words that name this for the person");
+});
+
 test("/triggers and /fire work from the channel without going through a model", async () => {
 	script("All fine, nothing new.");
 	const running = await start();

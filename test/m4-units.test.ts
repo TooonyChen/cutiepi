@@ -9,7 +9,7 @@ import { parseUserLine, renderServerMessage } from "../src/channel.ts";
 import { triggerBrief } from "../src/daemon.ts";
 import { Outbox, parseQuietHours, quietUntil } from "../src/outbox.ts";
 import { splitForTelegram } from "../src/telegram-channel.ts";
-import { firingDecision, type Trigger, TriggerError, TriggerRunner, TriggerStore } from "../src/triggers.ts";
+import { firingDecision, TITLE_MAX_CHARS, type Trigger, TriggerError, TriggerRunner, TriggerStore } from "../src/triggers.ts";
 import { waitFor } from "./support/harness.ts";
 
 let dir: string;
@@ -177,6 +177,36 @@ test("triggers are checked when they are set, and kept on disk with their secret
 	completed.stop();
 });
 
+test("a trigger's title is one short line, kept on disk, cleared by a set without one, and absent from an older file", () => {
+	const { runner, file, make } = runnerWith();
+	const base = { name: "osaka", kind: "cron" as const, schedule: "0 8 * * *", brief: "每天早上查一次上海到大阪 12 月 20 日的机票价格。" };
+	expect(() => runner.set({ ...base, title: "大阪\n机票" })).toThrow("one line");
+	expect(() => runner.set({ ...base, title: "x".repeat(TITLE_MAX_CHARS + 1) })).toThrow(`at most ${TITLE_MAX_CHARS}`);
+	// Characters, not bytes: forty Chinese characters fit.
+	expect(runner.set({ ...base, title: "票".repeat(TITLE_MAX_CHARS) }).title).toBe("票".repeat(TITLE_MAX_CHARS));
+	expect(runner.set({ ...base, title: "  大阪机票降价  " }).title).toBe("大阪机票降价");
+	// A firing keeps it.
+	runner.set({ name: "disk", kind: "cron", schedule: "0 9 * * 1", brief: "Check the disk." });
+	runner.stop();
+
+	const reloaded = make();
+	expect(reloaded.list().map((trigger) => [trigger.name, trigger.title])).toEqual([
+		["osaka", "大阪机票降价"],
+		["disk", undefined],
+	]);
+	// Setting is a replace: no title given, no title kept. A blank one is no title.
+	expect(reloaded.set(base).title).toBeUndefined();
+	expect(reloaded.set({ ...base, title: "   " }).title).toBeUndefined();
+	expect(JSON.parse(readFileSync(file, "utf8")).triggers.some((trigger: Trigger) => "title" in trigger)).toBe(false);
+	reloaded.stop();
+
+	// A file written before titles existed loads as it is.
+	writeFileSync(file, JSON.stringify({ triggers: [{ name: "old", kind: "cron", schedule: "0 7 * * *", brief: "Old brief.", minIntervalS: 0, createdAt: "2026-01-01T00:00:00.000Z", fired: 3, dropped: 0 }] }));
+	const old = make();
+	expect(old.list()).toEqual([{ name: "old", kind: "cron", schedule: "0 7 * * *", brief: "Old brief.", minIntervalS: 0, createdAt: "2026-01-01T00:00:00.000Z", fired: 3, dropped: 0 }]);
+	old.stop();
+});
+
 test("ten firings in a row start one piece of work, and a webhook needs its secret", async () => {
 	const { runner, started } = runnerWith();
 	const hook = runner.set({ name: "noisy", kind: "webhook", brief: "Look." });
@@ -260,6 +290,12 @@ test("what a person types becomes a command or a message", () => {
 			triggers: [{ name: "morning-check", kind: "cron", schedule: "0 9 * * *", brief: "Check the weather.", fired: 2, dropped: 1 }],
 		}),
 	).toBe("morning-check [cron 0 9 * * *] started 2, dropped 1: Check the weather.");
+	expect(
+		renderServerMessage({
+			type: "triggers",
+			triggers: [{ name: "morning-check", title: "早上的天气", kind: "cron", schedule: "0 9 * * *", brief: "Check the weather.", fired: 0, dropped: 0 }],
+		}),
+	).toBe('morning-check "早上的天气" [cron 0 9 * * *] started 0, dropped 0: Check the weather.');
 });
 
 test("a long text is cut into pieces Telegram accepts, at line breaks where there are any", () => {

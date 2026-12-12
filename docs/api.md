@@ -45,7 +45,7 @@ From the client:
 | type | Fields | Meaning |
 |---|---|---|
 | `user_message` | `text` | Say something to the assistant |
-| `list_tasks`, `list_triggers` | | Answered with `tasks` or `triggers` |
+| `list_tasks`, `list_triggers` | | Answered with `tasks` or `triggers`; a trigger there has the same fields as in `GET /api/v1/triggers` |
 | `cancel_task` | `taskId` | Stop a background task |
 | `fire_trigger` | `name` | Run a trigger now |
 | `new_session` | | Replace the conversation now |
@@ -101,15 +101,17 @@ The history is what the user saw. It is not emptied when the assistant's convers
 `GET /api/v1/triggers`
 
 ```json
-{ "triggers": [{ "name": "morning-mail", "kind": "cron", "schedule": "30 7 * * *", "brief": "…", "fired": 12, "dropped": 0, "lastFiredAt": "…" }] }
+{ "triggers": [{ "name": "morning-mail", "title": "Morning mail", "kind": "cron", "schedule": "30 7 * * *", "brief": "…", "fired": 12, "dropped": 0, "lastFiredAt": "…" }] }
 ```
 
 `PUT /api/v1/triggers/:name` creates or replaces one:
 
 ```json
-{ "kind": "cron", "schedule": "30 7 * * *", "brief": "Check the inbox for mail that needs an answer today." }
+{ "kind": "cron", "schedule": "30 7 * * *", "brief": "Check the inbox for mail that needs an answer today.", "title": "Morning mail" }
 ```
 
+- `title` is optional: a few words that name the trigger for the person, where `name` is an internal slug and `brief` the full instruction for the background session. It is one line of at most 40 characters after trimming; a longer one, a line break or a value that is not text is refused with 400 rather than cut. An empty one means no title. A trigger without a title has no `title` field, and a client shows something short of its own, such as the start of the brief.
+- PUT replaces the whole trigger: sent without `title`, the trigger has none afterwards, even if it had one.
 - `kind` is `cron` (five fields, local time), `at` (one moment, such as `2026-12-13T09:00`) or `webhook` (no schedule).
 - `minIntervalMinutes` is optional: a firing closer than this to the last one is dropped.
 - The name is lowercase letters, digits and hyphens.

@@ -51,7 +51,7 @@ For messages to arrive while your laptop is closed, the daemon has to run on a m
 
 A trigger starts background work without you asking in that moment. Each firing gets a fresh background session with the trigger's brief and your notes. Its result goes to the front session, which either writes you one message or decides it is not worth one.
 
-- Ask for it in conversation: "check my inbox every morning at 9", "remind me at 5 to call Ana". The front session sets up a schedule (a five-field cron pattern in local time) or a one-off.
+- Ask for it in conversation: "check my inbox every morning at 9", "remind me at 5 to call Ana". The front session sets up a schedule (a five-field cron pattern in local time) or a one-off, and gives it a title of a few words that clients show you; `/triggers` shows it too. A title is optional, one line of at most 40 characters.
 - Webhooks are set up in `triggers.json` in the data directory, so that their secret never passes through a model. Add `{"name": "deploy-hook", "kind": "webhook", "brief": "Look at the deploy that just finished."}` to the `triggers` list and restart. The daemon adds a `secret`. Call it with `POST /hooks/deploy-hook` and `Authorization: Bearer <secret>` (or `?token=<secret>`). The request body is handed to the background session as data. The daemon listens on localhost only, so a caller on another machine needs a tunnel or reverse proxy that you set up.
 
 What keeps this from becoming noise:

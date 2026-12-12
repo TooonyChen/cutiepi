@@ -4,7 +4,7 @@
 
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { localTime, type TriggerRunner } from "./triggers.ts";
+import { localTime, TITLE_MAX_CHARS, type TriggerRunner } from "./triggers.ts";
 
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: {} });
 
@@ -14,12 +14,13 @@ export function createTriggerTools(getRunner: () => TriggerRunner, now: () => Da
 		pi.registerTool({
 			name: "triggers",
 			label: "List triggers",
-			description: "Show the current local date and time, and every trigger: its schedule, its brief and how often it has run.",
+			description: "Show the current local date and time, and every trigger: its title, its schedule, its brief and how often it has run.",
 			parameters: Type.Object({}),
 			async execute() {
 				const lines = getRunner().list().map((trigger) => {
 					const when = trigger.kind === "webhook" ? "webhook" : `${trigger.kind} ${trigger.schedule ?? ""}`;
-					return `- ${trigger.name} (${when}), started ${trigger.fired} times, dropped ${trigger.dropped}: ${trigger.brief}`;
+					const title = trigger.title ? ` "${trigger.title}"` : " (no title)";
+					return `- ${trigger.name}${title} (${when}), started ${trigger.fired} times, dropped ${trigger.dropped}: ${trigger.brief}`;
 				});
 				return text(`now: ${localTime(now())}\n\n${lines.length > 0 ? lines.join("\n") : "(no triggers)"}`);
 			},
@@ -39,6 +40,11 @@ export function createTriggerTools(getRunner: () => TriggerRunner, now: () => Da
 				brief: Type.String({
 					description: "What the background session should do each time. It must stand on its own: the session knows nothing about this conversation.",
 				}),
+				title: Type.Optional(
+					Type.String({
+						description: `A few words that name this for the person, in the language they write in, for example "大阪机票降价" or "Morning news". The person sees it in their list of scheduled work. It is a name, not the instruction: that goes in brief. One line, at most ${TITLE_MAX_CHARS} characters.`,
+					}),
+				),
 				min_interval_minutes: Type.Optional(Type.Number({ description: "Firings closer together than this are dropped. Defaults to 0: the schedule decides." })),
 			}),
 			async execute(_toolCallId, params) {
@@ -48,9 +54,11 @@ export function createTriggerTools(getRunner: () => TriggerRunner, now: () => Da
 					kind: params.cron ? "cron" : "at",
 					schedule: (params.cron ?? params.at) as string,
 					brief: params.brief,
+					...(params.title !== undefined ? { title: params.title } : {}),
 					...(params.min_interval_minutes !== undefined ? { minIntervalS: Math.round(params.min_interval_minutes * 60) } : {}),
 				});
-				return text(`Saved trigger ${trigger.name} (${trigger.kind} ${trigger.schedule ?? ""}). It is now ${localTime(now())}.`);
+				const title = trigger.title ? `, titled "${trigger.title}"` : "";
+				return text(`Saved trigger ${trigger.name}${title} (${trigger.kind} ${trigger.schedule ?? ""}). It is now ${localTime(now())}.`);
 			},
 		});
 

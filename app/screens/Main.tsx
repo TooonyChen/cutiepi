@@ -7,7 +7,7 @@ import { AlertDialog, Button as BaseButton, Popover } from "nsh/base";
 import { AppShell } from "../components/AppShell";
 import { SidebarNav } from "../components/SidebarNav";
 import type { Connection } from "../data/api";
-import { shortBrief } from "../data/format";
+import { triggerLabel } from "../data/names";
 import type { Store } from "../data/store";
 import { s } from "../strings";
 import { shadow } from "../theme/tokens";
@@ -87,7 +87,7 @@ export function Main(props: {
       ]}
       activeNav={page()}
       onNavigate={(key) => go(key as Page)}
-      groupRows={store.triggers().map((t) => ({ id: t.name, label: shortBrief(t.brief) }))}
+      groupRows={store.triggers().map((t) => ({ id: t.name, label: triggerLabel(t) }))}
       onPick={() => go("activity")}
       onFooterPress={() => go("settings")}
       labels={{ group: s.watching, footer: s.connectionSettings, searchPlaceholder: s.searchPlaceholder, groupEmpty: s.nothingWatching }}

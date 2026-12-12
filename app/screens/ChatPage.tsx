@@ -11,10 +11,11 @@ import type { GlyphName } from "../components/icons";
 import { PromptBar } from "../components/PromptBar";
 import { RecommendationCard, type RecommendationOption } from "../components/RecommendationCard";
 import { ThinkingState, type TraceRow } from "../components/ThinkingState";
-import { dayKey, dayLabel, duration, shortBrief } from "../data/format";
+import { dayKey, dayLabel, duration } from "../data/format";
+import { taskLabel } from "../data/names";
 import type { PendingMessage, Store } from "../data/store";
 import { arrangeThread, type ThreadEntry } from "../data/thread";
-import type { TaskDetail, TaskView } from "../data/types";
+import type { TaskDetail, TaskView, TriggerView } from "../data/types";
 import { s } from "../strings";
 import { BrowserBlock } from "./BrowserBlock";
 
@@ -34,8 +35,8 @@ function taskIcon(task: TaskView): { glyph: GlyphName; tone: string } {
   return { glyph: "activity", tone: "text-ink-2" };
 }
 
-function taskTitle(task: TaskView): string {
-  const title = shortBrief(task.brief);
+function taskTitle(task: TaskView, triggers: readonly TriggerView[]): string {
+  const title = taskLabel(task, triggers);
   if (task.status === "done") return s.taskDone(title);
   if (task.status === "failed") return s.taskFailed(title);
   if (task.waiting) return s.taskWaitingLine(title);
@@ -60,8 +61,8 @@ function TaskLine(props: { task: TaskView; store: Store }) {
       <ThinkingState
         variant="reasoning"
         working={props.task.status === "running" && !props.task.waiting}
-        activeLabel={taskTitle(props.task)}
-        doneLabel={taskTitle(props.task)}
+        activeLabel={taskTitle(props.task, props.store.triggers())}
+        doneLabel={taskTitle(props.task, props.store.triggers())}
         rows={traceRows(props.task, props.store.details()[props.task.id])}
         defaultExpanded={false}
         onExpandedChange={(open) => {
@@ -87,7 +88,7 @@ function QuestionCard(props: { task: TaskView; store: Store; now: number; onRepl
       key: "reply",
       body: [
         `${s.taskLabel} `,
-        { entity: { name: shortBrief(props.task.brief), monogram: taskNumber(props.task.id), color: "#e08a3c" } },
+        { entity: { name: taskLabel(props.task, props.store.triggers()), monogram: taskNumber(props.task.id), color: "#e08a3c" } },
         ` ${s.waitingFor} `,
         { value: duration(question()?.askedAt ?? props.task.updatedAt, new Date(props.now).toISOString()), tone: "green" },
       ],
@@ -113,7 +114,7 @@ function QuestionCard(props: { task: TaskView; store: Store; now: number; onRepl
     <View testID={`question-${props.task.id}`}>
       <RecommendationCard
         options={options()}
-        labels={{ title: question()?.text ?? shortBrief(props.task.brief), alternatives: s.otherOptions, otherOptions: s.otherOptionsHeading }}
+        labels={{ title: question()?.text ?? taskLabel(props.task, props.store.triggers()), alternatives: s.otherOptions, otherOptions: s.otherOptionsHeading }}
         keepAction
         onAccept={(key) => (key === "stop" ? void props.store.cancelTask(props.task.id) : props.onReply())}
       />

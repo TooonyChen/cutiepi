@@ -1,6 +1,9 @@
 // The app's screens on the in-memory daemon.
 
 import { expect, open, test } from "nsh/test";
+import { shortBrief } from "../data/format";
+
+const diskBrief = "每周一早上看一下电脑磁盘还剩多少空间，不到 20 GB 就提醒用户清理。";
 
 const wide = { width: 1440, height: 1100, platform: "web" as const };
 const calls = (app: { texts(): string[] }) => app.texts().find((t) => t.startsWith("calls:")) ?? "";
@@ -60,6 +63,10 @@ test("activity: running, watching and finished; stop, run now and delete", async
   expect(app.texts()).toContain("已完成");
   expect(app.texts()).toContain("每周一 09:00");
   expect(app.texts()).toContain("整理待办");
+  // A titled trigger by its title (in the sidebar and under 在留意), an untitled one by
+  // the start of its brief, and the task a trigger started by that trigger's title.
+  expect(app.texts().filter((t) => t === "大阪机票降价")).toHaveLength(3);
+  expect(app.texts()).toContain(shortBrief(diskBrief, 28));
   await app.press("id:task-osaka-flights");
   await app.press("立即运行");
   await app.waitFor("text:已经开始");
@@ -68,6 +75,9 @@ test("activity: running, watching and finished; stop, run now and delete", async
   await app.press("删除");
   await app.waitUntil(() => calls(app).includes("DELETE /triggers/osaka-flights"));
   await app.waitUntil(() => !app.texts().includes("每天 08:00"));
+  // With the trigger gone its task goes back to its own brief.
+  expect(app.texts()).not.toContain("大阪机票降价");
+  expect(app.texts()).toContain("查机票");
   await app.press("id:task-t2");
   await app.press("停止");
   await app.waitUntil(() => calls(app).includes("POST /tasks/t2/cancel"));
@@ -127,6 +137,15 @@ test("header: a refused tidy says why in Chinese, by the daemon's code", async (
   await app.press("id:menu-tidy");
   await app.waitUntil(() => shown.length >= 2);
   expect(shown[1]).toEqual({ title: "现在不能整理", message: "还有任务在做或在等你回答，做完再整理。" });
+});
+
+test("sidebar and conversation: a titled trigger by its title, an untitled one by its brief", async () => {
+  const app = await open("./fixtures/AppChat.fixture.tsx", wide);
+  await app.waitFor("text:在留意");
+  await app.waitFor("text:大阪机票降价");
+  expect(app.texts()).toContain(shortBrief(diskBrief));
+  // The task the titled trigger started is named after it.
+  expect(app.texts()).toContain("做完了：大阪机票降价");
 });
 
 test("header: the more menu tidies the context after a confirmation", async () => {

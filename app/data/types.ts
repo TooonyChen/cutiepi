@@ -40,6 +40,8 @@ export interface TaskDetail extends TaskView {
 
 export interface TriggerView {
   name: string;
+  /** A few words naming it for the person; absent when it has none. */
+  title?: string;
   kind: "cron" | "at" | "webhook";
   schedule?: string;
   brief: string;

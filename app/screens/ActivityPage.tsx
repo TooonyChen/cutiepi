@@ -6,7 +6,8 @@ import { Scroll, Text, View, signal } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { Button } from "../components/Button";
 import { TaskRows, type TaskRow } from "../components/TaskRows";
-import { dayLabel, duration, scheduleInWords, shortBrief, shortTime } from "../data/format";
+import { dayLabel, duration, scheduleInWords, shortTime } from "../data/format";
+import { taskLabel, triggerLabel } from "../data/names";
 import type { Store } from "../data/store";
 import type { TaskDetail, TaskView, TriggerView } from "../data/types";
 import { s } from "../strings";
@@ -27,11 +28,11 @@ function details(task: TaskView, detail: TaskDetail | undefined): TaskRow["detai
   return lines;
 }
 
-function taskRow(task: TaskView, detail: TaskDetail | undefined): TaskRow {
+function taskRow(task: TaskView, detail: TaskDetail | undefined, triggers: readonly TriggerView[]): TaskRow {
   const finished = task.status !== "running";
   return {
     key: task.id,
-    label: shortBrief(task.brief, 28),
+    label: taskLabel(task, triggers, 28),
     amount: finished
       ? duration(task.createdAt, task.finishedAt ?? task.updatedAt)
       : task.waiting
@@ -49,7 +50,7 @@ function taskRow(task: TaskView, detail: TaskDetail | undefined): TaskRow {
 function triggerRow(trigger: TriggerView): TaskRow {
   return {
     key: trigger.name,
-    label: shortBrief(trigger.brief, 28),
+    label: triggerLabel(trigger, 28),
     amount: scheduleInWords(trigger.kind, trigger.schedule),
     status: "scheduled",
     detailText: trigger.brief,
@@ -98,7 +99,7 @@ export function ActivityPage(props: { store: Store }) {
     }
     const trigger = store.triggers().find((t) => t.name === name);
     const answer = await AlertDialog.show({
-      title: s.deleteTitle(trigger ? shortBrief(trigger.brief) : name),
+      title: s.deleteTitle(trigger ? triggerLabel(trigger) : name),
       description: s.deleteBody,
       actions: [
         { id: "cancel", label: s.cancel, role: "cancel" },
@@ -115,7 +116,7 @@ export function ActivityPage(props: { store: Store }) {
           <TaskRows
             variant="list"
             class="max-w-none"
-            rows={running().map((t) => taskRow(t, store.details()[t.id]))}
+            rows={running().map((t) => taskRow(t, store.details()[t.id], store.triggers()))}
             onToggleRow={(key, open) => open && void store.loadTask(key)}
             onAction={(key) => void store.cancelTask(key)}
             noRetry
@@ -134,7 +135,7 @@ export function ActivityPage(props: { store: Store }) {
               class="max-w-none"
               rows={finished()
                 .slice(0, shown())
-                .map((t) => taskRow(t, store.details()[t.id]))}
+                .map((t) => taskRow(t, store.details()[t.id], store.triggers()))}
               onToggleRow={(key, open) => open && void store.loadTask(key)}
               noRetry
             />

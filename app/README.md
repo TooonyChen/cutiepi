@@ -60,7 +60,8 @@ the fake model of `test/support/fake-llm.ts` scripted so the app has something t
 | something with 浏览器 (with `--browser`) | the background session opens a local login page in the real browser, then asks "要现在登录 X 吗？", so the browser stays in its hands until you answer |
 | 整理上下文 (or `POST /session/new`) | the handoff writer answers with a title and two points with pointers, which the memory page shows and searches |
 
-Two triggers and two notes are seeded at start. With `--browser` it uses the Camoufox and voxl builds named by
+Two triggers and two notes are seeded at start; one trigger has a title and the other does not, so both ways of
+naming a trigger show. With `--browser` it uses the Camoufox and voxl builds named by
 `DEV_CAMOUFOX` and `DEV_VOXL`, which it needs (there are no defaults), on X display 97. With `--app` the daemon
 serves the web build (`nsh package . --target web` writes `app/.nsh/out/cutiepi`), so the app is same-origin and its
 first run asks only for the token. A real model and API
@@ -69,7 +70,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 56 headless tests
+nsh test .                                          # 59 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -77,6 +78,7 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   reconnect with backoff and catch-up after a gap, a message pushed twice, streaming pieces replaced by the final
   message, a sent message settled by its echo, sending over HTTP while disconnected, task events, a refused token,
   the memory search's debounce, the refusal code of 整理上下文.
+- `tests/names.test.tsx`: what triggers and triggered tasks are called, with and without a title.
 - `tests/thread.test.tsx`: where tasks go in the conversation (`data/thread.ts`), and that live events and a reload
   give the same order.
 - `tests/app.test.tsx`: each screen on an in-memory daemon (`tests/fixtures/fakeDaemon.ts`): the conversation, task
@@ -95,6 +97,9 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   (`data/thread.ts`). The card: "回复" focuses the
   composer, "其他做法" offers "停止任务". While a task or the user holds the browser, the browser block shows at the
   end: who holds it, a full-window button, and "接管" / "完成，交还".
+- **Names**: a trigger is shown by its `title`, or by the start of its brief when it has none; a task a trigger
+  started is shown by that trigger's title while the trigger exists (`data/names.ts`). This holds in the sidebar's
+  在留意, on the activity page and in the conversation.
 - **活动**: 正在做 (running tasks, with 停止), 在留意 (triggers with their schedule in words, 立即运行, and 删除 after
   a confirmation), 已完成 (newest first, 20 at a time). A row opens to its detail.
 - **记忆**: a search over earlier conversations (debounced; it takes seconds and says so), 长期笔记, 以前的摘要. A

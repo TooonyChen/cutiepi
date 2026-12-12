@@ -194,8 +194,9 @@ const base = `http://127.0.0.1:${daemon.port}`;
 const auth = { authorization: `Bearer ${token}`, "content-type": "application/json" };
 
 for (const [name, body] of [
-	["osaka-flights", { kind: "cron", schedule: "0 8 * * *", brief: "大阪机票降价：每天查一次上海到大阪 12 月 20 日的机票，比现在低才告诉我。" }],
-	["disk-space", { kind: "cron", schedule: "0 9 * * 1", brief: "磁盘空间：每周一检查一次服务器的磁盘空间，少于 20 GB 就提醒我。" }],
+	// Briefs as a model writes them. One has a title; the other shows the app's fallback.
+	["osaka-flights", { kind: "cron", schedule: "0 8 * * *", title: "大阪机票降价", brief: "每天早上查一次上海到大阪 12 月 20 日的机票价格，比现在低才告诉用户。" }],
+	["disk-space", { kind: "cron", schedule: "0 9 * * 1", brief: "每周一早上检查一次服务器的磁盘空间，少于 20 GB 就提醒用户清理。" }],
 ] as const) {
 	const response = await fetch(`${base}/api/v1/triggers/${name}`, { method: "PUT", headers: auth, body: JSON.stringify(body) });
 	if (!response.ok) console.log(`could not seed trigger ${name}: ${response.status} ${await response.text()}`);
