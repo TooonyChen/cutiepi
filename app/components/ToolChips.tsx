@@ -1,0 +1,232 @@
+// Ported to NSH from Beautiful UI (MIT, (c) 2026 Shane Levine).
+// An agent run as compact rows: tool calls with inline chips, then file-diff
+// chips summarising the edits. Hovering a row swaps its icon for a chevron;
+// every row opens to show what the tool did, and hovering a file chip shows
+// its diff. The original reveals rows on a timer; here the caller passes the
+// steps that have happened.
+
+import { Text, View, createMotion, signal } from "nsh";
+import { Button, Collapsible, HoverCard } from "nsh/base";
+import { fadeIn, fadeUp, popIn } from "../theme/motion";
+import { shadow } from "../theme/tokens";
+import { Icon } from "./Icon";
+import type { GlyphName } from "./icons";
+
+export type ToolKind = "think" | "write" | "run" | "read";
+
+export type ToolDetailLine = { text: string; tone?: "add" };
+
+export type ToolStep = {
+  kind: ToolKind;
+  label: string;
+  chip: string;
+  /** The chip is a file name or a command. */
+  mono?: boolean;
+  /** The detail lines are code. */
+  detailMono?: boolean;
+  detail: ToolDetailLine[];
+};
+
+export type ToolDiff = { file: string; add: number; del: number };
+
+export type ToolDiffLine = { text: string; tone: "add" | "del" | "ctx" };
+
+export type ToolChipsLabels = { header: string; more: string };
+
+export type ToolChipsProps = {
+  steps: ToolStep[];
+  /** File chips under the steps; leave out while the run is in progress. */
+  diffs?: ToolDiff[];
+  /** Lines of each file's diff, shown when its chip is hovered. */
+  diffLines?: Record<string, ToolDiffLine[]>;
+  labels: ToolChipsLabels;
+  defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onToggleRow?: (label: string, open: boolean) => void;
+  onDiffPress?: (file: string) => void;
+  onMorePress?: () => void;
+};
+
+const ICONS: Record<ToolKind, GlyphName> = { think: "sparkle", write: "pencil", run: "terminal", read: "file" };
+
+function StepRow(props: { step: ToolStep; open: boolean; onToggle: () => void }) {
+  const m = createMotion({ enter: fadeUp({ duration: 300 }) });
+  return (
+    <View style={m.style}>
+      <Collapsible
+        open={props.open}
+        reveal
+        content={
+          <View class="mb-1 ml-2 mt-0.5 flex-col gap-0.5 border-l border-line py-0.5 pl-3.5">
+            {props.step.detail.map((line) => (
+              <Text
+                class={`truncate text-[11.5px] leading-[1.6] ${props.step.detailMono ? "font-mono" : ""} ${
+                  line.tone === "add" ? "text-green" : "text-ink-2"
+                }`}
+              >
+                {line.text}
+              </Text>
+            ))}
+          </View>
+        }
+      >
+        <Button
+          onPress={props.onToggle}
+          expanded={props.open}
+          class="group/row -mx-[3px] h-7 min-w-0 flex-row items-center gap-2 rounded-control px-[3px] transition-colors duration-100 hover:bg-hover-2"
+        >
+          <View class="relative size-4 shrink-0 items-center justify-center text-ink-3">
+            <View class={`transition-opacity duration-100 group-hover/row:opacity-0 ${props.open ? "opacity-0" : ""}`}>
+              <Icon glyph={ICONS[props.step.kind]} size={13} />
+            </View>
+            <View
+              class={`absolute transition-opacity duration-150 group-hover/row:opacity-100 ${props.open ? "opacity-100" : "opacity-0"}`}
+            >
+              <Icon glyph="chevronDown" size={12} strokeWidth={2.2} rotate={props.open ? 0 : -90} />
+            </View>
+          </View>
+          <Text class="shrink-0 text-[12.5px] font-medium text-ink">{props.step.label}</Text>
+          <View
+            class={`h-[22px] min-w-0 flex-1 flex-row items-center rounded-chip bg-field px-1.5 ${shadow.hairline} transition-colors duration-100 hover:bg-hover-2`}
+          >
+            <Text class={`truncate text-[11.5px] text-ink-2 ${props.step.mono ? "font-mono" : ""}`}>{props.step.chip}</Text>
+          </View>
+        </Button>
+      </Collapsible>
+    </View>
+  );
+}
+
+function DiffPreview(props: { diff: ToolDiff; lines: ToolDiffLine[] }) {
+  return (
+    <View class="w-72 overflow-hidden">
+      <View class="flex-row items-center justify-between border-b border-line px-2.5 py-1.5">
+        <Text class="min-w-0 truncate font-mono text-[11px] text-ink-2">{props.diff.file}</Text>
+        <Text class="shrink-0 font-mono text-[11px] tabular-nums">
+          <Text class="text-green">{`+${props.diff.add}`}</Text>
+          {props.diff.del > 0 ? <Text class="text-red">{` −${props.diff.del}`}</Text> : null}
+        </Text>
+      </View>
+      <View class="py-1">
+        {props.lines.map((line) => (
+          <View
+            class={`flex-row gap-2 px-2.5 ${
+              line.tone === "add" ? "bg-green-tint text-green" : line.tone === "del" ? "bg-red-tint text-red" : "text-ink-2"
+            }`}
+          >
+            <Text class="w-3 shrink-0 font-mono text-[11px] leading-[19.8px]">
+              {line.tone === "add" ? "+" : line.tone === "del" ? "−" : " "}
+            </Text>
+            <Text class="min-w-0 truncate font-mono text-[11px] leading-[19.8px]">{line.text}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function DiffChip(props: { diff: ToolDiff; index: number; lines: ToolDiffLine[]; onPress: () => void }) {
+  const m = createMotion({ enter: popIn({ duration: 250, delay: props.index * 80 }) });
+  return (
+    <HoverCard
+      openDelay={0}
+      closeDelay={100}
+      placement="bottom"
+      align="start"
+      offset={6}
+      margin={12}
+      popupClass={`rounded-[10px] bg-surface ${shadow.overlay} transition-all duration-150 ease-out-strong`}
+      popupStartingClass="opacity-0 scale-95"
+      popupEndingClass="opacity-0 scale-95"
+      trigger={
+        <Button
+          onPress={props.onPress}
+          accessibilityLabel={`Show diff for ${props.diff.file}`}
+          class={`h-7 max-w-full flex-row items-center gap-2 rounded-chip bg-surface px-2 ${shadow.btn} transition-colors duration-100 hover:bg-hover`}
+          style={m.style}
+        >
+          <Text class="min-w-0 truncate font-mono text-[11.5px] text-ink">{props.diff.file}</Text>
+          <Text class="shrink-0 font-mono text-[11.5px] tabular-nums text-green">{`+${props.diff.add}`}</Text>
+          {props.diff.del > 0 ? (
+            <Text class="shrink-0 font-mono text-[11.5px] tabular-nums text-red">{`−${props.diff.del}`}</Text>
+          ) : null}
+        </Button>
+      }
+    >
+      <DiffPreview diff={props.diff} lines={props.lines} />
+    </HoverCard>
+  );
+}
+
+function More(props: { label: string; delay: number; onPress?: () => void }) {
+  const m = createMotion({ enter: fadeIn({ duration: 300, delay: props.delay }) });
+  return (
+    <Button
+      onPress={() => props.onPress?.()}
+      class="h-7 items-center justify-center rounded-chip px-1.5 text-ink-3 transition-colors duration-100 hover:text-ink-2"
+      style={m.style}
+    >
+      <Text class="font-mono text-[11.5px] hover:underline">{props.label}</Text>
+    </Button>
+  );
+}
+
+export function ToolChips(props: ToolChipsProps) {
+  const open = signal(props.defaultOpen ?? true);
+  const openRows = signal<Record<string, boolean>>({});
+
+  return (
+    <View class="w-full max-w-[320px] pb-1">
+      <Collapsible
+        open={open()}
+        reveal
+        content={
+          <View class="-mx-1 px-1.5 pb-1">
+            <View class="mt-1.5 flex-col gap-1">
+              <Each of={props.steps} key={(s: ToolStep) => s.label}>
+                {(step) => (
+                  <StepRow
+                    step={step()}
+                    open={openRows()[step().label] ?? false}
+                    onToggle={() => {
+                      const label = step().label;
+                      const next = !(openRows()[label] ?? false);
+                      openRows.set({ ...openRows(), [label]: next });
+                      props.onToggleRow?.(label, next);
+                    }}
+                  />
+                )}
+              </Each>
+            </View>
+            {props.diffs && props.diffs.length > 0 ? (
+              <View class="mt-2.5 flex-row flex-wrap gap-1.5 border-t border-line pt-2.5">
+                {props.diffs.map((d, i) => (
+                  <DiffChip
+                    diff={d}
+                    index={i}
+                    lines={props.diffLines?.[d.file] ?? []}
+                    onPress={() => props.onDiffPress?.(d.file)}
+                  />
+                ))}
+                <More label={props.labels.more} delay={(props.diffs?.length ?? 0) * 80} onPress={props.onMorePress} />
+              </View>
+            ) : null}
+          </View>
+        }
+      >
+        <Button
+          onPress={() => {
+            const next = !open();
+            open.set(next);
+            props.onOpenChange?.(next);
+          }}
+          expanded={open()}
+          class="-mx-1.5 flex-row items-center gap-1.5 self-start rounded-control px-1.5 py-1 text-ink-2 transition-colors duration-100 hover:bg-hover-2"
+        >
+          <Icon glyph="chevronDown" size={12} strokeWidth={2.2} rotate={open() ? 0 : -90} />
+          <Text class="text-[12.5px] tabular-nums">{props.labels.header}</Text>
+        </Button>
+      </Collapsible>
+    </View>
+  );
+}

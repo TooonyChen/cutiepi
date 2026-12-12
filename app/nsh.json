@@ -1,0 +1,50 @@
+{
+  "name": "cutiepi-ui",
+  "id": "dev.cutiepi.ui",
+  "version": "0.1.0",
+  "build": 1,
+  "entry": "Gallery.tsx",
+  "theme": "theme/theme.json",
+  "tailwind": {
+    "radius": {
+      "chip": 6,
+      "control": 8,
+      "card": 10,
+      "window": 14
+    },
+    "shadow": {
+      "hairline": "0 0 0 1px oklch(0.946 0.003 264.542)",
+      "hairline-dark": "0 0 0 1px oklch(0.308 0.006 258.354)",
+      "btn": "0 0 0 1px oklch(0.912 0.005 258.326), 0 0 4px 0 rgba(0, 0, 0, 0.04)",
+      "btn-dark": "0 0 0 1px oklch(1 0 0 / 0.1), 0 1px 2px oklch(0 0 0 / 0.3)",
+      "card": "0 0 0 1px oklch(0.946 0.003 264.542), 0 18px 47px 0 rgba(0, 0, 0, 0.03), 0 7.5px 19px 0 rgba(0, 0, 0, 0.02), 0 4px 10.5px 0 rgba(0, 0, 0, 0.02), 0 2.3px 5.8px 0 rgba(0, 0, 0, 0.01), 0 1.2px 3.1px 0 rgba(0, 0, 0, 0.01), 0 0.5px 1.3px 0 rgba(0, 0, 0, 0.01)",
+      "card-dark": "0 0 0 1px oklch(1 0 0 / 0.11), 0 1px 2px oklch(0 0 0 / 0.2), 0 2px 6px oklch(0 0 0 / 0.2)",
+      "raised": "0 0 0 1px oklch(0.946 0.003 264.542), 0 17.54px 23.39px 0 rgba(0, 0, 0, 0.04), 0 9.4px 12.5px 0 rgba(0, 0, 0, 0.03), 0 5.25px 7px 0 rgba(0, 0, 0, 0.02), 0 2.79px 3.72px -2px rgba(0, 0, 0, 0.01), 0 1.16px 1.5px 0 rgba(0, 0, 0, 0.01)",
+      "raised-dark": "0 0 0 1px oklch(1 0 0 / 0.13), 0 2px 10px oklch(0 0 0 / 0.22)",
+      "overlay": "0 0 0 1px oklch(0.946 0.003 264.542), 0 25px 50px 0 rgba(0, 0, 0, 0.05), 0 12px 24px 0 rgba(0, 0, 0, 0.04), 0 6px 12px 0 rgba(0, 0, 0, 0.03), 0 3px 6px 0 rgba(0, 0, 0, 0.02), 0 1.5px 3px 0 rgba(0, 0, 0, 0.02)",
+      "overlay-dark": "0 0 0 1px oklch(1 0 0 / 0.15), 0 8px 28px oklch(0 0 0 / 0.34)",
+      "inset-field": "inset 0 1px 2px oklch(0 0 0 / 0.12)",
+      "inset-field-dark": "inset 0 1px 2px oklch(0 0 0 / 0.4)"
+    },
+    "ease": {
+      "out-strong": [
+        0.23,
+        1,
+        0.32,
+        1
+      ],
+      "in-out-strong": [
+        0.77,
+        0,
+        0.175,
+        1
+      ],
+      "link": [
+        0.16,
+        1,
+        0.3,
+        1
+      ]
+    }
+  }
+}
