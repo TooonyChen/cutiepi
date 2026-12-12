@@ -2,6 +2,7 @@
 
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { parseQuietHours } from "./outbox.ts";
 
 export interface ModelConfig {
 	/** Base URL of an OpenAI-compatible endpoint, including the /v1 suffix if it has one. */
@@ -25,6 +26,15 @@ export interface Config {
 	workspaceDir: string;
 	/** The embedding model zg uses for history search. One of its local models. */
 	searchModel: string;
+	/** Local hours in which messages nobody asked for are held back, as "23:00-08:00", or "off". */
+	quietHours: string;
+	/** Telegram as a user channel. Absent when no bot token is configured. */
+	telegram?: {
+		token: string;
+		/** The one chat that is served. Without it the bot serves nobody and logs who wrote. */
+		chatId?: number;
+		apiRoot?: string;
+	};
 	limits: {
 		/** Background sessions that may run at the same time. */
 		maxLiveSessions: number;
@@ -78,6 +88,28 @@ function searchModel(env: Record<string, string | undefined>): string {
 	return value;
 }
 
+function quietHours(env: Record<string, string | undefined>): string {
+	const value = env.CUTIEPI_QUIET_HOURS?.trim() || "23:00-08:00";
+	try {
+		parseQuietHours(value);
+	} catch (error) {
+		throw new ConfigError(`CUTIEPI_QUIET_HOURS: ${error instanceof Error ? error.message : String(error)}`);
+	}
+	return value;
+}
+
+function telegram(env: Record<string, string | undefined>): Pick<Config, "telegram"> {
+	const token = env.TELEGRAM_BOT_TOKEN?.trim();
+	if (!token) return {};
+	const rawChat = env.CUTIEPI_TELEGRAM_CHAT_ID?.trim();
+	const chatId = rawChat ? Number(rawChat) : undefined;
+	if (chatId !== undefined && !Number.isSafeInteger(chatId)) {
+		throw new ConfigError(`CUTIEPI_TELEGRAM_CHAT_ID must be a number, got "${rawChat}".`);
+	}
+	const apiRoot = env.CUTIEPI_TELEGRAM_API_ROOT?.trim();
+	return { telegram: { token, ...(chatId !== undefined ? { chatId } : {}), ...(apiRoot ? { apiRoot } : {}) } };
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
 	const dataDir = resolve(env.CUTIEPI_DATA_DIR?.trim() || join(homedir(), ".cutiepi"));
 	const contextWindow = integer(env, "CUTIEPI_CONTEXT_WINDOW", 128_000);
@@ -101,6 +133,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 			taskTokenBudget: integer(env, "CUTIEPI_TASK_TOKEN_BUDGET", 2_000_000),
 		},
 		searchModel: searchModel(env),
+		quietHours: quietHours(env),
+		...telegram(env),
 		rotation: {
 			atTokens: integer(env, "CUTIEPI_ROTATE_AT_TOKENS", Math.round(contextWindow * 0.6)),
 			quietMs: integer(env, "CUTIEPI_ROTATE_QUIET_S", 120) * 1000,
@@ -128,6 +162,10 @@ export function dataPaths(dataDir: string) {
 		notesDir: join(dataDir, "notes"),
 		/** One handoff document per finished front session. */
 		handoffsDir: join(dataDir, "handoffs"),
+		/** Triggers and their webhook secrets. */
+		triggersFile: join(dataDir, "triggers.json"),
+		/** Messages to the user that are waiting, and a day of what was sent, for duplicate checks. */
+		outboxFile: join(dataDir, "outbox.json"),
 		/** Search index over handoffs and transcripts. Derived, can be deleted and is rebuilt. */
 		searchDir: join(dataDir, "search"),
 		/** Full results of delegated tasks, one file per task. */

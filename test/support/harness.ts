@@ -19,6 +19,7 @@ export function testConfig(
 		logRequests: true,
 		workspaceDir: `${dataDir}/workspace`,
 		searchModel: "local/multilingual-e5-small",
+		quietHours: "off",
 		limits: { maxLiveSessions: 4, taskTimeoutMs: 30_000, askTimeoutMs: 30_000, taskTokenBudget: 1_000_000, ...limits },
 		// Automatic rotation is off in tests unless a test turns it on.
 		rotation: { atTokens: 60_000, quietMs: 0, idleMs: 3_600_000, nightlyHour: -1, checkIntervalMs: 0, recentTurns: 12, ...rotation },

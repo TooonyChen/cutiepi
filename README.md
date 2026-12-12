@@ -6,7 +6,7 @@ Design rules are in [AGENTS.md](AGENTS.md), the build order is in [PLAN.md](PLAN
 
 ## Status
 
-M0 to M3 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools: it delegates work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Triggers and proactive messages are M4.
+M0 to M4 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools: it delegates work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. Evals are M5.
 
 Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. This is a decision, the same as the default local backend of Hermes Agent, and no separate sandbox for background sessions is planned.
 
@@ -33,7 +33,36 @@ bun run chat
 
 Stop the daemon, start it again, and the conversation continues where it left off.
 
-In the chat client, `/tasks` lists background tasks, `/kill <id>` stops one, and `/new` starts a new conversation now: the current one is summarised into a handoff and stays searchable. None of them goes through a model.
+In the chat client, `/tasks` lists background tasks, `/kill <id>` stops one, and `/new` starts a new conversation now: the current one is summarised into a handoff and stays searchable. `/triggers` lists scheduled work and `/fire <name>` runs a trigger now. None of them goes through a model.
+
+### Telegram
+
+To reach the assistant from your phone, and to get its messages while no terminal is open:
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and put its token in `.env` as `TELEGRAM_BOT_TOKEN`.
+2. Start the daemon and write anything to your bot. The daemon answers nobody yet and logs `ignored a message from chat <number>`.
+3. Put that number in `.env` as `CUTIEPI_TELEGRAM_CHAT_ID` and restart.
+
+Only that one chat is served. The bot uses long polling, so the machine needs no public address. The same commands work there: `/tasks`, `/triggers`, `/new`, `/kill <id>`, `/fire <name>`.
+
+For messages to arrive while your laptop is closed, the daemon has to run on a machine that stays on.
+
+## Triggers and proactive messages
+
+A trigger starts background work without you asking in that moment. Each firing gets a fresh background session with the trigger's brief and your notes. Its result goes to the front session, which either writes you one message or decides it is not worth one.
+
+- Ask for it in conversation: "check my inbox every morning at 9", "remind me at 5 to call Ana". The front session sets up a schedule (a five-field cron pattern in local time) or a one-off.
+- Webhooks are set up in `triggers.json` in the data directory, so that their secret never passes through a model. Add `{"name": "deploy-hook", "kind": "webhook", "brief": "Look at the deploy that just finished."}` to the `triggers` list and restart. The daemon adds a `secret`. Call it with `POST /hooks/deploy-hook` and `Authorization: Bearer <secret>` (or `?token=<secret>`). The request body is handed to the background session as data. The daemon listens on localhost only, so a caller on another machine needs a tunnel or reverse proxy that you set up.
+
+What keeps this from becoming noise:
+
+- One firing at a time per trigger. A firing that arrives while the last one is still running is dropped, and a webhook is also dropped when it fires less than 5 minutes after the last one (`minIntervalS` in the file).
+- The front session answers `[silent]` when a result holds nothing you need to know, and nothing is sent.
+- The outbox drops a message that repeats one from the last 24 hours word for word, and a second message about the same firing.
+- During quiet hours (`CUTIEPI_QUIET_HOURS`, 23:00 to 08:00 local time by default) such messages are held until the morning, and only the newest one per trigger is kept. A reply to something you just said, and the result of a task you asked for, are never held.
+- A message that no channel could take waits on disk and is handed over when a chat client connects or Telegram is reachable again.
+
+Schedules run on local time (set `TZ` to change it). Firings that fall in a time when the daemon is down are not made up for, except a one-off, which fires at the next start.
 
 ## Where things live
 
@@ -46,6 +75,8 @@ Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DAT
 | `ledger.json` | Every delegated task: requester, assignee, status, brief, questions, token spend |
 | `results/` | Full result of each task. Only a summary is sent to the requester |
 | `notes/` | Durable notes (`notes.md`), their version, and every earlier version under `history/` |
+| `triggers.json` | Schedules and webhooks, with the webhook secrets. Readable by you only |
+| `outbox.json` | Messages waiting for a channel, and a day of what was sent, for duplicate checks |
 | `handoffs/` | One handoff per finished front session. Each bullet points at the raw messages behind it |
 | `search/` | Markdown views of handoffs and transcripts, and zg's index over them. Derived: delete it and it is rebuilt |
 | `workspace/` | Working directory of background sessions (override with `CUTIEPI_WORKSPACE_DIR`) |

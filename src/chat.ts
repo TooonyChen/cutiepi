@@ -1,15 +1,17 @@
 // Minimal terminal client for the user channel. Run: bun run chat
-// Besides plain messages it understands three commands, which the daemon
+// Besides plain messages it understands a few commands, which the daemon
 // handles itself and never passes to a model:
 //   /tasks        list background tasks
 //   /kill <id>    stop a running background task
 //   /new          start a new conversation now (earlier ones stay searchable)
+//   /triggers     list scheduled work and webhooks
+//   /fire <name>  run a trigger now
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import type { ClientMessage, ServerMessage } from "./channel.ts";
+import { parseUserLine, renderServerMessage, type ServerMessage } from "./channel.ts";
 import { dataPaths } from "./config.ts";
 
 const dataDir = resolve(process.env.CUTIEPI_DATA_DIR?.trim() || join(homedir(), ".cutiepi"));
@@ -30,16 +32,8 @@ let streaming = false;
 let pending: string[] | undefined = [];
 
 function sendLine(text: string): void {
-	const kill = text.match(/^\/kill\s+(\S+)$/);
-	const message: ClientMessage =
-		text === "/tasks"
-			? { type: "list_tasks" }
-			: text === "/new"
-				? { type: "new_session" }
-			: kill?.[1]
-				? { type: "cancel_task", taskId: kill[1] }
-				: { type: "user_message", text };
-	ws.send(JSON.stringify(message));
+	const message = parseUserLine(text);
+	if (message) ws.send(JSON.stringify(message));
 }
 
 ws.addEventListener("message", (event) => {
@@ -63,15 +57,9 @@ ws.addEventListener("message", (event) => {
 			rl.prompt();
 			break;
 		case "tasks":
-			if (message.tasks.length === 0) console.log("\nno tasks yet");
-			for (const task of message.tasks) {
-				const failure = task.failure ? ` (${task.failure})` : "";
-				console.log(`\n${task.id} [${task.status}]${failure} ${task.tokens} tokens: ${task.brief.slice(0, 100).replace(/\s+/g, " ")}`);
-			}
-			rl.prompt();
-			break;
+		case "triggers":
 		case "notice":
-			console.log(`\n${message.text}`);
+			console.log(`\n${renderServerMessage(message)}`);
 			rl.prompt();
 			break;
 		case "error":

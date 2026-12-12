@@ -89,7 +89,8 @@ export class Supervisor implements PeerOps {
 
 	// ---------- operations behind the peer tools ----------
 
-	async delegate(callerId: string, brief: string): Promise<{ taskId: string }> {
+	/** `origin` names the trigger that started the task, when it was not the caller's own idea. */
+	async delegate(callerId: string, brief: string, origin?: string): Promise<{ taskId: string }> {
 		const { ledger, bus, limits } = this.deps;
 		if (this.stopped) throw new Error("The assistant is shutting down. No new tasks can be started.");
 		if (!brief.trim()) throw new Error("The brief is empty.");
@@ -117,6 +118,7 @@ export class Supervisor implements PeerOps {
 				brief,
 				resultPath,
 				...(peer.session.sessionFile ? { transcript: peer.session.sessionFile } : {}),
+				...(origin ? { origin } : {}),
 			});
 
 			const worker: Worker = {
@@ -281,6 +283,7 @@ export class Supervisor implements PeerOps {
 			status: outcome.status,
 			summary,
 			resultPath: task.resultPath,
+			...(task.origin ? { trigger: task.origin } : {}),
 		});
 		return true;
 	}

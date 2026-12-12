@@ -13,6 +13,8 @@ export type PeerMessage =
 			status: "done" | "failed";
 			summary: string;
 			resultPath: string;
+			/** Set when the task was started by a trigger and not by the receiver. */
+			trigger?: string;
 	  };
 
 export interface DeliveryOptions {
@@ -75,7 +77,13 @@ export function renderPeerMessage(message: PeerMessage): string {
 					? `${message.summary.slice(0, MAX_SUMMARY_CHARS)}\n[summary cut here; the full result is in the file below]`
 					: message.summary;
 			return peerEnvelope(
-				{ type: "result", task: message.taskId, status: message.status, from: message.from },
+				{
+					type: "result",
+					task: message.taskId,
+					status: message.status,
+					from: message.from,
+					...(message.trigger ? { trigger: message.trigger } : {}),
+				},
 				`${summary}\n\nFull result file: ${message.resultPath}`,
 			);
 		}
@@ -84,6 +92,13 @@ export function renderPeerMessage(message: PeerMessage): string {
 
 export class Bus {
 	private readonly endpoints = new Map<string, Endpoint>();
+	private readonly observers = new Set<(message: PeerMessage, options: DeliveryOptions) => void>();
+
+	/** Calls `observer` for every message that reaches an endpoint, before the endpoint gets it. */
+	observe(observer: (message: PeerMessage, options: DeliveryOptions) => void): () => void {
+		this.observers.add(observer);
+		return () => this.observers.delete(observer);
+	}
 
 	/** Returns a function that removes the endpoint again. */
 	register(sessionId: string, endpoint: Endpoint): () => void {
@@ -97,6 +112,7 @@ export class Bus {
 	send(message: PeerMessage, options: DeliveryOptions = { wake: true }): boolean {
 		const endpoint = this.endpoints.get(message.to);
 		if (!endpoint) return false;
+		for (const observer of this.observers) observer(message, options);
 		endpoint.deliver(message, renderPeerMessage(message), options);
 		return true;
 	}

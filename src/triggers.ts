@@ -1,0 +1,262 @@
+// Triggers: what starts background work without the user asking in that moment.
+// A cron pattern, one moment in time, or an HTTP POST. The schedule itself is
+// kept by croner. No Pi imports here.
+
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { Cron } from "croner";
+
+export type TriggerKind = "cron" | "at" | "webhook";
+
+export interface Trigger {
+	name: string;
+	kind: TriggerKind;
+	/** cron: a five-field cron pattern in local time. at: a local date and time such as 2026-12-13T09:00. */
+	schedule?: string;
+	/** What the background session is asked to do on every firing. */
+	brief: string;
+	/** A firing closer than this to the last one that started work is dropped. */
+	minIntervalS: number;
+	/** webhook only: the caller has to present this. */
+	secret?: string;
+	createdAt: string;
+	lastFiredAt?: string;
+	/** Firings that started work, and firings that were dropped. */
+	fired: number;
+	dropped: number;
+}
+
+export interface TriggerInput {
+	name: string;
+	kind: TriggerKind;
+	schedule?: string;
+	brief: string;
+	minIntervalS?: number;
+}
+
+export class TriggerError extends Error {}
+
+/**
+ * A schedule spaces its own firings, so only a webhook gets a minimum distance by
+ * default: whoever calls it decides how often, and that may be far too often.
+ */
+export const WEBHOOK_MIN_INTERVAL_S = 300;
+const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+/** Triggers on disk. The file holds webhook secrets, so only the owner can read it. */
+export class TriggerStore {
+	private triggers: Trigger[] = [];
+
+	constructor(private readonly file: string) {
+		if (existsSync(file)) {
+			const parsed = JSON.parse(readFileSync(file, "utf8")) as { triggers?: Partial<Trigger>[] };
+			let completed = false;
+			for (const raw of parsed.triggers ?? []) {
+				if (!raw.name || !raw.kind || !raw.brief) continue;
+				// A webhook written into the file by hand gets its secret here.
+				if (raw.kind === "webhook" && !raw.secret) completed = true;
+				this.triggers.push({
+					name: raw.name,
+					kind: raw.kind,
+					...(raw.schedule ? { schedule: raw.schedule } : {}),
+					brief: raw.brief,
+					minIntervalS: raw.minIntervalS ?? (raw.kind === "webhook" ? WEBHOOK_MIN_INTERVAL_S : 0),
+					...(raw.kind === "webhook" ? { secret: raw.secret ?? randomBytes(24).toString("hex") } : {}),
+					createdAt: raw.createdAt ?? new Date().toISOString(),
+					...(raw.lastFiredAt ? { lastFiredAt: raw.lastFiredAt } : {}),
+					fired: raw.fired ?? 0,
+					dropped: raw.dropped ?? 0,
+				});
+			}
+			if (completed) this.save();
+		}
+	}
+
+	list(): Trigger[] {
+		return this.triggers.map((trigger) => ({ ...trigger }));
+	}
+
+	get(name: string): Trigger | undefined {
+		const found = this.triggers.find((trigger) => trigger.name === name);
+		return found ? { ...found } : undefined;
+	}
+
+	put(trigger: Trigger): void {
+		this.triggers = [...this.triggers.filter((other) => other.name !== trigger.name), { ...trigger }];
+		this.save();
+	}
+
+	remove(name: string): boolean {
+		const before = this.triggers.length;
+		this.triggers = this.triggers.filter((trigger) => trigger.name !== name);
+		if (this.triggers.length === before) return false;
+		this.save();
+		return true;
+	}
+
+	private save(): void {
+		const temporary = `${this.file}.tmp`;
+		writeFileSync(temporary, `${JSON.stringify({ triggers: this.triggers }, null, 2)}\n`, { mode: 0o600 });
+		chmodSync(temporary, 0o600);
+		renameSync(temporary, this.file);
+	}
+}
+
+export type FiringDecision = "fire" | "still running" | "too soon";
+
+/**
+ * Whether a firing starts work. One firing at a time per trigger, and a minimum
+ * distance between two, so a trigger that fires ten times in a row starts one task.
+ */
+export function firingDecision(trigger: Pick<Trigger, "lastFiredAt" | "minIntervalS">, now: Date, running: boolean): FiringDecision {
+	if (running) return "still running";
+	if (trigger.lastFiredAt && now.getTime() - new Date(trigger.lastFiredAt).getTime() < trigger.minIntervalS * 1000) return "too soon";
+	return "fire";
+}
+
+export type FireOutcome = "started" | "unknown trigger" | `dropped: ${string}`;
+
+export interface TriggerRunnerDeps {
+	store: TriggerStore;
+	/** Starts the background work of one firing. Rejects when it could not be started. */
+	start(trigger: Trigger, payload: string | undefined): Promise<void>;
+	/** Whether work started by this trigger is still going on. */
+	isRunning(name: string): boolean;
+	now?: () => Date;
+	log?: (line: string) => void;
+}
+
+export class TriggerRunner {
+	private readonly jobs = new Map<string, Cron>();
+	private readonly now: () => Date;
+	private stopped = false;
+
+	constructor(private readonly deps: TriggerRunnerDeps) {
+		this.now = deps.now ?? (() => new Date());
+		for (const trigger of deps.store.list()) this.schedule(trigger, true);
+	}
+
+	list(): Trigger[] {
+		return this.deps.store.list();
+	}
+
+	/** Creates a trigger, or replaces the one with the same name. */
+	set(input: TriggerInput): Trigger {
+		if (!NAME.test(input.name)) throw new TriggerError("The name must be 1 to 40 lowercase letters, digits or hyphens.");
+		if (!input.brief.trim()) throw new TriggerError("The brief is empty.");
+		const minIntervalS = input.minIntervalS ?? (input.kind === "webhook" ? WEBHOOK_MIN_INTERVAL_S : 0);
+		if (!Number.isFinite(minIntervalS) || minIntervalS < 0) throw new TriggerError("The minimum interval must be zero or more.");
+
+		const schedule = input.schedule?.trim();
+		if (input.kind === "cron") {
+			if (!schedule || schedule.split(/\s+/).length !== 5) {
+				throw new TriggerError('A cron trigger needs a five-field pattern: minute hour day month weekday, for example "0 9 * * *".');
+			}
+			try {
+				new Cron(schedule, { paused: true }).stop();
+			} catch (error) {
+				throw new TriggerError(`The cron pattern is not valid: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		} else if (input.kind === "at") {
+			const when = schedule ? new Date(schedule) : undefined;
+			if (!when || Number.isNaN(when.getTime())) throw new TriggerError("A one-off trigger needs a date and time such as 2026-12-13T09:00.");
+			if (when.getTime() <= this.now().getTime()) {
+				throw new TriggerError(`That time is in the past. It is now ${localTime(this.now())}.`);
+			}
+		}
+
+		const existing = this.deps.store.get(input.name);
+		const trigger: Trigger = {
+			name: input.name,
+			kind: input.kind,
+			...(input.kind !== "webhook" && schedule ? { schedule } : {}),
+			brief: input.brief.trim(),
+			minIntervalS,
+			...(input.kind === "webhook" ? { secret: existing?.secret ?? randomBytes(24).toString("hex") } : {}),
+			createdAt: existing?.createdAt ?? this.now().toISOString(),
+			fired: existing?.fired ?? 0,
+			dropped: existing?.dropped ?? 0,
+		};
+		this.deps.store.put(trigger);
+		this.schedule(trigger, false);
+		return trigger;
+	}
+
+	remove(name: string): boolean {
+		this.jobs.get(name)?.stop();
+		this.jobs.delete(name);
+		return this.deps.store.remove(name);
+	}
+
+	/** One firing: from the schedule, from a webhook, or by hand. */
+	async fire(name: string, payload?: string): Promise<FireOutcome> {
+		const trigger = this.deps.store.get(name);
+		if (!trigger || this.stopped) return "unknown trigger";
+		const decision = firingDecision(trigger, this.now(), this.deps.isRunning(name));
+		if (decision !== "fire") {
+			this.deps.store.put({ ...trigger, dropped: trigger.dropped + 1 });
+			return `dropped: ${decision}`;
+		}
+		// Recorded before the work starts, so firings that arrive while it starts are dropped too.
+		this.deps.store.put({ ...trigger, lastFiredAt: this.now().toISOString(), fired: trigger.fired + 1 });
+		try {
+			await this.deps.start(trigger, payload);
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			this.deps.log?.(`trigger ${name} could not start its task: ${reason}`);
+			return `dropped: ${reason}`;
+		} finally {
+			// A one-off has done its job, whether or not the work could be started.
+			if (trigger.kind === "at") this.remove(name);
+		}
+		return "started";
+	}
+
+	/** A webhook firing. The same answer for a wrong name and a wrong secret. */
+	async fireWebhook(name: string, secret: string, payload: string): Promise<FireOutcome | "refused"> {
+		const trigger = this.deps.store.get(name);
+		if (!trigger || trigger.kind !== "webhook" || !trigger.secret || !sameSecret(trigger.secret, secret)) return "refused";
+		return this.fire(name, payload);
+	}
+
+	stop(): void {
+		this.stopped = true;
+		for (const job of this.jobs.values()) job.stop();
+		this.jobs.clear();
+	}
+
+	private schedule(trigger: Trigger, atStartup: boolean): void {
+		this.jobs.get(trigger.name)?.stop();
+		this.jobs.delete(trigger.name);
+		if (trigger.kind === "webhook" || !trigger.schedule) return;
+		const run = () => {
+			this.fire(trigger.name).catch((error: unknown) => this.deps.log?.(`trigger ${trigger.name} failed: ${String(error)}`));
+		};
+		if (trigger.kind === "at") {
+			const when = new Date(trigger.schedule);
+			if (when.getTime() <= this.now().getTime()) {
+				// The moment passed while the daemon was down. A reminder that is late beats one that never comes.
+				if (atStartup) setTimeout(run, 0);
+				return;
+			}
+			this.jobs.set(trigger.name, new Cron(when, { unref: true }, run));
+			return;
+		}
+		this.jobs.set(trigger.name, new Cron(trigger.schedule, { unref: true }, run));
+	}
+}
+
+function sameSecret(expected: string, given: string): boolean {
+	// Length is not a secret here: every secret this module creates has the same length.
+	if (expected.length !== given.length) return false;
+	let difference = 0;
+	for (let i = 0; i < expected.length; i++) difference |= expected.charCodeAt(i) ^ given.charCodeAt(i);
+	return difference === 0;
+}
+
+/** Local date and time as "2026-12-13T09:05 (Saturday)", for a model to read. */
+export function localTime(date: Date): string {
+	const pad = (value: number) => String(value).padStart(2, "0");
+	const day = date.toLocaleDateString("en-US", { weekday: "long" });
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())} (${day})`;
+}

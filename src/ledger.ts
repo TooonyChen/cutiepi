@@ -29,6 +29,8 @@ export interface Task {
 	summary?: string;
 	/** Why the task failed. */
 	failure?: string;
+	/** Name of the trigger that started the task. Absent when a session delegated it. */
+	origin?: string;
 	createdAt: string;
 	updatedAt: string;
 	finishedAt?: string;
@@ -62,7 +64,7 @@ export class Ledger {
 		return id;
 	}
 
-	createTask(input: Pick<Task, "id" | "requester" | "assignee" | "brief" | "resultPath"> & { transcript?: string }): Task {
+	createTask(input: Pick<Task, "id" | "requester" | "assignee" | "brief" | "resultPath"> & { transcript?: string; origin?: string }): Task {
 		if (this.get(input.id)) throw new Error(`task ${input.id} already exists`);
 		const time = this.now().toISOString();
 		const task: Task = {

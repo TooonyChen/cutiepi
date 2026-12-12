@@ -245,3 +245,11 @@ The hand-written BM25 was replaced by zg 0.3.1 (zvec-grep). What was found while
 - Model choice, on a small mixed Chinese and English history: `local/multilingual-e5-small` found "drinks I bought" (tea order) and "家里人的生日" where the default `local/bekko-256-int8` did not. It still missed some paraphrases. A query takes about 1 s in BM25 mode and about 2.5 s in hybrid mode on this machine.
 - Bun does not run zg's postinstall unless the package is listed under `trustedDependencies`. Without it the binary is missing. The script was read: for a local install it only copies the native binary into place.
 - Pi's `parseSessionEntries` now reads the session files. It skips a torn last line, which was checked.
+
+## Facts added while building M4
+
+- The front session's words are routed by what started its run. The bus tells the daemon what reached the front session (`Bus.observe`): a result that carries a trigger name makes the run proactive, anything else (a user message, a question, the result of a task the user asked for) makes it urgent. `agent_settled` closes the run, and the text collected in a proactive run goes to the outbox as one message.
+- A model cannot return an empty reply on purpose, so the front session writes exactly `[silent]` when a triggered result is not worth a message, and the daemon drops that text.
+- croner 11.1.0 takes a `Date` for a one-off and a five-field pattern for a schedule, both in local time. Six-field patterns (seconds) are refused by our own check.
+- grammY 1.48.0 runs on Bun and accepts another API root (`client.apiRoot`), which is how the tests replace Telegram with a local stand-in. The bot token is part of the request path, so it has to be in the daemon's environment. It cannot be injected by a proxy.
+- A trigger firing while the front session is being rotated waits for the rotation, and a rotation does not start while a firing is creating its task. Otherwise the result would be addressed to a session that no longer exists.

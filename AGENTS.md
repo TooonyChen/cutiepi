@@ -64,7 +64,7 @@ Timeouts, token budgets, and the cap on live sessions are enforced by runtime co
 
 ### Front session stays thin
 
-The front session has no `bash`, `read`, `edit`, or `write` tools. Its tools are: `delegate`, `reply`, notes read and write, ledger read, history search. It uses a custom system prompt. Background sessions keep Pi's default coding prompt and tools.
+The front session has no `bash`, `read`, `edit`, or `write` tools. Its tools are: `delegate`, `reply`, notes read and write, ledger read, history search, and setting, listing and removing triggers. It uses a custom system prompt. Background sessions keep Pi's default coding prompt and tools.
 
 Create the front session with `noContextFiles: true` and an explicit tool selection. Without them Pi injects the `AGENTS.md` of the daemon's working directory and enables the four file and shell tools. Pi appends `<model>` and `<cwd>` sections to a custom prompt; that is accepted. Background sessions keep context files, since those describe the project they work in.
 

@@ -34,7 +34,10 @@ export function startWsChannel(
 	const server = Bun.serve({
 		hostname: options.host,
 		port: options.port,
-		fetch(req, srv) {
+		async fetch(req, srv) {
+			// Webhooks carry their own secret and are not WebSocket clients.
+			const handled = await handlers.onHttp?.(req, new URL(req.url));
+			if (handled) return handled;
 			// Browsers always send Origin on a WebSocket handshake. No browser client exists yet,
 			// so refusing it keeps arbitrary web pages from reaching a daemon on localhost.
 			if (req.headers.get("origin")) return new Response("forbidden", { status: 403 });
@@ -48,6 +51,7 @@ export function startWsChannel(
 			open(ws) {
 				clients.add(ws);
 				ws.send(JSON.stringify(handlers.greeting()));
+				handlers.onConnect?.();
 			},
 			message(ws, raw) {
 				const message = parseClientMessage(typeof raw === "string" ? raw : raw.toString("utf8"));
@@ -69,6 +73,7 @@ export function startWsChannel(
 			const data = JSON.stringify(message);
 			for (const ws of clients) ws.send(data);
 		},
+		clients: () => clients.size,
 		stop: () => server.stop(true),
 	};
 }
