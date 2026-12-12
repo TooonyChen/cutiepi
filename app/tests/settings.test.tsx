@@ -109,11 +109,13 @@ test("连接: state, what the daemon says, the token never shown, saving and 断
   expect(app.texts()).toContain("已开启");
   // The saved token is never in the tree, not even masked in a field.
   expect(JSON.stringify(app.accessibility())).not.toContain("secret");
+  expect(app.value("label:令牌")).toBe("");
   await app.clear("label:地址");
   await app.type("label:地址", "http://10.0.0.2:4717");
   await app.press("id:settings-connection-save");
   await app.waitUntil(() => calls(app).includes("save http://10.0.0.2:4717"));
   expect(JSON.stringify(app.accessibility())).not.toContain("secret");
+  expect(app.value("label:令牌")).toBe("");
   app.onDialog(() => "断开连接");
   await app.press("id:settings-disconnect");
   await app.waitUntil(() => calls(app).includes("forget"));
