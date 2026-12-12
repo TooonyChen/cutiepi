@@ -12,9 +12,11 @@ through the client API described in `../docs/api.md` and nothing else. What chan
 |---|---|
 | `nsh.json` | App manifest: name `cutiepi`, entry `App.tsx`, theme file, Tailwind extensions. No `capabilities`, so the app may reach the address the user types (a declared list could not know it) |
 | `App.tsx` | The entry: first-run screen, or the main screen once a connection is saved |
-| `strings.ts` | Every word the app shows (Chinese), in one place |
-| `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `format.ts` (dates, schedules, durations in words), `types.ts` |
-| `screens/` | `Main` (shell, sidebar, header status, 更多 menu), `ChatPage`, `BrowserBlock`, `ActivityPage`, `MemoryPage`, `ConnectForm` |
+| `strings.ts`, `locales/app.yml` | Every word the app shows, in Chinese and English: the text is in `locales/app.yml` (nsh/i18n's format) and `strings.ts` reads it with `t()`; screens only use `strings.ts` |
+| `locales/ui.yml` | shadcn-nsh's own words (close, more, ...), trimmed to Chinese and English |
+| `nsh-ui.json`, `lib/ui/`, `components/ui/`, `themes/` | shadcn-nsh 0.19.0, copied in (see `PORTING.md`) |
+| `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations in words), `types.ts` |
+| `screens/` | `Main` (shell, sidebar, header status, 更多 menu), `AccountMenu`, `ChatPage`, `BrowserBlock`, `ActivityPage`, `MemoryPage`, `ConnectForm`, `settings/` (the settings window and its sections) |
 | `components/` | The kit: one component per file, plus `icons.ts` |
 | `theme/` | Design tokens, fonts, motion |
 | `Gallery.tsx`, `gallery/data.ts` | The component gallery, a second entry |
@@ -70,7 +72,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 59 headless tests
+nsh test .                                          # 68 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -79,6 +81,10 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   message, a sent message settled by its echo, sending over HTTP while disconnected, task events, a refused token,
   the memory search's debounce, the refusal code of 整理上下文.
 - `tests/names.test.tsx`: what triggers and triggered tasks are called, with and without a title.
+- `tests/settings.test.tsx`: the account row, its menu (设置, Ctrl+, and 断开连接 asking first), the name, language
+  and appearance kept across a restart, the connection section (the token never in a field or the tree), and the
+  window on a phone. The app tests pin the system language to Chinese (`locale: "zh-CN"`); `tests/format.test.tsx`
+  also checks the English dates and schedules.
 - `tests/thread.test.tsx`: where tasks go in the conversation (`data/thread.ts`), and that live events and a reload
   give the same order.
 - `tests/app.test.tsx`: each screen on an in-memory daemon (`tests/fixtures/fakeDaemon.ts`): the conversation, task
@@ -107,9 +113,19 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
 - **Composer**: the field and the send button on one row. The daemon has no attachments, dictation or model
   choice, so the app shows none of them.
 - **Header**: "cutiepi", a status (the first that applies: 已断开，正在重连 / 你在操作浏览器 / 正在用浏览器 /
-  N 件事在等你 / 正在回复 / 空闲) and 更多 (整理上下文 after a confirmation, 连接设置). When the daemon refuses
+  N 件事在等你 / 正在回复 / 空闲) and 更多 (整理上下文 after a confirmation, 设置). When the daemon refuses
   整理上下文, the app says why in its own words, by the refusal's `code`.
 - On a narrow window (below 1024pt) there is no window chrome; the menu button opens the sidebar as a drawer.
+- **Account row** (sidebar footer): an avatar with the name's first character, the name (set in 设置, 我 / Me by
+  default) and the daemon's host, or 未连接. It opens a menu above it: the address, 设置 (Ctrl+, or ⌘, where there
+  is a keyboard; the shortcut works) and 断开连接, which asks once, then forgets the address and token and goes back
+  to the connect screen. Collapsed, the row is the avatar alone.
+- **设置** (a window; full screen with a list of sections first on a phone): 通用 (name, language 跟随系统 / 中文 /
+  English, appearance 跟随系统 / 浅色 / 深色; all kept on this device and applied at once), 连接 (state, address,
+  token typed masked and never shown, an empty field keeping the saved one; API version, daemon version, browser,
+  断开连接), 关于 (versions and licenses). Escape closes it.
+- **Language**: Chinese and English, following the system unless chosen. Dates, durations and schedules follow it;
+  what cutiepi says does not change.
 
 # The component kit
 
@@ -226,6 +242,30 @@ narrower than 1024pt: no window chrome, the sidebar becomes a drawer opened by a
 
 **GlideMenu** `createGlide()` returns `{ row(key), moveTo(key), leave(), Highlight }`: the gliding hover layer used
 by the menus above.
+
+**AccountRow** `name`, `detail` (the muted second line), `collapsed?` (the avatar alone), `accessibilityLabel?`,
+`testID?`. A look only, with no press of its own: it is meant as a menu's trigger element. The avatar is
+shadcn-nsh's (`components/ui/avatar.tsx`): the name's first character on its identity color.
+
+**SettingsRow** `title`, `description?`, `error?` (red, under the row), `stacked?` (control under the text),
+children (the control), `testID?`. Hairline under each row. **SettingsGroup** `title`: the sub-heading between groups.
+
+**SettingsWindow** `open`, `onOpenChange(open)`, `title`, `sections: { key label glyph group? }[]`, `active` (null:
+the list, on a narrow window), `onSelect(key | null)`, children (the active section's rows), `compact?` (default:
+window narrower than 720), `labels: { close back sections }`, `testID?`. Built on shadcn-nsh's `Dialog`: wide, an
+860pt card with the sections on the left; compact, the whole screen, the list first, then one section with a back
+button. Escape closes it.
+
+**SidebarNav** also takes `renderFooter?(collapsed)`, drawn in place of the footer button (the app's account row);
+unlike the button it stays when the sidebar is collapsed.
+
+### shadcn-nsh
+
+`components/ui/` holds the shadcn-nsh components the settings use (`dialog`, `menu`, `avatar`, `tabs`, `input`, and
+`switch`, `select`, `field`, `label`, `separator`, `tooltip`, `toast`, `kbd` copied for the sections that follow).
+They read their colors from `theme/theme.json` like the rest of the kit, and their geometry from
+`themes/cutiepi.ts` (see `PORTING.md`). The existing screens keep the kit's own Button, menus and lists; only new
+pieces use shadcn-nsh.
 
 ## Gallery
 

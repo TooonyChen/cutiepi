@@ -39,6 +39,90 @@ Android, Windows or Linux GTK.
 | task-rows | A `scheduled` status (a clock), `detailText`, buttons in an open row (`actions`, `onAction`), `pillLabel`, `noRetry`. | The activity page. |
 | context-cards | `wide`, and keys that let two chunks share a title. | The memory page. |
 | icons | menu, list, book, expand, shrink, stop, pause. | The sidebar and the browser block. |
+| sidebar-nav | `renderFooter(collapsed)` draws the footer in place of the button, and stays visible when collapsed. | The account row. |
+| new: account-row, settings-row, settings-window | Built for the settings, on shadcn-nsh's Avatar and Dialog and our tokens. | The owner's account menu and settings window. |
+
+## shadcn-nsh
+
+The settings window and the account menu use [shadcn-nsh](https://github.com/aningdev/shadcn-nsh) **0.19.0**
+(MIT, (c) 2026 Aning; files adapted from NSH's `examples/nsh-gallery-ui` stay Apache-2.0, (c) Longbridge; license and
+notice in `third-party/shadcn-nsh/`). It was copied in with its own CLI, `npx shadcn-nsh@0.19.0 init` and
+`add dialog menu avatar switch select tabs input field label separator tooltip toast kbd theme-shadcn`, reading the
+registry of the `v0.19.0` tag (served from a local checkout of that tag, as this machine cannot fetch GitHub raw
+files; `nsh-ui.json` names the tag's URL for later `diff`s). Copied files belong to the app; none was edited except
+`lib/ui/preset.ts` and `locales/ui.yml` (below).
+
+How it sits on our look, without changing the existing screens:
+
+- **Colors.** shadcn-nsh reads every color through NSH's `token()`, from the app's theme file. `init` wrote its own
+  `theme.json` and pointed `nsh.json` at it; that was undone: `nsh.json` still names `theme/theme.json`, and that file
+  only gained the keys shadcn-nsh reads that it lacked (`info`, `success`, `warning`, their `*-foreground`,
+  `destructive-foreground`, `chart-1` to `chart-5`, `radius-md` / `-lg` / `-xl` as 8 / 10 / 14, `scrim`, `media`,
+  `on-media`), each mapped onto Beautiful UI's (`info` is `accent`, `success` `green`, `warning` `orange`). No
+  existing value changed. The app never calls `selectTheme`, which would replace the theme file.
+- **Geometry and states.** The build-time spec (`lib/ui/preset.ts`) is `themes/cutiepi.ts`: shadcn's flat theme
+  (`themes/shadcn.ts`, no gradients or glass) with one change: list rows highlight with `secondary`, because our
+  `accent` is the brand blue rather than shadcn's quiet hover fill.
+- **Words.** `locales/ui.yml` was trimmed to `en` and `zh`, the app's two languages, so no other language is offered.
+- `init` also wrote `DESIGN.md` (the default theme's design notes) and its own `theme.json`; both were removed.
+- Retaken screenshots of the conversation, activity and memory pages differ from the previous ones only in the
+  sidebar's footer and in live content (times, a spinner).
+
+| File in this app | Upstream path at `v0.19.0` |
+|---|---|
+| `components/ui/avatar.tsx` | `packages/ui/avatar.tsx` |
+| `components/ui/button.tsx` | `packages/ui/button.tsx` |
+| `components/ui/dialog.tsx` | `packages/ui/dialog.tsx` |
+| `components/ui/field.tsx` | `packages/ui/field.tsx` |
+| `components/ui/input.tsx` | `packages/ui/input.tsx` |
+| `components/ui/kbd.tsx` | `packages/ui/kbd.tsx` |
+| `components/ui/label.tsx` | `packages/ui/label.tsx` |
+| `components/ui/menu.tsx` | `packages/ui/menu.tsx` |
+| `components/ui/select.tsx` | `packages/ui/select.tsx` |
+| `components/ui/separator.tsx` | `packages/ui/separator.tsx` |
+| `components/ui/spinner.tsx` | `packages/ui/spinner.tsx` |
+| `components/ui/switch.tsx` | `packages/ui/switch.tsx` |
+| `components/ui/tabs.tsx` | `packages/ui/tabs.tsx` |
+| `components/ui/toast.tsx` | `packages/ui/toast.tsx` |
+| `components/ui/tooltip.tsx` | `packages/ui/tooltip.tsx` |
+| `lib/ui/base.ts` | `packages/theme/themes/nsh-gallery/index.ts` |
+| `lib/ui/choice.tsx` | `packages/ui/lib/choice.tsx` |
+| `lib/ui/corners.ts` | `packages/theme/corners.ts` |
+| `lib/ui/effects.ts` | `packages/theme/effects.ts` |
+| `lib/ui/feedback.ts` | `packages/ui/lib/feedback.ts` |
+| `lib/ui/field-edge.ts` | `packages/ui/lib/field-edge.ts` |
+| `lib/ui/field-look.ts` | `packages/ui/lib/field-look.ts` |
+| `lib/ui/field-state.tsx` | `packages/ui/lib/field-state.tsx` |
+| `lib/ui/haptics.ts` | `packages/ui/lib/haptics.ts` |
+| `lib/ui/icons.tsx` | `packages/ui/lib/icons.tsx` |
+| `lib/ui/listbox.tsx` | `packages/ui/lib/listbox.tsx` |
+| `lib/ui/look.ts` | `packages/ui/lib/look.ts` |
+| `lib/ui/materials.ts` | `packages/theme/materials.ts` |
+| `lib/ui/measure.ts` | `packages/ui/lib/measure.ts` |
+| `lib/ui/merge-spec.ts` | `packages/theme/merge-spec.ts` |
+| `lib/ui/motion.tsx` | `packages/ui/lib/motion.tsx` |
+| `lib/ui/paradigm.ts` | `packages/theme/paradigm.ts` |
+| `lib/ui/popup.tsx` | `packages/ui/lib/popup.tsx` |
+| `lib/ui/preset.ts` | `packages/theme/preset.ts` |
+| `lib/ui/press-stretch.tsx` | `packages/ui/lib/press-stretch.tsx` |
+| `lib/ui/runtime/colors.ts` | `packages/theme/runtime/colors.ts` |
+| `lib/ui/runtime/controls.ts` | `packages/theme/runtime/controls.ts` |
+| `lib/ui/runtime/feedback.ts` | `packages/theme/runtime/feedback.ts` |
+| `lib/ui/runtime/metrics.ts` | `packages/theme/runtime/metrics.ts` |
+| `lib/ui/runtime/motion.ts` | `packages/theme/runtime/motion.ts` |
+| `lib/ui/runtime/platform-chrome.ts` | `packages/theme/runtime/platform-chrome.ts` |
+| `lib/ui/runtime/state.ts` | `packages/theme/runtime/state.ts` |
+| `lib/ui/runtime/surfaces.ts` | `packages/theme/runtime/surfaces.ts` |
+| `lib/ui/schema.ts` | `packages/theme/schema.ts` |
+| `lib/ui/sizes.ts` | `packages/ui/lib/sizes.ts` |
+| `lib/ui/state.ts` | `packages/ui/lib/state.ts` |
+| `lib/ui/surface.tsx` | `packages/ui/lib/surface.tsx` |
+| `lib/ui/terminal-metrics.ts` | `packages/theme/terminal-metrics.ts` |
+| `lib/ui/theme.ts` | `packages/theme/theme.ts` |
+| `lib/ui/utils.tsx` | `packages/ui/lib/utils.tsx` |
+| `locales/ui.yml` | `packages/ui/locales/ui.yml` |
+| `themes/shadcn.ts` | `packages/theme/themes/shadcn/index.ts` |
+| `themes/cutiepi.ts` | (ours) |
 
 ## Observed NSH behaviour this port depends on
 
