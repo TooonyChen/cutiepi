@@ -21,12 +21,10 @@ import { ToolChips } from "./components/ToolChips";
 import { AgentScreen } from "./components/AgentScreen";
 import { AppShell } from "./components/AppShell";
 import { ContextCards } from "./components/ContextCards";
-import { ActivityList } from "./components/ActivityList";
 import { AssistantMessage, AssistantText, Conversation, DateSeparator, UserMessage } from "./components/Conversation";
 import { Icon } from "./components/Icon";
 import { RecommendationCard } from "./components/RecommendationCard";
 import { RecordsTable } from "./components/RecordsTable";
-import { SidePanel } from "./components/SidePanel";
 import * as data from "./gallery/data";
 import { baseText, shadow } from "./theme/tokens";
 
@@ -473,157 +471,52 @@ function Reply(props: { log: (e: string) => void }) {
   );
 }
 
-const SHELL_ACTIONS = (pane: "browser" | "activity" | "memory") => [
-  { key: "browser", glyph: "browser" as const, label: "Open the browser pane", active: pane === "browser" },
-  { key: "activity", glyph: "activity" as const, label: "Open the activity pane", active: pane === "activity" },
-  { key: "menu", glyph: "ellipsis" as const, label: "Menu" },
-];
-
-function Shell(props: {
-  pane: "browser" | "activity" | "memory";
-  status: string;
-  panel: JSX.Element;
-  children: JSX.Element;
-  log: (e: string) => void;
-}) {
+function LayoutShell(props: { log: (e: string) => void }) {
+  const owner = signal<"assistant" | "user">("assistant");
+  const expanded = signal(false);
   return (
     <AppShell
       sidebar={<ShellSidebar log={props.log} />}
       title="Cutie"
-      status={props.status}
-      actions={SHELL_ACTIONS(props.pane)}
+      status={owner() === "assistant" ? "Using the browser" : "You have the browser"}
+      actions={[{ key: "more", glyph: "ellipsis", label: "More" }]}
       onAction={(key) => props.log(`onAction(${key})`)}
-      panel={props.panel}
     >
-      <Conversation composer={<Reply log={props.log} />}>{props.children}</Conversation>
-    </AppShell>
-  );
-}
-
-function LayoutAgent(props: { log: (e: string) => void }) {
-  const owner = signal<"agent" | "you">("agent");
-  return (
-    <Shell
-      pane="browser"
-      status="Using the browser"
-      log={props.log}
-      panel={
-        <SidePanel title="Browser" controls onClose={() => props.log("onClose(panel)")}>
+      <Conversation composer={<Reply log={props.log} />}>
+        <DateSeparator label="Yesterday" />
+        <UserMessage text="Remind me to book the dentist" />
+        <AssistantMessage>
+          <AssistantText>Noted. I will bring it up tomorrow morning.</AssistantText>
+        </AssistantMessage>
+        <DateSeparator label="Today" />
+        <UserMessage text="Book the dentist for Thursday" />
+        <AssistantMessage>
+          <AssistantText lead>Opening the clinic's booking page. You can watch it below, or take over.</AssistantText>
+          <ThinkingState
+            working={false}
+            activeLabel="Booking"
+            doneLabel="Opened the booking page"
+            icon={<Icon glyph="globe" size={16} />}
+            rows={[{ primary: "Opening the clinic's booking page" }, { primary: "Finding a Thursday slot", secondary: "4 free" }]}
+          />
           <AgentScreen
-            caption="The assistant's browser"
-            control={{
-              owner: owner(),
-              label: owner() === "agent" ? "The assistant has control" : "You have control",
-              action: owner() === "agent" ? "Take over" : "Hand back",
-              onToggle: () => {
-                owner.set(owner() === "agent" ? "you" : "agent");
-                props.log(`onToggle(${owner()})`);
-              },
+            controlLabel={owner() === "assistant" ? "Cutie is operating" : "You are operating; Cutie paused"}
+            action={owner() === "assistant" ? "Take over" : "Done, hand back"}
+            actionAccent={owner() === "user"}
+            onAction={() => {
+              owner.set(owner() === "assistant" ? "user" : "assistant");
+              props.log(`onAction(${owner()})`);
             }}
-            onOpen={() => props.log("onOpen(screen)")}
+            expanded={expanded()}
+            expandLabel="Expand"
+            onExpand={() => expanded.set(!expanded())}
+            caption="The browser of task t2"
           >
             <FakeScreen />
           </AgentScreen>
-        </SidePanel>
-      }
-    >
-      <DateSeparator label="Yesterday" />
-      <UserMessage text="Remind me to book the dentist" />
-      <AssistantMessage>
-        <AssistantText>Noted. I will bring it up tomorrow morning.</AssistantText>
-      </AssistantMessage>
-      <DateSeparator label="Today" />
-      <UserMessage text="Book the dentist for Thursday" />
-      <AssistantMessage>
-        <AssistantText lead>
-          Opening the clinic's booking page. You can watch it work in the panel on the right, or take over.
-        </AssistantText>
-        <ThinkingState
-          working={false}
-          activeLabel="Booking"
-          doneLabel="Booked the appointment"
-          icon={<Icon glyph="globe" size={16} />}
-          rows={[
-            { primary: "Opening the clinic's booking page" },
-            { primary: "Finding a Thursday slot", secondary: "4 free" },
-            { primary: "Filling in your details" },
-            { primary: "Confirming the booking", secondary: "email sent" },
-          ]}
-        />
-        <AssistantText>
-          Done: you are booked with Dr. Patel on Thursday at 16:20. The clinic sent a confirmation to your inbox, and I added it to your
-          calendar with a 20 minute travel buffer.
-        </AssistantText>
-      </AssistantMessage>
-    </Shell>
-  );
-}
-
-function LayoutActivity(props: { log: (e: string) => void }) {
-  return (
-    <Shell
-      pane="activity"
-      status="Working on 1 task"
-      log={props.log}
-      panel={
-        <SidePanel title="Activity" controls>
-          <ActivityList sections={data.activity} onSelect={(key) => props.log(`onSelect(${key})`)} />
-        </SidePanel>
-      }
-    >
-      <DateSeparator label="Today" />
-      <UserMessage text="What needs my attention today?" />
-      <AssistantMessage>
-        <AssistantText lead>
-          Three things are time-sensitive. I put them in the activity pane, ordered by how soon they bite, and there is one call worth
-          making first.
-        </AssistantText>
-        <RecommendationCard
-          options={data.recommendation}
-          labels={{ title: "Want me to move the design review?" }}
-          onAccept={(key) => props.log(`onAccept(${key})`)}
-          onSelect={(key) => props.log(`onSelect(${key})`)}
-        />
-      </AssistantMessage>
-    </Shell>
-  );
-}
-
-function LayoutMemory(props: { log: (e: string) => void }) {
-  return (
-    <Shell
-      pane="memory"
-      status="Idle"
-      log={props.log}
-      panel={
-        <SidePanel title="Memory" controls>
-          <ContextCards
-            header="Remembered"
-            count="12"
-            chunks={data.contextChunks}
-            onSourcePress={(c) => props.log(`onSourcePress(${c.source})`)}
-          />
-        </SidePanel>
-      }
-    >
-      <DateSeparator label="Today" />
-      <UserMessage text="When is the release freeze again?" />
-      <AssistantMessage>
-        <AssistantText>
-          Friday at 18:00. Design sign-off has to land before then; the two notes I used are in the memory pane.
-        </AssistantText>
-        <ThinkingState
-          working={false}
-          activeLabel="Searching memory"
-          doneLabel="Read 2 notes"
-          icon={<Icon glyph="layers" size={16} />}
-          rows={[
-            { primary: "Release freeze rule", secondary: "Release Plan.pdf" },
-            { primary: "Attendee availability", secondary: "Calendars Export.csv" },
-          ]}
-        />
-      </AssistantMessage>
-    </Shell>
+        </AssistantMessage>
+      </Conversation>
+    </AppShell>
   );
 }
 
@@ -786,7 +679,7 @@ function Gallery() {
             />
           </Section>
           <Section n={16} title="Agent Screen" description="The agent's screen in a frame; the picture is a slot for a live view." event={events().screen}>
-            <AgentScreen caption="Browser agent's screen" onOpen={() => logger("screen")("onOpen()")}>
+            <AgentScreen caption="The browser of task t2" controlLabel="Cutie is operating" action="Take over" expandLabel="Expand" onAction={() => logger("screen")("onAction()")} onExpand={() => logger("screen")("onExpand()")}>
               <FakeScreen />
             </AgentScreen>
           </Section>
@@ -801,14 +694,8 @@ function Gallery() {
               onSelectionChange={(ids) => logger("records")(`onSelectionChange(${ids.join(",")})`)}
             />
           </Section>
-          <LayoutFrame n={18} title="Shell: browser" description="The one thread, with the assistant's browser and who has control in the side panel." event={events().layoutA}>
-            <LayoutAgent log={logger("layoutA")} />
-          </LayoutFrame>
-          <LayoutFrame n={19} title="Shell: activity" description="A recommendation inline; working on, keeping an eye on and finished in the side panel." event={events().layoutB}>
-            <LayoutActivity log={logger("layoutB")} />
-          </LayoutFrame>
-          <LayoutFrame n={20} title="Shell: memory" description="A reply with its status line; memory cards in the side panel." event={events().layoutC}>
-            <LayoutMemory log={logger("layoutC")} />
+          <LayoutFrame n={18} title="Shell" description="The one thread with the browser inline; on a narrow window the sidebar is a drawer." event={events().layoutA}>
+            <LayoutShell log={logger("layoutA")} />
           </LayoutFrame>
         </View>
       </View>

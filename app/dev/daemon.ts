@@ -1,0 +1,211 @@
+// A cutiepi daemon to develop the app against: the real daemon in a temporary
+// data directory, on a fixed port, answered by a scripted fake model. Run from
+// the repository root:
+//
+//   bun run app/dev/daemon.ts [--port 4718] [--origin http://localhost:8766] [--browser]
+//
+// What the script does:
+// - a plain message gets a short Markdown reply after a moment;
+// - a message containing 任务 is delegated, and the background session reports;
+// - a message containing 提问 is delegated, and the background session asks a
+//   question and waits for the answer (answer it in the app to finish the task);
+// - with --browser, a message containing 浏览器 is delegated to a background
+//   session that opens a local page in the real browser and then asks a question,
+//   so the browser stays in its hands until the question is answered;
+// - the handoff writer answers with a TITLE line and two points with pointers.
+// Two triggers and a few notes are seeded at start.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { BrowserConfig } from "../../src/browser.ts";
+import { type Daemon, startDaemon } from "../../src/daemon.ts";
+import { FRONT_SYSTEM_PROMPT } from "../../src/front-prompt.ts";
+import { HANDOFF_WRITER_PROMPT } from "../../src/handoff.ts";
+import { type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf } from "../../test/support/fake-llm.ts";
+import { channelToken, testConfig } from "../../test/support/harness.ts";
+
+function flag(name: string): string | undefined {
+	const i = process.argv.indexOf(`--${name}`);
+	return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+const port = Number(flag("port") ?? "4718");
+const origins = (flag("origin") ?? "http://localhost:8766,http://127.0.0.1:8766,http://localhost:5173")
+	.split(",")
+	.map((o) => o.trim())
+	.filter(Boolean);
+const withBrowser = process.argv.includes("--browser");
+const camoufox = process.env.DEV_CAMOUFOX ?? "/tmp/claude-0/s/520385015768/scratchpad/camou/browser/camoufox-bin";
+const voxl = process.env.DEV_VOXL ?? "/tmp/claude-0/s/520385015768/scratchpad/voxl-src/target/release/voxl";
+
+async function freePort(): Promise<number> {
+	return new Promise((resolve) => {
+		const server = createServer();
+		server.listen(0, "127.0.0.1", () => {
+			const address = server.address();
+			const p = typeof address === "object" && address ? address.port : 0;
+			server.close(() => resolve(p));
+		});
+	});
+}
+
+const llm = startFakeLlm();
+const dataDir = mkdtempSync(join(tmpdir(), "cutiepi-dev-"));
+let daemon: Daemon | undefined;
+
+// A page for the browser task to open.
+const site = Bun.serve({
+	port: 0,
+	hostname: "127.0.0.1",
+	fetch: () =>
+		new Response(
+			"<!doctype html><meta charset=utf-8><title>Example login</title><body style='font:16px sans-serif;padding:40px'><h1>登录</h1><p>用户名</p><input><p>密码</p><input type=password><p><button>登录</button></p>",
+			{ headers: { "content-type": "text/html; charset=utf-8" } },
+		),
+});
+
+const isFront = (request: RecordedRequest) => systemPromptOf(request).startsWith(FRONT_SYSTEM_PROMPT);
+const call = (name: string, args: Record<string, unknown>, extra: Partial<FakeReply> = {}): FakeReply => ({
+	toolCalls: [{ name, args }],
+	...extra,
+});
+
+function resultPathIn(request: RecordedRequest): string | undefined {
+	const messages = (request.body.messages ?? []) as Array<{ role: string; content: unknown }>;
+	const first = messages.find((m) => m.role === "user");
+	const text = typeof first?.content === "string" ? first.content : JSON.stringify(first?.content ?? "");
+	return text.match(/Write the full result to this file: ([^\s"\\]+)/)?.[1];
+}
+
+/** The open question a user message answers, if any. */
+function waitingQuestion(): string | undefined {
+	for (const task of daemon?.ledger.list() ?? []) {
+		if (task.status !== "running") continue;
+		const open = task.questions.find((q) => q.answer === undefined);
+		if (open) return open.id;
+	}
+	return undefined;
+}
+
+function briefOf(text: string): string {
+	if (text.includes("浏览器")) return "查看 X 的提及通知：打开 X 的通知页，看看有没有人 @ 用户。";
+	if (text.includes("提问")) return "订酒店：在大阪难波站附近找三晚的酒店，每晚不超过 800 元。";
+	return "整理待办：把今天的待办整理成一张清单。";
+}
+
+const REPLY = (text: string) => `好的。关于「${text.slice(0, 24)}」，我的看法：
+
+- **先说结论**：可以做，今天就能安排。
+- 需要的话，我会把细节记到笔记里。
+
+有其他要补充的吗？`;
+
+function front(last: { role: string; text: string }): FakeReply {
+	if (last.role === "user" && last.text.startsWith("<peer_message")) {
+		if (last.text.includes('type="question"')) {
+			const q = last.text.match(/<peer_message[^>]*>\s*([\s\S]*?)\s*<\/peer_message>/)?.[1] ?? "";
+			return { text: `后台的任务想问你：${q.split("\n")[0]}` };
+		}
+		if (last.text.includes('status="failed"')) return { text: "这件事没做成，原因记在活动页里了。" };
+		return { text: "做完了，详情在活动页里。" };
+	}
+	if (last.role === "tool") {
+		if (last.text.includes("delivered")) return { text: "收到，已经转告后台。" };
+		return { text: "好，我交给后台去做了，做完告诉你。" };
+	}
+	if (last.role === "user") {
+		const question = waitingQuestion();
+		if (question) return call("reply", { questionId: question, text: last.text });
+		if (last.text.includes("任务") || last.text.includes("提问") || (withBrowser && last.text.includes("浏览器"))) {
+			return call("delegate", { brief: briefOf(last.text) });
+		}
+		return { text: REPLY(last.text), delayMs: 600 };
+	}
+	return { text: "好。" };
+}
+
+function worker(last: { role: string; text: string }, request: RecordedRequest): FakeReply {
+	const task = JSON.stringify(request.body.messages ?? "");
+	const kind = task.includes("查看 X") ? "browser" : task.includes("订酒店") ? "ask" : "plain";
+	if (last.role === "user") {
+		if (kind === "browser") return call("mcp__browser__browser_navigate", { url: `http://127.0.0.1:${site.port}/` }, { delayMs: 800 });
+		if (kind === "ask") return call("ask", { question: "要订带早餐的房间吗？" }, { delayMs: 800 });
+		const path = resultPathIn(request);
+		return path
+			? call("write", { path, content: "# 清单\n- 回复 Mia\n- 交电费\n" }, { delayMs: 1500 })
+			: call("report", { summary: "整理好了，一共 3 件事。" }, { delayMs: 1500 });
+	}
+	if (last.role === "tool") {
+		// The page the browser opened: ask before going on, so the browser stays held.
+		if (kind === "browser" && last.text.includes("Example login")) return call("ask", { question: "要现在登录 X 吗？" });
+		if (kind === "plain") return call("report", { summary: "整理好了，一共 3 件事。" });
+		// Anything else is the user's answer to the question.
+		return call("report", { summary: `按你的回答办了：${last.text.slice(0, 40)}` });
+	}
+	return { text: "…" };
+}
+
+llm.setResponder((request) => {
+	if (systemPromptOf(request).startsWith(HANDOFF_WRITER_PROMPT)) {
+		return {
+			text: "TITLE: 护照和体检\n\n## Facts and preferences\n- 护照 2027 年 3 月到期，打算 2 月去续办 [m1-m2]\n- 下周带爸妈去大阪，12 月 20 日出发 [m3-m4]",
+		};
+	}
+	const last = lastMessageOf(request);
+	return isFront(request) ? front(last) : worker(last, request);
+});
+
+const browser: BrowserConfig | undefined = withBrowser
+	? {
+			executable: camoufox,
+			voxl,
+			display: 97,
+			viewAddr: "127.0.0.1",
+			viewPort: await freePort(),
+			waitMs: 60_000,
+			takeoverMaxMs: 900_000,
+		}
+	: undefined;
+
+const config = {
+	...testConfig(dataDir, llm, { taskTimeoutMs: 3_600_000, askTimeoutMs: 3_600_000 }),
+	port,
+	allowedOrigins: origins,
+	...(browser ? { browser } : {}),
+};
+
+daemon = await startDaemon(config, (line) => console.log(`[daemon] ${line}`));
+const token = channelToken(dataDir);
+const base = `http://127.0.0.1:${daemon.port}`;
+const auth = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+
+for (const [name, body] of [
+	["osaka-flights", { kind: "cron", schedule: "0 8 * * *", brief: "大阪机票降价：每天查一次上海到大阪 12 月 20 日的机票，比现在低才告诉我。" }],
+	["disk-space", { kind: "cron", schedule: "0 9 * * 1", brief: "磁盘空间：每周一检查一次服务器的磁盘空间，少于 20 GB 就提醒我。" }],
+] as const) {
+	const response = await fetch(`${base}/api/v1/triggers/${name}`, { method: "PUT", headers: auth, body: JSON.stringify(body) });
+	if (!response.ok) console.log(`could not seed trigger ${name}: ${response.status} ${await response.text()}`);
+}
+let notes = daemon.notes.read();
+for (const line of ["住在上海。吃素，不吃肉和鱼。", "所有报告用英文写。回答要短，先说结论。"]) {
+	notes = daemon.notes.edit(notes.version, { action: "append", text: line });
+}
+
+console.log("");
+console.log(`cutiepi dev daemon at ${base}`);
+console.log(`token: ${token}`);
+console.log(`allowed origins: ${origins.join(", ")}`);
+console.log(`browser: ${browser ? `on, live view on port ${browser.viewPort}` : "off (start with --browser)"}`);
+console.log(`data: ${dataDir}`);
+
+async function shutdown() {
+	await daemon?.stop();
+	await llm.stop();
+	site.stop(true);
+	rmSync(dataDir, { recursive: true, force: true });
+	process.exit(0);
+}
+process.on("SIGINT", () => void shutdown());
+process.on("SIGTERM", () => void shutdown());

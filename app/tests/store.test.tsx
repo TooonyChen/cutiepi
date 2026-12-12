@@ -1,0 +1,280 @@
+// The data layer against a fake daemon: no network, no real time.
+
+import { expect, test } from "nsh/test";
+import { type HttpFetch, createApi } from "../data/api";
+import { type Scheduler, type SocketHandlers, createStore } from "../data/store";
+import type { Message, ServerEvent, TaskView } from "../data/types";
+
+const at = (n: number) => `2026-12-12T09:00:${String(n).padStart(2, "0")}.000Z`;
+const msg = (id: number, role: Message["role"], text: string): Message => ({ id, at: at(id % 60), role, text });
+
+function fakeDaemon() {
+  const history: Message[] = [];
+  const requests: string[] = [];
+  const tasks: TaskView[] = [];
+  const posted: string[] = [];
+  const fetchImpl: HttpFetch = async (url, request) => {
+    const u = new URL(url);
+    requests.push(`${request.method} ${u.pathname}${u.search}`);
+    const json = (status: number, body: unknown) => ({ status, text: async () => JSON.stringify(body) });
+    if (request.headers.authorization !== "Bearer secret") return json(401, { error: "bad token" });
+    const path = u.pathname.replace("/api/v1", "");
+    if (path === "/messages" && request.method === "GET") {
+      const limit = Number(u.searchParams.get("limit") ?? "50");
+      const before = u.searchParams.get("before");
+      const after = u.searchParams.get("after");
+      let list = history;
+      if (before) list = history.filter((m) => m.id < Number(before));
+      if (after) {
+        const rest = history.filter((m) => m.id > Number(after));
+        return json(200, { messages: rest.slice(0, limit), hasMore: rest.length > limit });
+      }
+      return json(200, { messages: list.slice(-limit), hasMore: list.length > limit });
+    }
+    if (path === "/messages" && request.method === "POST") {
+      const text = (JSON.parse(request.body ?? "{}") as { text: string }).text;
+      posted.push(text);
+      const m = msg(history.length + 1, "user", text);
+      history.push(m);
+      return json(202, { message: m });
+    }
+    if (path === "/tasks") return json(200, { tasks });
+    if (path.startsWith("/tasks/")) {
+      const task = tasks.find((t) => t.id === path.split("/")[2]);
+      return json(200, { task: { ...task, questions: [{ id: "q1", text: "要订带早餐的房间吗？", askedAt: at(5) }] } });
+    }
+    if (path === "/triggers") return json(200, { triggers: [] });
+    if (path === "/browser") return json(200, { enabled: true, control: "nobody" });
+    if (path === "/memory/search") return json(200, { results: [{ kind: "message", role: "user", text: `hit ${u.searchParams.get("q")}`, session: "s", n: 1, at: at(1) }] });
+    return json(404, { error: "no route" });
+  };
+  return { history, requests, tasks, posted, fetchImpl };
+}
+
+function fakeClock() {
+  let now = Date.parse("2026-12-12T10:00:00Z");
+  const timers: Array<{ at: number; fn: () => void; id: number }> = [];
+  let seq = 0;
+  const scheduler: Scheduler = {
+    setTimeout(fn, ms) {
+      const id = ++seq;
+      timers.push({ at: now + ms, fn, id });
+      return id;
+    },
+    clearTimeout(handle) {
+      const i = timers.findIndex((t) => t.id === handle);
+      if (i >= 0) timers.splice(i, 1);
+    },
+    now: () => now,
+  };
+  return {
+    scheduler,
+    advance(ms: number) {
+      now += ms;
+      for (const t of timers.filter((t) => t.at <= now)) {
+        timers.splice(timers.indexOf(t), 1);
+        t.fn();
+      }
+    },
+    timers,
+  };
+}
+
+function fakeSockets() {
+  const opened: Array<{ handlers: SocketHandlers; sent: string[]; closed: boolean }> = [];
+  return {
+    opened,
+    open: (handlers: SocketHandlers) => {
+      const sock = { handlers, sent: [] as string[], closed: false };
+      opened.push(sock);
+      return {
+        send: (text: string) => sock.sent.push(text),
+        close: () => {
+          sock.closed = true;
+        },
+      };
+    },
+    last() {
+      return opened[opened.length - 1] as (typeof opened)[number];
+    },
+    emit(event: ServerEvent) {
+      this.last().handlers.onMessage(JSON.stringify(event));
+    },
+  };
+}
+
+const flush = async () => {
+  for (let i = 0; i < 10; i++) await new Promise<void>((r) => setTimeout(r, 0));
+};
+
+function setup(token = "secret") {
+  const daemon = fakeDaemon();
+  const clock = fakeClock();
+  const sockets = fakeSockets();
+  const store = createStore({
+    api: createApi({ address: "127.0.0.1:4717", token }, daemon.fetchImpl),
+    openSocket: sockets.open,
+    scheduler: clock.scheduler,
+    pageSize: 3,
+    backoffMs: { first: 500, max: 4000 },
+    searchDebounceMs: 300,
+  });
+  return { daemon, clock, sockets, store };
+}
+
+test("ready loads the latest page; scrolling back loads older messages", async () => {
+  const { daemon, sockets, store } = setup();
+  for (let i = 1; i <= 7; i++) daemon.history.push(msg(i, i % 2 ? "user" : "assistant", `m${i}`));
+  store.start();
+  expect(store.connection()).toBe("connecting");
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 7 });
+  await flush();
+  expect(store.connection()).toBe("open");
+  expect(store.messages().map((m) => m.id)).toEqual([5, 6, 7]);
+  expect(store.hasOlder()).toBe(true);
+  await store.loadOlder();
+  expect(store.messages().map((m) => m.id)).toEqual([2, 3, 4, 5, 6, 7]);
+  await store.loadOlder();
+  expect(store.messages().map((m) => m.id)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  expect(store.hasOlder()).toBe(false);
+  expect(daemon.requests).toContain("GET /api/v1/messages?before=2&limit=3");
+});
+
+test("a dropped socket reconnects with backoff and catches up after the gap", async () => {
+  const { daemon, clock, sockets, store } = setup();
+  daemon.history.push(msg(1, "user", "hi"), msg(2, "assistant", "hello"));
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 2 });
+  await flush();
+  expect(store.messages().map((m) => m.id)).toEqual([1, 2]);
+
+  // The connection drops; while it is away the daemon records four messages.
+  sockets.last().handlers.onClose();
+  expect(store.connection()).toBe("reconnecting");
+  for (let i = 3; i <= 6; i++) daemon.history.push(msg(i, i % 2 ? "user" : "assistant", `m${i}`));
+  expect(sockets.opened).toHaveLength(1);
+  clock.advance(499);
+  expect(sockets.opened).toHaveLength(1);
+  clock.advance(1);
+  expect(sockets.opened).toHaveLength(2);
+  // The second attempt fails too: the next wait doubles.
+  sockets.last().handlers.onClose();
+  clock.advance(999);
+  expect(sockets.opened).toHaveLength(2);
+  clock.advance(1);
+  expect(sockets.opened).toHaveLength(3);
+
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 6 });
+  await flush();
+  expect(store.connection()).toBe("open");
+  expect(store.messages().map((m) => m.id)).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(daemon.requests.filter((r) => r.includes("after="))[0]).toBe("GET /api/v1/messages?after=2&limit=500");
+  // After a success the backoff starts over.
+  sockets.last().handlers.onClose();
+  clock.advance(500);
+  expect(sockets.opened).toHaveLength(4);
+});
+
+test("a message pushed twice is shown once", async () => {
+  const { sockets, store } = setup();
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  sockets.emit({ type: "assistant_message", id: 1, at: at(1), text: "早上好" });
+  sockets.emit({ type: "assistant_message", id: 1, at: at(1), text: "早上好" });
+  sockets.emit({ type: "error", id: 2, at: at(2), message: "model stopped" });
+  sockets.emit({ type: "error", id: 2, at: at(2), message: "model stopped" });
+  expect(store.messages().map((m) => [m.id, m.role, m.text])).toEqual([
+    [1, "assistant", "早上好"],
+    [2, "error", "model stopped"],
+  ]);
+});
+
+test("streaming pieces build the reply until the final message replaces them", async () => {
+  const { sockets, store } = setup();
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  sockets.emit({ type: "assistant_delta", text: "好的，" });
+  sockets.emit({ type: "assistant_delta", text: "**先说结论**" });
+  expect(store.streaming()).toBe("好的，**先说结论**");
+  expect(store.replying()).toBe(true);
+  sockets.emit({ type: "assistant_message", id: 1, at: at(1), text: "好的，**先说结论**：可以。" });
+  expect(store.streaming()).toBe(null);
+  expect(store.messages().map((m) => m.text)).toEqual(["好的，**先说结论**：可以。"]);
+  expect(store.replying()).toBe(false);
+});
+
+test("a sent message shows at once and is settled by its echo", async () => {
+  const { sockets, store } = setup();
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  expect(store.send("  订机票  ")).toBe(true);
+  expect(store.send("   ")).toBe(false);
+  expect(store.pending().map((p) => p.text)).toEqual(["订机票"]);
+  expect(JSON.parse(sockets.last().sent[0] ?? "{}")).toEqual({ type: "user_message", text: "订机票" });
+  sockets.emit({ type: "user_message", id: 1, at: at(1), text: "订机票" });
+  expect(store.pending()).toEqual([]);
+  expect(store.messages().map((m) => m.text)).toEqual(["订机票"]);
+});
+
+test("while disconnected, a message goes over HTTP", async () => {
+  const { daemon, sockets, store } = setup();
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  sockets.last().handlers.onClose();
+  store.send("还在吗");
+  await flush();
+  expect(daemon.posted).toEqual(["还在吗"]);
+  expect(store.pending()).toEqual([]);
+  expect(store.messages().map((m) => m.text)).toEqual(["还在吗"]);
+});
+
+test("task events update the list, and a waiting task loads its question", async () => {
+  const { daemon, sockets, store } = setup();
+  const task: TaskView = { id: "t1", status: "running", brief: "订酒店：难波", tokens: 0, createdAt: at(3), updatedAt: at(3), waiting: false };
+  daemon.tasks.push(task);
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  expect(store.tasks().map((t) => t.id)).toEqual(["t1"]);
+  sockets.emit({ type: "task", task: { ...task, waiting: true, tokens: 15 } });
+  await flush();
+  expect(store.waitingTasks().map((t) => t.id)).toEqual(["t1"]);
+  expect(store.details().t1?.questions[0]?.text).toBe("要订带早餐的房间吗？");
+  sockets.emit({ type: "task", task: { ...task, id: "t2", brief: "整理" } });
+  sockets.emit({ type: "task", task: { ...task, status: "done", waiting: false, finishedAt: at(9) } });
+  await flush();
+  expect(store.tasks().map((t) => [t.id, t.status])).toEqual([
+    ["t1", "done"],
+    ["t2", "running"],
+  ]);
+  expect(store.waitingTasks()).toEqual([]);
+});
+
+test("a rejected token stops reconnecting", async () => {
+  const { clock, sockets, store } = setup("wrong");
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 3 });
+  await flush();
+  expect(store.connection()).toBe("unauthorized");
+  sockets.last().handlers.onClose();
+  clock.advance(60_000);
+  expect(sockets.opened).toHaveLength(1);
+});
+
+test("memory search waits for typing to pause and keeps only the latest answer", async () => {
+  const { daemon, clock, store } = setup();
+  store.search("护");
+  store.search("护照");
+  expect(store.searching()).toBe(true);
+  clock.advance(300);
+  await flush();
+  expect(daemon.requests.filter((r) => r.includes("/memory/search"))).toEqual(["GET /api/v1/memory/search?q=%E6%8A%A4%E7%85%A7&limit=12"]);
+  expect(store.searchResults()?.[0]?.text).toBe("hit 护照");
+  expect(store.searching()).toBe(false);
+  store.search("");
+  expect(store.searchResults()).toBe(null);
+});

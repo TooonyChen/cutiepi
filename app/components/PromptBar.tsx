@@ -72,6 +72,11 @@ export type PromptBarProps = {
   /** Dictation is on: the mic shows a level meter. */
   listening?: boolean;
   onDictationToggle?: () => void;
+  /** Keep the plus or the mic out of sight (their place in the grid stays). */
+  hideAttach?: boolean;
+  hideDictation?: boolean;
+  /** Changing it moves the keyboard focus into the field. */
+  focusKey?: number;
 };
 
 const DEFAULT_LABELS: PromptBarLabels = {
@@ -188,6 +193,13 @@ export function PromptBar(props: PromptBarProps) {
 
   const wide = () =>
     props.tall === true || draft().includes("\n") || (inlineWidth() > 0 && textWidth() + 8 > inlineWidth());
+
+  let lastFocusKey = props.focusKey;
+  effect(() => {
+    const key = props.focusKey;
+    if (key !== undefined && key !== lastFocusKey) input?.focus();
+    lastFocusKey = key;
+  });
 
   const glide = createGlide();
   const modelGlide = createGlide();
@@ -334,10 +346,11 @@ export function PromptBar(props: PromptBarProps) {
               input?.focus();
             }}
             expanded={plusOpen()}
+            disabled={props.hideAttach ?? false}
             accessibilityLabel="Add attachments and sources"
             class={`size-7 items-center justify-center justify-self-start text-ink-3 transition-all duration-150 hover:bg-hover hover:text-ink active:scale-[0.94] ${control()} ${
               plusOpen() ? "bg-hover text-ink" : ""
-            } ${wide() ? "col-start-1 row-start-2" : "col-start-1 row-start-1"}`}
+            } ${props.hideAttach ? "invisible" : ""} ${wide() ? "col-start-1 row-start-2" : "col-start-1 row-start-1"}`}
           >
             <Icon glyph="plus" size={16} />
           </Button>
@@ -433,9 +446,10 @@ export function PromptBar(props: PromptBarProps) {
             onPress={() => props.onDictationToggle?.()}
             accessibilityLabel={props.listening ? "Stop dictation" : "Start dictation"}
             accessibilityState={{ pressed: props.listening ?? false }}
+            disabled={props.hideDictation ?? false}
             class={`size-7 items-center justify-center transition-all duration-150 active:scale-[0.94] ${control()} ${
               props.listening ? "bg-accent-tint text-accent-ink" : "text-ink-3 hover:bg-hover hover:text-ink"
-            } col-start-4 ${wide() ? "row-start-2" : "row-start-1"}`}
+            } ${props.hideDictation ? "invisible" : ""} col-start-4 ${wide() ? "row-start-2" : "row-start-1"}`}
           >
             <If when={props.listening} else={<Icon glyph="mic" size={15} />}>
               <LevelMeter />

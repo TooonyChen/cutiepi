@@ -50,6 +50,8 @@ export type RecommendationCardProps = {
   onAccept?: (key: string) => void;
   /** Another option was promoted. */
   onSelect?: (key: string) => void;
+  /** The primary action does something else than accept (reply, go somewhere): it keeps its label. */
+  keepAction?: boolean;
 };
 
 const TONE_BG: Record<RecommendationTone, string> = { green: "bg-green", orange: "bg-orange", neutral: "bg-ink-3" };
@@ -150,7 +152,7 @@ export function RecommendationCard(props: RecommendationCardProps) {
             label={accepted() ? t("accepted", "Accepted") : active().cta}
             class="text-[12.5px]"
             onPress={() => {
-              accepted.set(true);
+              if (!props.keepAction) accepted.set(true);
               props.onAccept?.(active().key);
             }}
           />

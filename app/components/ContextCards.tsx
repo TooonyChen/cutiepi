@@ -26,6 +26,8 @@ export type ContextCardsProps = {
   header: string;
   count: string;
   onSourcePress?: (chunk: ContextChunk, index: number) => void;
+  /** Fill the parent's width instead of the 380pt measure. */
+  wide?: boolean;
 };
 
 const linesGlyph = { d: ["M4 6h16M4 12h16M4 18h10"] };
@@ -65,14 +67,14 @@ function Card(props: { chunk: ContextChunk; index: number; onSource: () => void 
 export function ContextCards(props: ContextCardsProps) {
   const head = createMotion({ enter: fadeIn({ duration: 400 }) });
   return (
-    <View class="w-full max-w-[380px] flex-col gap-2">
+    <View class={`w-full flex-col gap-2 ${props.wide ? "" : "max-w-[380px]"}`}>
       <View class="flex-row items-center gap-2 px-0.5" style={head.style}>
         <Text class="text-[13px] font-semibold text-ink">{props.header}</Text>
         <View class={`h-5 items-center justify-center rounded-md bg-inset px-1.5 ${shadow.hairline}`}>
           <Text class="text-[11.5px] font-medium tabular-nums text-ink-2">{props.count}</Text>
         </View>
       </View>
-      <Each of={props.chunks} key={(c: ContextChunk) => c.title}>
+      <Each of={props.chunks} key={(c: ContextChunk) => `${c.title}|${c.source}|${c.meta}`}>
         {(chunk, i) => <Card chunk={chunk()} index={i()} onSource={() => props.onSourcePress?.(chunk(), i())} />}
       </Each>
     </View>

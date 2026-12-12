@@ -1,0 +1,473 @@
+// The app's state as signals, kept in step with the daemon: the conversation
+// (history plus what arrives live), the reply being written, tasks, triggers,
+// the browser and memory. It talks to the daemon through an Api and a socket
+// opener it is given, and schedules through a Scheduler it is given, so tests
+// drive it without a network or real time. No UI here.
+
+import { batch, computed, signal } from "nsh";
+import { type Api, ApiError } from "./api";
+import type {
+  BrowserState,
+  ClientEvent,
+  ConversationSummary,
+  Message,
+  Notes,
+  RawMessage,
+  SearchHit,
+  ServerEvent,
+  TaskDetail,
+  TaskView,
+  TriggerView,
+} from "./types";
+
+export type ConnectionState = "connecting" | "open" | "reconnecting" | "unauthorized";
+
+/** A socket the store opened. */
+export interface SocketHandle {
+  send(text: string): void;
+  close(): void;
+}
+
+export interface SocketHandlers {
+  onMessage(text: string): void;
+  /** The socket closed or never opened. */
+  onClose(): void;
+}
+
+export type OpenSocket = (handlers: SocketHandlers) => SocketHandle;
+
+export interface Scheduler {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+  now(): number;
+}
+
+export const realScheduler: Scheduler = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  now: () => Date.now(),
+};
+
+/** A message the user sent that the daemon has not echoed yet. */
+export interface PendingMessage {
+  key: string;
+  text: string;
+  at: string;
+}
+
+export interface StoreOptions {
+  api: Api;
+  openSocket: OpenSocket;
+  scheduler?: Scheduler;
+  /** Messages per page of history. */
+  pageSize?: number;
+  /** Reconnect delays: the first, and the longest. */
+  backoffMs?: { first: number; max: number };
+  /** Wait this long after typing stops before searching memory. */
+  searchDebounceMs?: number;
+}
+
+function byId(a: Message, b: Message) {
+  return a.id - b.id;
+}
+
+export type Store = ReturnType<typeof createStore>;
+
+export function createStore(options: StoreOptions) {
+  const api = options.api;
+  const clock = options.scheduler ?? realScheduler;
+  const pageSize = options.pageSize ?? 50;
+  const backoff = options.backoffMs ?? { first: 500, max: 15_000 };
+
+  const connection = signal<ConnectionState>("connecting");
+  const lastError = signal<string | null>(null);
+  const messages = signal<Message[]>([]);
+  const pending = signal<PendingMessage[]>([]);
+  const hasOlder = signal(false);
+  const loadingOlder = signal(false);
+  const loaded = signal(false);
+  const streaming = signal<string | null>(null);
+  const tasks = signal<TaskView[]>([]);
+  const details = signal<Record<string, TaskDetail>>({});
+  const triggers = signal<TriggerView[]>([]);
+  const browser = signal<BrowserState | null>(null);
+  const notes = signal<Notes | null>(null);
+  const conversations = signal<ConversationSummary[] | null>(null);
+  const searchQuery = signal("");
+  const searching = signal(false);
+  const searchResults = signal<SearchHit[] | null>(null);
+
+  let socket: SocketHandle | null = null;
+  let open = false;
+  let stopped = false;
+  let attempt = 0;
+  let retry: unknown = undefined;
+  let pendingSeq = 0;
+  let searchTimer: unknown = undefined;
+  let searchSeq = 0;
+
+  const maxId = () => {
+    const list = messages();
+    return list.length ? (list[list.length - 1] as Message).id : 0;
+  };
+
+  /** Adds messages, dropping ids already shown, and settles echoed user messages. */
+  function merge(incoming: Message[]) {
+    if (incoming.length === 0) return;
+    batch(() => {
+      const known = new Map(messages().map((m) => [m.id, m]));
+      let waiting = pending();
+      for (const m of incoming) {
+        if (known.has(m.id)) continue;
+        known.set(m.id, m);
+        if (m.role === "user") {
+          const i = waiting.findIndex((p) => p.text === m.text);
+          if (i >= 0) waiting = [...waiting.slice(0, i), ...waiting.slice(i + 1)];
+        }
+      }
+      messages.set([...known.values()].sort(byId));
+      pending.set(waiting);
+    });
+  }
+
+  function fail(error: unknown) {
+    if (error instanceof ApiError && error.status === 401) {
+      connection.set("unauthorized");
+      stopped = true;
+      socket?.close();
+      return;
+    }
+    lastError.set(error instanceof Error ? error.message : String(error));
+  }
+
+  async function catchUp(lastMessageId: number) {
+    try {
+      if (!loaded()) {
+        const page = await api.messages({ limit: pageSize });
+        merge(page.messages);
+        hasOlder.set(page.hasMore);
+        loaded.set(true);
+      }
+      // Fetch whatever came after the newest message shown, page by page.
+      let guard = 0;
+      while (maxId() < lastMessageId && guard++ < 100) {
+        const page = await api.messages({ after: maxId(), limit: 500 });
+        merge(page.messages);
+        if (!page.hasMore || page.messages.length === 0) break;
+      }
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  async function refreshTasks() {
+    try {
+      tasks.set((await api.tasks()).tasks);
+      for (const task of tasks()) if (task.waiting) void loadTask(task.id);
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  async function refreshTriggers() {
+    try {
+      triggers.set((await api.triggers()).triggers);
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  async function refreshBrowser() {
+    try {
+      browser.set(await api.browser());
+    } catch (error) {
+      // A daemon without a browser may refuse; no browser block then.
+      if (error instanceof ApiError && error.status === 401) fail(error);
+      else browser.set(null);
+    }
+  }
+
+  async function loadTask(id: string): Promise<TaskDetail | undefined> {
+    try {
+      const { task } = await api.task(id);
+      details.set({ ...details(), [id]: task });
+      return task;
+    } catch (error) {
+      fail(error);
+      return undefined;
+    }
+  }
+
+  function upsertTask(task: TaskView) {
+    const list = tasks();
+    const i = list.findIndex((t) => t.id === task.id);
+    tasks.set(i >= 0 ? [...list.slice(0, i), task, ...list.slice(i + 1)] : [...list, task]);
+    // A detail on screen follows its task; a new question needs its text.
+    if (details()[task.id] || task.waiting) void loadTask(task.id);
+  }
+
+  function handle(event: ServerEvent) {
+    switch (event.type) {
+      case "ready":
+        attempt = 0;
+        open = true;
+        connection.set("open");
+        lastError.set(null);
+        void catchUp(event.lastMessageId);
+        void refreshTasks();
+        void refreshTriggers();
+        void refreshBrowser();
+        return;
+      case "user_message":
+        merge([{ id: event.id, at: event.at, role: "user", text: event.text }]);
+        return;
+      case "assistant_delta":
+        streaming.set((streaming() ?? "") + event.text);
+        return;
+      case "assistant_message":
+        batch(() => {
+          streaming.set(null);
+          merge([{ id: event.id, at: event.at, role: "assistant", text: event.text }]);
+        });
+        return;
+      case "error":
+        batch(() => {
+          streaming.set(null);
+          merge([{ id: event.id, at: event.at, role: "error", text: event.message }]);
+        });
+        return;
+      case "task":
+        upsertTask(event.task);
+        return;
+      case "browser": {
+        const current = browser();
+        const next: BrowserState = {
+          enabled: true,
+          control: event.control,
+          ...(event.task ? { task: event.task } : {}),
+          ...(current?.viewLink ? { viewLink: current.viewLink } : {}),
+        };
+        browser.set(next);
+        // The link is never pushed; ask for it once something is to be seen.
+        if (event.control !== "nobody" && !current?.viewLink) void refreshBrowser();
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  function connect() {
+    if (stopped) return;
+    connection.set(attempt === 0 && !loaded() ? "connecting" : "reconnecting");
+    socket = options.openSocket({
+      onMessage(text) {
+        let event: ServerEvent;
+        try {
+          event = JSON.parse(text) as ServerEvent;
+        } catch {
+          return;
+        }
+        handle(event);
+      },
+      onClose() {
+        socket = null;
+        open = false;
+        if (stopped) return;
+        streaming.set(null);
+        connection.set("reconnecting");
+        const delay = Math.min(backoff.first * 2 ** attempt, backoff.max);
+        attempt += 1;
+        retry = clock.setTimeout(connect, delay);
+      },
+    });
+  }
+
+  function send(raw: string): boolean {
+    const text = raw.trim();
+    if (!text) return false;
+    const key = `p${++pendingSeq}`;
+    pending.set([...pending(), { key, text, at: new Date(clock.now()).toISOString() }]);
+    const event: ClientEvent = { type: "user_message", text };
+    if (socket && open) {
+      socket.send(JSON.stringify(event));
+    } else {
+      // Not connected: the HTTP API records it, and the reply comes once the socket is back.
+      api.postMessage(text).then(
+        (answer) => merge([answer.message]),
+        (error: unknown) => {
+          pending.set(pending().filter((p) => p.key !== key));
+          fail(error);
+        },
+      );
+    }
+    return true;
+  }
+
+  async function loadOlder() {
+    if (!hasOlder() || loadingOlder()) return;
+    const first = messages()[0];
+    if (!first) return;
+    loadingOlder.set(true);
+    try {
+      const page = await api.messages({ before: first.id, limit: pageSize });
+      merge(page.messages);
+      hasOlder.set(page.hasMore);
+    } catch (error) {
+      fail(error);
+    } finally {
+      loadingOlder.set(false);
+    }
+  }
+
+  async function runSearch(query: string) {
+    const seq = ++searchSeq;
+    if (!query.trim()) {
+      searching.set(false);
+      searchResults.set(null);
+      return;
+    }
+    searching.set(true);
+    try {
+      const { results } = await api.search(query.trim());
+      if (seq === searchSeq) searchResults.set(results);
+    } catch (error) {
+      if (seq === searchSeq) searchResults.set([]);
+      fail(error);
+    } finally {
+      if (seq === searchSeq) searching.set(false);
+    }
+  }
+
+  const waitingTasks = computed(() => tasks().filter((t) => t.status === "running" && t.waiting));
+  /** The assistant owes a reply: something was sent and not answered yet, or a reply is being written. */
+  const replying = computed(() => {
+    if (streaming() !== null || pending().length > 0) return true;
+    const list = messages();
+    return list.length > 0 && (list[list.length - 1] as Message).role === "user";
+  });
+
+  return {
+    connection,
+    lastError,
+    messages,
+    pending,
+    hasOlder,
+    loadingOlder,
+    loaded,
+    streaming,
+    tasks,
+    details,
+    triggers,
+    browser,
+    notes,
+    conversations,
+    searchQuery,
+    searching,
+    searchResults,
+    waitingTasks,
+    replying,
+
+    start() {
+      stopped = false;
+      connect();
+    },
+    stop() {
+      stopped = true;
+      if (retry !== undefined) clock.clearTimeout(retry);
+      if (searchTimer !== undefined) clock.clearTimeout(searchTimer);
+      socket?.close();
+      socket = null;
+    },
+    send,
+    loadOlder,
+    loadTask,
+    refreshTasks,
+    refreshTriggers,
+    refreshBrowser,
+    async cancelTask(id: string) {
+      try {
+        await api.cancelTask(id);
+        await refreshTasks();
+      } catch (error) {
+        fail(error);
+      }
+    },
+    async fireTrigger(name: string): Promise<string | undefined> {
+      try {
+        const { outcome } = await api.fireTrigger(name);
+        await refreshTriggers();
+        return outcome;
+      } catch (error) {
+        fail(error);
+        return undefined;
+      }
+    },
+    async deleteTrigger(name: string) {
+      try {
+        await api.deleteTrigger(name);
+        triggers.set(triggers().filter((t) => t.name !== name));
+      } catch (error) {
+        fail(error);
+      }
+    },
+    async takeover() {
+      try {
+        browser.set({ ...(await api.takeover()).browser, ...(browser()?.viewLink ? { viewLink: browser()?.viewLink } : {}) });
+      } catch (error) {
+        fail(error);
+      }
+    },
+    async handback() {
+      try {
+        browser.set({ ...(await api.handback()).browser, ...(browser()?.viewLink ? { viewLink: browser()?.viewLink } : {}) });
+      } catch (error) {
+        fail(error);
+      }
+    },
+    async newSession(): Promise<{ ok: boolean; message?: string }> {
+      try {
+        await api.newSession();
+        conversations.set(null);
+        return { ok: true };
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) return { ok: false, message: error.message };
+        fail(error);
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    async loadNotes() {
+      try {
+        notes.set(await api.notes());
+      } catch (error) {
+        fail(error);
+      }
+    },
+    async loadConversations() {
+      try {
+        conversations.set((await api.conversations()).conversations);
+      } catch (error) {
+        fail(error);
+      }
+    },
+    /** Sets the memory query; the search runs once typing pauses. */
+    search(query: string) {
+      searchQuery.set(query);
+      if (searchTimer !== undefined) clock.clearTimeout(searchTimer);
+      if (!query.trim()) {
+        void runSearch("");
+        return;
+      }
+      searching.set(true);
+      searchTimer = clock.setTimeout(() => void runSearch(query), options.searchDebounceMs ?? 400);
+    },
+    async memoryMessages(session: string, from: number, to?: number): Promise<RawMessage[]> {
+      try {
+        return (await api.memoryMessages(session, from, to)).messages;
+      } catch (error) {
+        fail(error);
+        return [];
+      }
+    },
+  };
+}

@@ -1,0 +1,147 @@
+// What cutiepi does on its own: 正在做 (running tasks), 在留意 (triggers) and
+// 已完成 (finished and failed tasks, newest first, 20 at a time). A row opens
+// to its detail; running tasks can be stopped, triggers run now or deleted.
+
+import { Scroll, Text, View, signal } from "nsh";
+import { AlertDialog } from "nsh/base";
+import { Button } from "../components/Button";
+import { TaskRows, type TaskRow } from "../components/TaskRows";
+import { dayLabel, duration, scheduleInWords, shortBrief, shortTime } from "../data/format";
+import type { Store } from "../data/store";
+import type { TaskDetail, TaskView, TriggerView } from "../data/types";
+import { s } from "../strings";
+import { shadow } from "../theme/tokens";
+
+const PAGE = 20;
+const num = (id: string) => Number(id.replace(/^\D+/, "")) || undefined;
+
+function details(task: TaskView, detail: TaskDetail | undefined): TaskRow["details"] {
+  const lines: TaskRow["details"] = [];
+  for (const q of detail?.questions ?? []) {
+    lines.push({ label: `问：${q.text}`, meta: q.answer ? "" : s.noAnswerYet });
+    if (q.answer) lines.push({ label: `${s.answerLabel}：${q.answer}`, meta: "" });
+  }
+  if (detail?.summary) lines.push({ label: `${s.summaryLabel}：${detail.summary}`, meta: "" });
+  if (task.failure) lines.push({ label: `${s.failureLabel}：${task.failure}`, meta: "" });
+  lines.push({ label: shortTime(task.createdAt, Date.now()), meta: `${task.tokens} tokens` });
+  return lines;
+}
+
+function taskRow(task: TaskView, detail: TaskDetail | undefined): TaskRow {
+  const finished = task.status !== "running";
+  return {
+    key: task.id,
+    label: shortBrief(task.brief, 28),
+    amount: finished
+      ? duration(task.createdAt, task.finishedAt ?? task.updatedAt)
+      : task.waiting
+        ? s.waitingAnswer
+        : s.running,
+    status: task.status === "done" ? "done" : task.status === "failed" ? "failed" : "running",
+    pillLabel: task.status === "done" ? s.completed : task.status === "failed" ? s.failed : undefined,
+    step: num(task.id),
+    detailText: task.brief,
+    details: details(task, detail),
+    actions: finished ? [] : [{ key: "stop", label: s.stop, destructive: true }],
+  };
+}
+
+function triggerRow(trigger: TriggerView): TaskRow {
+  return {
+    key: trigger.name,
+    label: shortBrief(trigger.brief, 28),
+    amount: scheduleInWords(trigger.kind, trigger.schedule),
+    status: "scheduled",
+    detailText: trigger.brief,
+    details: [
+      { label: trigger.lastFiredAt ? s.lastRun(dayLabel(trigger.lastFiredAt, Date.now())) : s.neverRun, meta: s.fired(trigger.fired) },
+    ],
+    actions: [
+      { key: "fire", label: s.runNow },
+      { key: "delete", label: s.delete, destructive: true },
+    ],
+  };
+}
+
+function Section(props: { title: string; count: number; empty: string; children: import("nsh").JSX.Element }) {
+  return (
+    <View class="flex-col gap-2.5">
+      <View class="flex-row items-center gap-2 px-0.5">
+        <Text class="text-[13px] font-semibold text-ink">{props.title}</Text>
+        <View class={`h-5 items-center justify-center rounded-md bg-inset px-1.5 ${shadow.hairline}`}>
+          <Text class="text-[11.5px] font-medium tabular-nums text-ink-2">{String(props.count)}</Text>
+        </View>
+      </View>
+      {props.count === 0 ? <Text class="px-0.5 text-[12.5px] text-ink-3">{props.empty}</Text> : props.children}
+    </View>
+  );
+}
+
+export function ActivityPage(props: { store: Store }) {
+  const store = props.store;
+  const shown = signal(PAGE);
+  const notice = signal<string | null>(null);
+  const running = () => store.tasks().filter((t) => t.status === "running");
+  const finished = () =>
+    store
+      .tasks()
+      .filter((t) => t.status !== "running")
+      .sort((a, b) => Date.parse(b.finishedAt ?? b.updatedAt) - Date.parse(a.finishedAt ?? a.updatedAt));
+
+  const onTrigger = async (name: string, action: string) => {
+    if (action === "fire") {
+      const outcome = await store.fireTrigger(name);
+      if (outcome) notice.set(outcome === "started" ? s.fireStarted : s.fireDropped(outcome));
+      return;
+    }
+    const trigger = store.triggers().find((t) => t.name === name);
+    const answer = await AlertDialog.show({
+      title: s.deleteTitle(trigger ? shortBrief(trigger.brief) : name),
+      description: s.deleteBody,
+      actions: [
+        { id: "cancel", label: s.cancel, role: "cancel" },
+        { id: "delete", label: s.delete, role: "destructive" },
+      ],
+    });
+    if (answer.action === "delete") await store.deleteTrigger(name);
+  };
+
+  return (
+    <Scroll class="min-h-0 flex-1" contentClass="items-center px-4 pb-16 pt-8 sm:px-8">
+      <View class="w-full max-w-[720px] flex-col gap-8">
+        <Section title={s.doing} count={running().length} empty={s.nothingDoing}>
+          <TaskRows
+            variant="list"
+            class="max-w-none"
+            rows={running().map((t) => taskRow(t, store.details()[t.id]))}
+            onToggleRow={(key, open) => open && void store.loadTask(key)}
+            onAction={(key) => void store.cancelTask(key)}
+            noRetry
+          />
+        </Section>
+        <Section title={s.watching} count={store.triggers().length} empty={s.nothingWatching}>
+          <View class="flex-col gap-2">
+            <TaskRows variant="list" class="max-w-none" rows={store.triggers().map(triggerRow)} onAction={(name, a) => void onTrigger(name, a)} />
+            {notice() ? <Text class="px-0.5 text-[12px] text-ink-3">{notice() ?? ""}</Text> : null}
+          </View>
+        </Section>
+        <Section title={s.finished} count={finished().length} empty={s.nothingFinished}>
+          <View class="flex-col gap-2">
+            <TaskRows
+              variant="list"
+              class="max-w-none"
+              rows={finished()
+                .slice(0, shown())
+                .map((t) => taskRow(t, store.details()[t.id]))}
+              onToggleRow={(key, open) => open && void store.loadTask(key)}
+              noRetry
+            />
+            {finished().length > shown() ? (
+              <Button variant="quiet" size="sm" label={s.showMore} class="self-start" onPress={() => shown.set(shown() + PAGE)} />
+            ) : null}
+          </View>
+        </Section>
+      </View>
+    </Scroll>
+  );
+}

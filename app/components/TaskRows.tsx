@@ -10,7 +10,11 @@ import { fadeIn, fadeUp, popIn } from "../theme/motion";
 import { shadow } from "../theme/tokens";
 import { Icon } from "./Icon";
 
-export type TaskStatus = "pending" | "running" | "failed" | "done";
+/** `scheduled`: something watched on a schedule (a clock instead of a ring). */
+export type TaskStatus = "pending" | "running" | "failed" | "done" | "scheduled";
+
+/** A button in an open row. */
+export type TaskAction = { key: string; label: string; destructive?: boolean };
 
 /** One detail line shown when a row is open. */
 export type TaskDetail = { label: string; meta: string };
@@ -24,6 +28,12 @@ export type TaskRow = {
   /** Shown in the ring while pending or running. */
   step?: number;
   details: TaskDetail[];
+  /** Prose shown above the detail lines when the row is open. */
+  detailText?: string;
+  /** Buttons at the bottom of the open row. */
+  actions?: TaskAction[];
+  /** Replaces the status pill's label (done and failed rows). */
+  pillLabel?: string;
 };
 
 export type TaskRowsLabels = { completed: string; failed: string };
@@ -40,6 +50,10 @@ export type TaskRowsProps = {
   onToggleRow?: (key: string, open: boolean) => void;
   /** The retry control of a failed row was pressed. */
   onRetry?: (key: string) => void;
+  /** A button of an open row was pressed. */
+  onAction?: (rowKey: string, actionKey: string) => void;
+  /** Hide the retry control on failed rows. */
+  noRetry?: boolean;
   class?: string;
 };
 
@@ -106,7 +120,7 @@ function Pill(props: { tone: "green" | "red"; label: string; onRetry?: () => voi
       style={m.style}
     >
       <Text class="text-[11.5px] font-medium">{props.label}</Text>
-      {props.tone === "red" ? (
+      {props.tone === "red" && props.onRetry ? (
         <Button onPress={() => props.onRetry?.()} accessibilityLabel="Retry" hitSlop={6}>
           <View style={spin.style}>
             <Icon glyph="retry" size={12} strokeWidth={3} />
@@ -125,6 +139,8 @@ function Row(props: {
   labels: TaskRowsLabels;
   onPress: () => void;
   onRetry: () => void;
+  onAction: (key: string) => void;
+  noRetry: boolean;
 }) {
   const m = createMotion({ enter: fadeUp({ duration: 450, delay: props.index * 80 }) });
   const status = () => props.row.status;
@@ -143,10 +159,27 @@ function Row(props: {
             <View class="w-6 items-center">
               <View class="w-px flex-1 bg-line" />
             </View>
-            <View class="flex-1 flex-col gap-1.5">
+            <View class="min-w-0 flex-1 flex-col gap-1.5">
+              {props.row.detailText ? (
+                <Text class="select-text text-[12.5px] leading-[20px] text-ink-2">{props.row.detailText}</Text>
+              ) : null}
               {props.row.details.map((d, j) => (
                 <Detail detail={d} index={j} />
               ))}
+              {props.row.actions && props.row.actions.length > 0 ? (
+                <View class="mt-1 flex-row flex-wrap gap-1.5">
+                  {props.row.actions.map((a) => (
+                    <Button
+                      onPress={() => props.onAction(a.key)}
+                      class={`h-[27px] items-center justify-center rounded-full px-3 transition-colors duration-100 ${
+                        a.destructive ? "bg-red-tint text-red hover:opacity-80" : `bg-surface text-ink ${shadow.btn} hover:bg-inset`
+                      }`}
+                    >
+                      <Text class="text-[12.5px] font-medium">{a.label}</Text>
+                    </Button>
+                  ))}
+                </View>
+              ) : null}
             </View>
           </View>
         }
@@ -162,6 +195,10 @@ function Row(props: {
               <Badge tone="green" />
             ) : status() === "failed" ? (
               <Badge tone="red" />
+            ) : status() === "scheduled" ? (
+              <View class="text-ink-3">
+                <Icon glyph="clock" size={17} strokeWidth={1.8} />
+              </View>
             ) : (
               <SpinnerRing active={status() === "running"} step={props.row.step} />
             )}
@@ -169,9 +206,9 @@ function Row(props: {
           <Text class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{props.row.label}</Text>
           <Text class="text-[12.5px] tabular-nums text-ink-2">{props.row.amount}</Text>
           {status() === "done" ? (
-            <Pill tone="green" label={props.labels.completed} />
+            <Pill tone="green" label={props.row.pillLabel ?? props.labels.completed} />
           ) : status() === "failed" ? (
-            <Pill tone="red" label={props.labels.failed} onRetry={props.onRetry} />
+            <Pill tone="red" label={props.row.pillLabel ?? props.labels.failed} onRetry={props.noRetry ? undefined : props.onRetry} />
           ) : null}
           <View class="-ml-2 size-7 shrink-0 items-center justify-center rounded-full text-ink-3">
             <Icon glyph="chevronDown" size={15} strokeWidth={2.2} rotate={props.open ? 180 : 0} />
@@ -224,6 +261,8 @@ export function TaskRows(props: TaskRowsProps) {
               props.onToggleRow?.(key, next);
             }}
             onRetry={() => props.onRetry?.(row().key)}
+            onAction={(key) => props.onAction?.(row().key, key)}
+            noRetry={props.noRetry ?? false}
           />
         )}
       </Each>

@@ -1,9 +1,9 @@
 {
-  "name": "cutiepi-ui",
+  "name": "cutiepi",
   "id": "dev.cutiepi.ui",
   "version": "0.1.0",
   "build": 1,
-  "entry": "Gallery.tsx",
+  "entry": "App.tsx",
   "theme": "theme/theme.json",
   "tailwind": {
     "radius": {
