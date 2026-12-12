@@ -8,6 +8,7 @@
     "chat": "bun run src/chat.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
+    "eval": "bun run evals/run.ts",
     "spike:m0": "bun run spike/m0.ts",
     "spike:real": "bun run spike/real-model.ts"
   },

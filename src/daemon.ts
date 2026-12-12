@@ -12,7 +12,7 @@ import { type Handoff, HandoffStore, writeHandoff } from "./handoff.ts";
 import { Ledger } from "./ledger.ts";
 import { createZgIndex, type HistoryIndex } from "./history-index.ts";
 import { createMemoryTools } from "./memory-tools.ts";
-import { createModel } from "./model.ts";
+import { BACKGROUND_PROVIDER_ID, createModel } from "./model.ts";
 import { Notes } from "./notes.ts";
 import { Outbox, parseQuietHours } from "./outbox.ts";
 import { createPeerTools, PEER_PROTOCOL_NOTE } from "./peer-tools.ts";
@@ -32,6 +32,8 @@ export interface Daemon {
 	/** These change when the front session is rotated. */
 	readonly frontSessionId: string;
 	readonly frontSessionFile: string | undefined;
+	/** Whether the front session is in the middle of a run. */
+	readonly frontBusy: boolean;
 	readonly ledger: Ledger;
 	readonly supervisor: Supervisor;
 	readonly notes: Notes;
@@ -121,6 +123,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 
 	const model = await createModel(config.model, paths.piAgentDir);
 	const factoryDeps: SessionFactoryDeps = { model, piAgentDir: paths.piAgentDir, sessionsDir: paths.sessionsDir };
+	const backgroundDeps: SessionFactoryDeps = config.backgroundModel
+		? { ...factoryDeps, model: await createModel(config.backgroundModel, paths.piAgentDir, BACKGROUND_PROVIDER_ID) }
+		: factoryDeps;
 	const requestLog = (label: string) =>
 		config.logRequests ? [requestLogExtension(join(paths.logsDir, "requests.jsonl"), label)] : [];
 
@@ -143,7 +148,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		// Background sessions keep Pi's default coding prompt and tools, and get the same peer tools.
 		spawn: async (taskId) => {
 			const peer = createPeerTools(supervisor);
-			const session = await createSession(factoryDeps, {
+			const session = await createSession(backgroundDeps, {
 				cwd: config.workspaceDir,
 				appendSystemPrompt: PEER_PROTOCOL_NOTE,
 				contextFiles: true,
@@ -517,6 +522,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		},
 		get frontSessionFile() {
 			return front.session.sessionFile;
+		},
+		get frontBusy() {
+			return front.session.isStreaming;
 		},
 		ledger,
 		supervisor,

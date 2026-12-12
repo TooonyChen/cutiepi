@@ -20,6 +20,8 @@ export interface Config {
 	/** 0 lets the OS pick a free port. */
 	port: number;
 	model: ModelConfig;
+	/** The model background sessions run on. The front session's model when absent. */
+	backgroundModel?: ModelConfig;
 	/** Append every outgoing model request to <dataDir>/logs/requests.jsonl. */
 	logRequests: boolean;
 	/** Directory background sessions work in. */
@@ -88,6 +90,21 @@ function searchModel(env: Record<string, string | undefined>): string {
 	return value;
 }
 
+/** Set CUTIEPI_BACKGROUND_MODEL to run background sessions on another model, by default at the same endpoint. */
+function backgroundModel(env: Record<string, string | undefined>, contextWindow: number): Pick<Config, "backgroundModel"> {
+	const id = env.CUTIEPI_BACKGROUND_MODEL?.trim();
+	if (!id) return {};
+	return {
+		backgroundModel: {
+			baseUrl: env.CUTIEPI_BACKGROUND_BASE_URL?.trim() || required(env, "OPENAI_BASE_URL"),
+			apiKey: env.CUTIEPI_BACKGROUND_API_KEY?.trim() || required(env, "OPENAI_API_KEY"),
+			id,
+			contextWindow: integer(env, "CUTIEPI_BACKGROUND_CONTEXT_WINDOW", contextWindow),
+			maxTokens: integer(env, "CUTIEPI_BACKGROUND_MAX_TOKENS", integer(env, "CUTIEPI_MAX_TOKENS", 8192)),
+		},
+	};
+}
+
 function quietHours(env: Record<string, string | undefined>): string {
 	const value = env.CUTIEPI_QUIET_HOURS?.trim() || "23:00-08:00";
 	try {
@@ -132,6 +149,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 			askTimeoutMs: integer(env, "CUTIEPI_ASK_TIMEOUT_S", 900) * 1000,
 			taskTokenBudget: integer(env, "CUTIEPI_TASK_TOKEN_BUDGET", 2_000_000),
 		},
+		...backgroundModel(env, contextWindow),
 		searchModel: searchModel(env),
 		quietHours: quietHours(env),
 		...telegram(env),

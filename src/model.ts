@@ -5,6 +5,8 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ModelConfig } from "./config.ts";
 
 const PROVIDER_ID = "cutiepi";
+/** Background sessions may run on another model, registered under its own provider name. */
+export const BACKGROUND_PROVIDER_ID = "cutiepi-background";
 
 /**
  * Pi reads `$NAME` as an environment reference and a leading `!` as a command.
@@ -15,12 +17,12 @@ function literalApiKey(key: string): string {
 	return escaped.startsWith("!") ? `$${escaped}` : escaped;
 }
 
-export async function createModel(config: ModelConfig, piAgentDir: string) {
+export async function createModel(config: ModelConfig, piAgentDir: string, providerId: string = PROVIDER_ID) {
 	const modelRuntime = await ModelRuntime.create({
 		authPath: join(piAgentDir, "auth.json"),
 		modelsPath: join(piAgentDir, "models.json"),
 	});
-	modelRuntime.registerProvider(PROVIDER_ID, {
+	modelRuntime.registerProvider(providerId, {
 		baseUrl: config.baseUrl,
 		apiKey: literalApiKey(config.apiKey),
 		api: "openai-completions",
@@ -37,7 +39,7 @@ export async function createModel(config: ModelConfig, piAgentDir: string) {
 			},
 		],
 	});
-	const model = modelRuntime.getModel(PROVIDER_ID, config.id);
+	const model = modelRuntime.getModel(providerId, config.id);
 	if (!model) throw new Error(`model "${config.id}" could not be registered`);
 	return { modelRuntime, model };
 }

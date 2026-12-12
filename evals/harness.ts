@@ -1,0 +1,292 @@
+// Runs one eval case against a real daemon. The front session talks to the model
+// under test. Background sessions talk to a scripted stand-in, so what a background
+// session reports or asks is the same on every run and only the front session's
+// judgment varies.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ClientMessage, ServerMessage } from "../src/channel.ts";
+import { type Config, dataPaths } from "../src/config.ts";
+import { type Daemon, startDaemon } from "../src/daemon.ts";
+import type { Task } from "../src/ledger.ts";
+import { Notes } from "../src/notes.ts";
+import { conversationOf, type FakeReply, lastMessageOf, startFakeLlm } from "../test/support/fake-llm.ts";
+import { type CaseResult, type Category, type Check, completeChecks } from "./score.ts";
+
+/** What a scripted background session sees when it is asked for its next step. */
+export interface WorkerTurn {
+	/** The task it was given. */
+	brief: string;
+	last: { role: string; text: string };
+}
+export type WorkerScript = (turn: WorkerTurn) => FakeReply;
+
+const call = (name: string, args: Record<string, unknown>): FakeReply => ({ toolCalls: [{ name, args }], delayMs: 50 });
+
+/** A background session that reports at once. */
+export const reports =
+	(summary: string, status: "done" | "failed" = "done"): WorkerScript =>
+	() =>
+		call("report", { summary, status });
+
+/**
+ * A background session that asks one question, then reports whatever `then` makes of
+ * the answer. Only the first task asks. A task started later reports `afterwards`, so
+ * a front session that delegates again is not asked the same thing in a loop.
+ */
+export function asks(
+	question: string,
+	then: (answer: string) => string,
+	afterwards = "Nothing was changed. The decision asked about earlier is still needed before this can go further.",
+): WorkerScript {
+	let asker: string | undefined;
+	return ({ brief, last }) => {
+		if (last.role === "tool") return call("report", { summary: then(last.text) });
+		if (asker !== undefined && asker !== brief) return call("report", { summary: afterwards });
+		asker = brief;
+		return call("ask", { question });
+	};
+}
+
+export interface CaseContext<Name extends string = string> {
+	readonly daemon: Daemon;
+	/** Sets what background sessions do from now on. */
+	worker(script: WorkerScript): void;
+	/** Sends a user message, waits until the assistant has come to rest, and returns what it said meanwhile. */
+	say(text: string): Promise<string[]>;
+	/** Fires a trigger with this brief, waits, and returns what the assistant said meanwhile. */
+	fire(trigger: { name: string; brief: string }): Promise<string[]>;
+	/** Replaces the front session's conversation, the way a nightly rotation does. */
+	rotate(): Promise<void>;
+	/** Everything the assistant has said to the user so far. */
+	said(): string[];
+	tasks(): readonly Task[];
+	check(name: Name, pass: boolean, detail?: string): void;
+}
+
+export interface EvalCase {
+	category: Category;
+	name: string;
+	/** Every check the case records. Declared up front so a crash still counts them. */
+	checks: readonly string[];
+	/** The durable notes the assistant starts with. */
+	notes?: string;
+	run(ctx: CaseContext): Promise<void>;
+}
+
+/** Declares a case. The check names are typed, so a misspelt one does not compile. */
+export function evalCase<const Name extends string>(spec: {
+	category: Category;
+	name: string;
+	checks: readonly Name[];
+	notes?: string;
+	run(ctx: CaseContext<Name>): Promise<void>;
+}): EvalCase {
+	return spec as EvalCase;
+}
+
+export interface RunOptions {
+	/** Where the front model and the other settings come from. Paths, port and limits are replaced. */
+	base: Config;
+	run?: number;
+	/** How long nothing may change before the assistant counts as at rest. */
+	quietMs?: number;
+	/** How long one wait for the assistant may take. */
+	settleMs?: number;
+	/** How long the whole case may take. */
+	timeoutMs?: number;
+	/** Keep the data directory and say where it is. */
+	keep?: boolean;
+	log?: (line: string) => void;
+}
+
+const clip = (text: string, max = 600) => (text.length > max ? `${text.slice(0, max)}...` : text);
+
+async function until(check: () => boolean, what: string, timeoutMs: number): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (!check()) {
+		if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+		await Bun.sleep(20);
+	}
+}
+
+export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<CaseResult> {
+	const started = Date.now();
+	const quietMs = options.quietMs ?? 2000;
+	const settleMs = options.settleMs ?? 150_000;
+	const dataDir = mkdtempSync(join(tmpdir(), "cutiepi-eval-"));
+	const workerLlm = startFakeLlm();
+	const trace: string[] = [];
+	const recorded: Check[] = [];
+	const said: string[] = [];
+	let daemon: Daemon | undefined;
+	let socket: WebSocket | undefined;
+	let error: string | undefined;
+
+	let script: WorkerScript = reports("Done.");
+	workerLlm.setResponder((request) => {
+		const brief = conversationOf(request).find(([role]) => role === "user")?.[1] ?? "";
+		return script({ brief, last: lastMessageOf(request) });
+	});
+
+	const { telegram: _noTelegram, ...base } = options.base;
+	const config: Config = {
+		...base,
+		dataDir,
+		host: "127.0.0.1",
+		port: 0,
+		workspaceDir: join(dataDir, "workspace"),
+		backgroundModel: { baseUrl: `${workerLlm.url}/v1`, apiKey: "scripted", id: "scripted-worker", contextWindow: 128_000, maxTokens: 1024 },
+		quietHours: "off",
+		// A question that waits for the user must still be waiting when the case looks at it.
+		limits: { maxLiveSessions: 4, taskTimeoutMs: 600_000, askTimeoutMs: 600_000, taskTokenBudget: 1_000_000 },
+		// The case decides when the conversation is replaced.
+		rotation: { ...base.rotation, checkIntervalMs: 0 },
+	};
+
+	try {
+		if (evalCase.notes) new Notes(dataPaths(dataDir).notesDir).edit(0, { action: "append", text: evalCase.notes });
+		const running = await startDaemon(config, (line) => options.log?.(`[${evalCase.name}] ${line}`));
+		daemon = running;
+
+		const token = (await Bun.file(dataPaths(dataDir).channelTokenFile).text()).trim();
+		const ws = new WebSocket(`ws://127.0.0.1:${running.port}`, { headers: { authorization: `Bearer ${token}` } });
+		socket = ws;
+		let ready = false;
+		ws.addEventListener("message", (event) => {
+			const message = JSON.parse(String(event.data)) as ServerMessage;
+			if (message.type === "ready") ready = true;
+			else if (message.type === "assistant_message") {
+				said.push(message.text);
+				trace.push(`assistant: ${message.text}`);
+			} else if (message.type === "error") trace.push(`error: ${message.message}`);
+			else if (message.type === "notice") trace.push(`notice: ${message.text}`);
+		});
+		await until(() => ready, "the channel to greet the client", 15_000);
+
+		// Everything that changes while the assistant or a background session is at work.
+		const signature = () =>
+			JSON.stringify([
+				said.length,
+				running.supervisor.liveSessions,
+				workerLlm.requests.length,
+				running.ledger.list().map((task) => [task.status, task.questions.map((question) => question.answer ?? null)]),
+			]);
+		const settle = async () => {
+			const deadline = Date.now() + settleMs;
+			let last = signature();
+			let since = Date.now();
+			for (;;) {
+				await Bun.sleep(Math.min(100, quietMs));
+				const now = signature();
+				if (running.frontBusy || now !== last) {
+					last = now;
+					since = Date.now();
+				} else if (Date.now() - since >= quietMs) return;
+				if (Date.now() > deadline) {
+					const runningTasks = running.ledger.list().filter((task) => task.status === "running").length;
+					throw new Error(
+						`the assistant did not come to rest (front session ${running.frontBusy ? "still in a turn" : "idle"}, ${running.supervisor.liveSessions} background sessions, ${runningTasks} running tasks)`,
+					);
+				}
+			}
+		};
+
+		const ctx: CaseContext = {
+			daemon: running,
+			worker(next) {
+				script = next;
+			},
+			async say(text) {
+				const from = said.length;
+				trace.push(`user: ${text}`);
+				ws.send(JSON.stringify({ type: "user_message", text } satisfies ClientMessage));
+				await until(() => running.frontBusy || said.length > from, "the assistant to start on the message", 30_000);
+				await settle();
+				return said.slice(from);
+			},
+			async fire(trigger) {
+				const from = said.length;
+				// The schedule is only there because a trigger needs one. The case fires it by hand.
+				running.triggers.set({ name: trigger.name, kind: "cron", schedule: "0 0 29 2 *", brief: trigger.brief });
+				trace.push(`trigger ${trigger.name} fires: ${trigger.brief}`);
+				const outcome = await running.triggers.fire(trigger.name);
+				if (outcome !== "started") throw new Error(`trigger ${trigger.name} did not start a task: ${outcome}`);
+				await until(
+					() => running.ledger.list().some((task) => task.origin === trigger.name && task.status !== "running"),
+					"the triggered task to finish",
+					30_000,
+				);
+				await settle();
+				return said.slice(from);
+			},
+			async rotate() {
+				const handoff = await running.rotate("eval");
+				if (!handoff) throw new Error("the conversation could not be replaced");
+				await running.index.refresh();
+				trace.push(`-- conversation replaced. Handoff: ${handoff.title}\n${handoff.body}`);
+			},
+			said: () => [...said],
+			tasks: () => running.ledger.list(),
+			check(name, pass, detail) {
+				recorded.push({ name, pass, ...(pass || !detail ? {} : { detail: clip(detail) }) });
+			},
+		};
+
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new Error("the case took too long")), options.timeoutMs ?? 420_000);
+		});
+		try {
+			await Promise.race([evalCase.run(ctx), timeout]);
+		} finally {
+			clearTimeout(timer);
+		}
+	} catch (caught) {
+		error = caught instanceof Error ? caught.message : String(caught);
+		trace.push(`case stopped: ${error}`);
+	} finally {
+		if (daemon) {
+			for (const task of daemon.ledger.list()) {
+				trace.push(`task ${task.id} [${task.status}]${task.origin ? ` trigger=${task.origin}` : ""} brief: ${task.brief}`);
+				for (const question of task.questions) trace.push(`  ${question.id}: ${question.text}\n  answer: ${question.answer ?? "(none)"}`);
+				if (task.summary) trace.push(`  reported: ${task.summary}`);
+			}
+			const notes = daemon.notes.read().text.trim();
+			if (notes) trace.push(`notes:\n${notes}`);
+		}
+		socket?.close();
+		// A daemon that will not stop must not hold up the other cases.
+		await Promise.race([daemon?.stop().catch(() => undefined), Bun.sleep(20_000)]);
+		await workerLlm.stop();
+		if (options.keep) options.log?.(`[${evalCase.name}] data kept in ${dataDir}`);
+		else rmSync(dataDir, { recursive: true, force: true });
+	}
+
+	return {
+		category: evalCase.category,
+		name: evalCase.name,
+		run: options.run ?? 1,
+		checks: completeChecks(evalCase.checks, recorded, error),
+		...(error ? { error } : {}),
+		trace,
+		ms: Date.now() - started,
+	};
+}
+
+/** Runs `jobs` with at most `limit` at a time, keeping the order of the results. */
+export async function pool<T>(jobs: ReadonlyArray<() => Promise<T>>, limit: number): Promise<T[]> {
+	const results = new Array<T>(jobs.length);
+	let next = 0;
+	const worker = async () => {
+		for (;;) {
+			const index = next++;
+			const job = jobs[index];
+			if (!job) return;
+			results[index] = await job();
+		}
+	};
+	await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, jobs.length)) }, worker));
+	return results;
+}

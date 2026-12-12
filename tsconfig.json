@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "spike", "test"]
+  "include": ["src", "spike", "test", "evals"]
 }

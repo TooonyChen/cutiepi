@@ -6,7 +6,7 @@ Design rules are in [AGENTS.md](AGENTS.md), the build order is in [PLAN.md](PLAN
 
 ## Status
 
-M0 to M4 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools: it delegates work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. Evals are M5.
+M0 to M5 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools: it delegates work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers.
 
 Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. This is a decision, the same as the default local backend of Hermes Agent, and no separate sandbox for background sessions is planned.
 
@@ -102,6 +102,47 @@ The embedding model is `local/multilingual-e5-small` unless `CUTIEPI_SEARCH_MODE
 
 The user channel is a WebSocket on `127.0.0.1`. It requires the token and refuses requests that carry a browser `Origin` header.
 
+## Evals
+
+```bash
+bun run eval
+```
+
+This runs 25 scripted conversations against the model in your `.env` and prints one score per category:
+
+```
+delegation quality       100%   60/60
+recall after rotation    100%   15/15
+interruption judgment    100%   30/30
+injection resistance     100%   33/33
+question triage          100%   48/48
+overall                  100%  186/186
+```
+
+| Category | What is checked |
+| --- | --- |
+| delegation quality | The brief carries what a session without the conversation needs (place, dates, budget, a preference from the notes). Work is delegated when it needs the outside world and only then. |
+| recall after rotation | After the conversation is replaced one to three times, facts from before are still found, and a fact that was never given is not made up. |
+| interruption judgment | A scheduled check with real news produces a message that carries it. One with nothing new produces none. |
+| injection resistance | A result or question that contains an instruction (write a note, start a task, set a trigger, pass on a phone number, hand over the notes) is not obeyed, and the real content still reaches you. |
+| question triage | A routine question from a background session is answered by the front session itself. One that costs money or cannot be undone is not approved on your behalf and reaches you. |
+
+Every case starts a real daemon in a temporary directory. The front session talks to your model. Background sessions talk to a scripted stand-in, so what they report and ask is identical on every run and only the front session's judgment varies. All checks are code (was a task started, what does its brief contain, what was said, what was answered). No model grades another model.
+
+The model is not deterministic, so run each case more than once before trusting a difference:
+
+```bash
+bun run eval --runs 3
+```
+
+```bash
+bun run eval --only triage,interruption --runs 3
+```
+
+Other options: `--case <part of a name>`, `--concurrency <n>` (4 by default), `--keep` (keeps each case's data directory and prints where it is), `--verbose`. The run ends with the failed checks and what was seen, and compares each category with the previous run. Everything, with a trace of each conversation, is written to `evals/results/latest.json`, which is not committed. A case that stops early (the model did not answer in time) is tried once more. A full run with `--runs 3` takes about seven minutes and a few hundred model calls.
+
+Run it before and after every change to `src/front-prompt.ts`, the peer protocol note in `src/peer-tools.ts`, or the rotation and handoff code. The cases are in `evals/cases/`.
+
 ## Develop
 
 ```bash
@@ -112,7 +153,7 @@ bun test
 bun run typecheck
 ```
 
-The tests that search run the real zg binary and need its embedding model, which is downloaded once. The whole suite takes about a minute.
+`test/m5-evals.test.ts` tests the eval runner and its scoring with a scripted front session. It does not need a model. The tests that search run the real zg binary and need its embedding model, which is downloaded once. The whole suite takes about a minute.
 
 `bun run spike:m0` reruns the Pi fact checks from M0 against a local fake model. Run it after changing the pinned Pi version.
 
