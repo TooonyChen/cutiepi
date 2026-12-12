@@ -10,6 +10,7 @@ import { type Config, dataPaths } from "./config.ts";
 import { FRONT_SYSTEM_PROMPT, FRONT_TOOLS } from "./front-prompt.ts";
 import { type Handoff, HandoffStore, writeHandoff } from "./handoff.ts";
 import { Ledger } from "./ledger.ts";
+import { createZgIndex, type HistoryIndex } from "./history-index.ts";
 import { createMemoryTools } from "./memory-tools.ts";
 import { createModel } from "./model.ts";
 import { Notes } from "./notes.ts";
@@ -31,6 +32,7 @@ export interface Daemon {
 	readonly supervisor: Supervisor;
 	readonly notes: Notes;
 	readonly handoffs: HandoffStore;
+	readonly index: HistoryIndex;
 	/**
 	 * Replaces the front session with a fresh one now, regardless of the rotation policy.
 	 * Returns the handoff that was written, or undefined when rotating was not possible.
@@ -77,6 +79,13 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const ledger = new Ledger(paths.ledgerFile);
 	const notes = new Notes(paths.notesDir);
 	const handoffs = new HandoffStore(paths.handoffsDir);
+	const index = createZgIndex({ dir: paths.searchDir, sessionsDir: paths.sessionsDir, handoffs });
+	/** Indexing embeds new text, which takes seconds. It runs in the background and replies do not wait for it. */
+	const refreshIndex = () => {
+		index.refresh().catch((error: unknown) => log(`search index not updated: ${error instanceof Error ? error.message : String(error)}`));
+	};
+	// Recall needs an index only once there is a handoff to recall from.
+	if (handoffs.list().length > 0) refreshIndex();
 	const bus = new Bus();
 	const supervisor: Supervisor = new Supervisor({
 		ledger,
@@ -126,7 +135,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			...(resumeFile ? { resumeFile } : {}),
 			extensions: [
 				peer.extension,
-				createMemoryTools({ notes, handoffs, sessionsDir: paths.sessionsDir, seededFromSession: latest?.session }),
+				createMemoryTools({ notes, index, sessionsDir: paths.sessionsDir, seededFromSession: latest?.session, log }),
 				...requestLog("front"),
 			],
 		});
@@ -289,6 +298,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			const handoff = await writeHandoff(loadTranscript(oldFile), complete);
 			if (!handoff) return undefined;
 			handoffs.save(handoff);
+			refreshIndex();
 
 			const next = await createFront(undefined, oldFile);
 			old.unbindFromChannel();
@@ -341,9 +351,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		supervisor,
 		notes,
 		handoffs,
+		index,
 		rotate,
 		async stop() {
 			if (rotationTimer) clearInterval(rotationTimer);
+			await index.idle();
 			front.unbindFromChannel();
 			await userChannel.stop();
 			front.detachFromBus();

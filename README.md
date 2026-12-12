@@ -47,6 +47,7 @@ Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DAT
 | `results/` | Full result of each task. Only a summary is sent to the requester |
 | `notes/` | Durable notes (`notes.md`), their version, and every earlier version under `history/` |
 | `handoffs/` | One handoff per finished front session. Each bullet points at the raw messages behind it |
+| `search/` | Markdown views of handoffs and transcripts, and zg's index over them. Derived: delete it and it is rebuilt |
 | `workspace/` | Working directory of background sessions (override with `CUTIEPI_WORKSPACE_DIR`) |
 | `channel-token` | Bearer token for the local user channel, readable by you only |
 | `logs/requests.jsonl` | Every outgoing model request, when `CUTIEPI_LOG_REQUESTS=1` |
@@ -64,7 +65,9 @@ State lives on disk in three layers.
 
 The front session is rotated when its context passes a token threshold, after a long idle period, or at a nightly hour, and only once the conversation has been quiet and no task it delegated is still running. On every user message the daemon searches older handoffs and puts matching bullets in front of the model. The model can also search handoffs and raw transcripts itself and read the raw messages behind any pointer.
 
-Search is lexical (BM25 over words, and over character pairs for Chinese). There are no embeddings.
+Search is done by [zg](https://github.com/zvec-ai/zvec-grep) (zvec-grep, Apache-2.0), installed with the project as a native binary of about 140 MB. The daemon keeps a folder of Markdown views of the handoffs and transcripts under `search/` in the data directory, with one heading per handoff bullet and one per message, and zg indexes that folder. The `history_search` tool uses zg's hybrid mode (BM25 fused with a local multilingual embedding model), so it also finds things said in other words or in another language. It always returns its closest guesses. The recall on every user message uses BM25 only and injects a bullet only when it shares at least two content words with the message.
+
+The first search downloads the embedding model (about 130 MB, into `~/.zvec-grep`). Indexing runs in the background after each new session and replies do not wait for it. zg publishes binaries for macOS, Windows and glibc Linux.
 
 The user channel is a WebSocket on `127.0.0.1`. It requires the token and refuses requests that carry a browser `Origin` header.
 
@@ -77,6 +80,8 @@ bun test
 ```bash
 bun run typecheck
 ```
+
+The tests that search run the real zg binary and need its embedding model, which is downloaded once. The whole suite takes about a minute.
 
 `bun run spike:m0` reruns the Pi fact checks from M0 against a local fake model. Run it after changing the pinned Pi version.
 

@@ -3,60 +3,58 @@
 
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { Claim, HandoffStore } from "./handoff.ts";
+import type { Claim } from "./handoff.ts";
+import { contentWords, type HistoryIndex } from "./history-index.ts";
 import { type Notes, StaleNotesError } from "./notes.ts";
-import { search } from "./search.ts";
-import { findTranscriptFile, listTranscriptFiles, loadTranscript, renderMessages } from "./transcript.ts";
+import { findTranscriptFile, loadTranscript, renderMessages } from "./transcript.ts";
 
 export interface MemoryDeps {
 	notes: Notes;
-	handoffs: HandoffStore;
+	index: HistoryIndex;
 	sessionsDir: string;
 	/** Session whose handoff is already in the system prompt in full. Its claims are not recalled again. */
 	seededFromSession?: string | undefined;
+	log?: (line: string) => void;
 }
 
 const RECALL_HITS = 3;
 /**
  * A recall is injected without being asked for, so one shared word is not enough.
- * BM25 scores are no use as a threshold here: with a handful of handoffs they are all small.
+ * zg's BM25 score is no use as a threshold here: it counts words like "the" and "的",
+ * and with a handful of handoffs every score is small.
  */
-const RECALL_MIN_MATCHED_TERMS = 2;
-const SEARCH_HITS = 5;
+const RECALL_MIN_SHARED_WORDS = 2;
+const SEARCH_HITS = 8;
 const READ_MAX_MESSAGES = 40;
 const READ_CHARS_PER_MESSAGE = 3000;
 
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: {} });
 const pointer = (claim: Pick<Claim, "session" | "from" | "to">) =>
 	`session ${claim.session} ${claim.from === claim.to ? `[m${claim.from}]` : `[m${claim.from}-m${claim.to}]`}`;
+const claimLine = (claim: Claim) => `- ${claim.created.slice(0, 10)}: ${claim.text} (${pointer(claim)})`;
 
-/** Handoff claims that share at least `minMatched` terms with the text, best first. */
-export function recall(deps: MemoryDeps, query: string, limit: number, minMatched: number): Claim[] {
-	const claims = deps.handoffs.claims().filter((claim) => claim.session !== deps.seededFromSession);
-	return search(
-		claims.map((claim) => ({ text: claim.text, value: claim })),
-		query,
-		limit * 4,
-	)
-		.filter((hit) => hit.matched >= minMatched)
-		.slice(0, limit)
-		.map((hit) => hit.value);
-}
-
-/**
- * Raw transcript messages that match the text, best first. Reads every transcript on each
- * call. The asking session is left out: it already has its own conversation, and the
- * question it is asking right now would otherwise be the best match.
- */
-function searchTranscripts(deps: MemoryDeps, query: string, limit: number, askingSession: string) {
-	const docs = listTranscriptFiles(deps.sessionsDir).flatMap((file) => {
-		const transcript = loadTranscript(file);
-		if (transcript.sessionId === askingSession) return [];
-		return transcript.messages
-			.filter((m) => m.role !== "memory")
-			.map((m) => ({ text: m.text, value: { session: transcript.sessionId, message: m } }));
+/** Handoff claims that share at least two content words with the text, best first. */
+export async function recall(deps: MemoryDeps, query: string): Promise<Claim[]> {
+	const words = contentWords(query);
+	if (words.length < RECALL_MIN_SHARED_WORDS) return [];
+	const hits = await deps.index.search(words.join(" "), {
+		mode: "exact",
+		kind: "claim",
+		limit: RECALL_HITS * 4,
+		// Recall runs before every reply, so it never waits for the index to be rebuilt.
+		upToDate: false,
+		excludeSessions: deps.seededFromSession ? [deps.seededFromSession] : [],
 	});
-	return search(docs, query, limit).map((hit) => hit.value);
+	return hits
+		.flatMap((hit) => {
+			if (hit.kind !== "claim") return [];
+			const claimText = hit.claim.text.toLowerCase();
+			const shared = words.filter((word) => claimText.includes(word)).length;
+			return shared >= RECALL_MIN_SHARED_WORDS ? [{ claim: hit.claim, shared, score: hit.score }] : [];
+		})
+		.sort((a, b) => b.shared - a.shared || b.score - a.score)
+		.slice(0, RECALL_HITS)
+		.map((hit) => hit.claim);
 }
 
 export function createMemoryTools(deps: MemoryDeps): ExtensionFactory {
@@ -66,18 +64,23 @@ export function createMemoryTools(deps: MemoryDeps): ExtensionFactory {
 
 		// Recall: on every user message, look the message up in the handoffs and put the
 		// best hits in front of the model. Stored in the transcript, so the prefix stays stable.
-		pi.on("before_agent_start", (event) => {
+		pi.on("before_agent_start", async (event) => {
 			if (event.messageType !== "user") return;
-			const hits = recall(deps, event.prompt, RECALL_HITS, RECALL_MIN_MATCHED_TERMS).filter(
-				(claim) => !recalled.has(`${claim.session}:${claim.from}:${claim.text}`),
-			);
+			let found: Claim[];
+			try {
+				found = await recall(deps, event.prompt);
+			} catch (error) {
+				// A broken search must not stop the user from getting an answer.
+				deps.log?.(`recall skipped: ${error instanceof Error ? error.message : String(error)}`);
+				return;
+			}
+			const hits = found.filter((claim) => !recalled.has(`${claim.session}:${claim.from}:${claim.text}`));
 			if (hits.length === 0) return;
 			for (const claim of hits) recalled.add(`${claim.session}:${claim.from}:${claim.text}`);
-			const lines = hits.map((claim) => `- ${claim.created.slice(0, 10)}: ${claim.text} (${pointer(claim)})`);
 			return {
 				message: {
 					customType: "recall",
-					content: `<recall>\n${lines.join("\n").replace(/<(\/?recall)/gi, "&lt;$1")}\n</recall>`,
+					content: `<recall>\n${hits.map(claimLine).join("\n").replace(/<(\/?recall)/gi, "&lt;$1")}\n</recall>`,
 					display: false,
 				},
 			};
@@ -132,27 +135,29 @@ export function createMemoryTools(deps: MemoryDeps): ExtensionFactory {
 			name: "history_search",
 			label: "Search history",
 			description:
-				"Search earlier conversations. Returns matching handoff bullets and matching raw messages, each with a pointer (a session id and message numbers). Use history_read with a pointer to see the full messages.",
+				"Search earlier conversations by words or by meaning, in any language. Returns the closest handoff bullets and raw messages, best first, each with a pointer (a session id and message numbers). The search always returns its best guesses, so check that a result is about what you asked before you rely on it. Use history_read with a pointer to see the full messages.",
 			parameters: Type.Object({
-				query: Type.String({ description: "Words to look for." }),
+				query: Type.String({ description: "What to look for: a few words or a short question." }),
 			}),
 			async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-				const claims = recall({ ...deps, seededFromSession: undefined }, params.query, SEARCH_HITS, 1);
-				const messages = searchTranscripts(deps, params.query, SEARCH_HITS, ctx.sessionManager.getSessionId());
-				if (claims.length === 0 && messages.length === 0) return text("Nothing found.");
+				// The asking session is left out: it already has its own conversation, and the
+				// question it is asking right now would otherwise be the best match.
+				const hits = await deps.index.search(params.query, {
+					mode: "hybrid",
+					limit: SEARCH_HITS,
+					upToDate: true,
+					excludeSessions: [ctx.sessionManager.getSessionId()],
+				});
+				if (hits.length === 0) return text("Nothing found.");
+				const claims = hits.flatMap((hit) => (hit.kind === "claim" ? [claimLine(hit.claim)] : []));
+				const messages = hits.flatMap((hit) =>
+					hit.kind === "message"
+						? [`- ${hit.message.role}: ${hit.message.text.slice(0, 300).replace(/\s+/g, " ")} (session ${hit.session} [m${hit.message.n}])`]
+						: [],
+				);
 				const parts: string[] = [];
-				if (claims.length > 0) {
-					parts.push("From handoffs:", ...claims.map((claim) => `- ${claim.created.slice(0, 10)}: ${claim.text} (${pointer(claim)})`));
-				}
-				if (messages.length > 0) {
-					parts.push(
-						"From raw transcripts:",
-						...messages.map(
-							({ session, message }) =>
-								`- ${message.role}: ${message.text.slice(0, 300).replace(/\s+/g, " ")} (session ${session} [m${message.n}])`,
-						),
-					);
-				}
+				if (claims.length > 0) parts.push("From handoffs:", ...claims);
+				if (messages.length > 0) parts.push("From raw transcripts:", ...messages);
 				return text(parts.join("\n"));
 			},
 		});

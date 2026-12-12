@@ -2,7 +2,7 @@
 // yesterday" is answered from the handoff, and a detail that is not in the
 // handoff is found through the pointer to the raw transcript.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +20,9 @@ import {
 	systemPromptOf,
 } from "./support/fake-llm.ts";
 import { channelToken, connect, testConfig, waitFor } from "./support/harness.ts";
+
+// Searching runs the real zg binary, which loads an embedding model: seconds, not milliseconds.
+setDefaultTimeout(60_000);
 
 let llm: FakeLlm;
 let dataDir: string;
@@ -142,8 +145,11 @@ test("history_search finds handoff bullets and raw messages, each with a pointer
 	expect(result).toContain("From raw transcripts:");
 	expect(result).toContain(`user: The staging database listens on port 5433. (session ${oldSession} [m3])`);
 
-	await client.say("search: zebra crossing");
-	expect(conversationOf(lastFrontRequest()).filter(([role]) => role === "tool").at(-1)?.[1]).toBe("Nothing found.");
+	// The search also goes by meaning, across languages, so different words still find it.
+	await client.say("search: 测试环境的数据库端口");
+	expect(conversationOf(lastFrontRequest()).filter(([role]) => role === "tool").at(-1)?.[1]).toContain(
+		`The staging database listens on port 5433. (session ${oldSession} [m3])`,
+	);
 });
 
 test("a user message that matches an older handoff gets a recall, once", async () => {
@@ -160,6 +166,9 @@ test("a user message that matches an older handoff gets a recall, once", async (
 	await client.say("The bike repair is on Friday.");
 	const bikeSession = daemon.frontSessionId;
 	await daemon.rotate("forced");
+
+	// Indexing runs in the background after each rotation. Recall never waits for it, so the test does.
+	await daemon.index.refresh();
 
 	// Third session: the bike handoff is here in full, the tea handoff only as an index line.
 	await client.say("Which tea did I order?");

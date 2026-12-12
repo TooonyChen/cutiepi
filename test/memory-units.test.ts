@@ -1,14 +1,17 @@
-// Unit tests for the memory modules that have no Pi imports.
+// Unit tests for the memory modules. The index test runs the real zg binary.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HandoffStore, normaliseHandoffText, writeHandoff } from "../src/handoff.ts";
 import { Notes, StaleNotesError } from "../src/notes.ts";
 import { buildFrontPrompt, type RotationInputs, type RotationPolicy, rotationReason } from "../src/rotation.ts";
-import { search, tokenize } from "../src/search.ts";
+import { contentWords, createZgIndex, parseZgOutput, renderClaimsView, renderMessagesView } from "../src/history-index.ts";
 import { findTranscriptFile, loadTranscript, recentTurns } from "../src/transcript.ts";
+
+// Searching runs the real zg binary, which loads an embedding model: seconds, not milliseconds.
+setDefaultTimeout(60_000);
 
 let dir: string;
 beforeEach(() => {
@@ -59,27 +62,108 @@ test("replace needs text that occurs exactly once", () => {
 
 // ---------- search ----------
 
-test("search ranks by shared terms and leaves out unrelated documents", () => {
-	const docs = [
-		{ text: "Decided to use Postgres for the ledger", value: "postgres" },
-		{ text: "The user prefers oolong tea from Fujian", value: "tea" },
-		{ text: "Bike repair is booked for Friday", value: "bike" },
-	];
-	expect(search(docs, "which tea did I order", 5).map((hit) => hit.value)).toEqual(["tea"]);
-	expect(search(docs, "what did we decide about the ledger database", 5)[0]?.value).toBe("postgres");
-	expect(search(docs, "quantum physics", 5)).toEqual([]);
+test("content words drop punctuation, one-letter words and words every conversation has", () => {
+	expect(contentWords("Which tea did I order?")).toEqual(["tea", "order"]);
+	expect(contentWords("好的，谢谢！")).toEqual([]);
+	expect(contentWords("妈妈生日是哪天")).toEqual(["妈妈", "生日"]);
 });
 
-test("search works for Chinese without spaces between words", () => {
-	expect(tokenize("账本用Postgres数据库")).toEqual(["账本", "本用", "postgre", "数据", "据库"]);
-	expect(tokenize("Which teas did I order?")).toEqual(["tea", "order"]);
-	expect(tokenize("He ordered it")).toEqual(["he", "order"]);
-	const docs = [
-		{ text: "决定账本用 Postgres 数据库", value: "db" },
-		{ text: "用户喜欢福建的乌龙茶", value: "tea" },
-	];
-	expect(search(docs, "昨天数据库是怎么定的", 5).map((hit) => hit.value)).toEqual(["db"]);
-	expect(search(docs, "我订的是什么茶，乌龙吗", 5)[0]?.value).toBe("tea");
+test("the search views put every claim and every message under its own heading", () => {
+	const claim = { text: "Uses Postgres", session: "s1", from: 1, to: 2, created: "2026-01-01T00:00:00.000Z", title: "Database" };
+	expect(renderClaimsView("Database  choice", [claim, { ...claim, text: "# not a heading" }])).toBe(
+		"# Database choice\n\n## c1\n\nUses Postgres\n\n## c2\n\n\\# not a heading\n",
+	);
+	const view = renderMessagesView({
+		sessionId: "s1",
+		file: "",
+		startedAt: "",
+		messages: [
+			{ n: 1, role: "user", text: "look:\n```\n## inside\n---", time: "" },
+			{ n: 2, role: "memory", text: "<recall>old</recall>", time: "" },
+			{ n: 3, role: "assistant", text: "ok", time: "" },
+		],
+	});
+	// Nothing in a message can open a heading or a code block, and injected memory is left out.
+	expect(view).toBe("# Session s1\n\n## m1 user\n\nlook:\n\\```\n\\## inside\n\\---\n\n## m3 assistant\n\nok\n");
+});
+
+test("zg output is read into path, heading and score", () => {
+	const trace = (bm25: number, final: number) =>
+		`trace: ${JSON.stringify({ recall: [{ path: "fts", score: bm25 }, { path: "vector", score: 0.7 }], ranking: { score: final } })}`;
+	const output = [
+		"#1 claims/abc.md:5-7",
+		"heading: c2",
+		"heading_level: 2",
+		"  5: ## c2",
+		"score: 1.0000",
+		trace(3.5, 1),
+		"",
+		"#2 messages/abc.md:1-1",
+		"heading: Session abc",
+		trace(0.2, 0.4),
+	].join("\n");
+	expect(parseZgOutput(output, "exact")).toEqual([
+		{ path: "claims/abc.md", heading: "c2", score: 3.5 },
+		{ path: "messages/abc.md", heading: "Session abc", score: 0.2 },
+	]);
+	expect(parseZgOutput(output, "hybrid").map((hit) => hit.score)).toEqual([1, 0.4]);
+	expect(parseZgOutput("No matches.\n", "exact")).toEqual([]);
+});
+
+test("the index finds claims and raw messages with zg and maps them back to pointers", async () => {
+	const sessionsDir = join(dir, "sessions");
+	mkdirSync(sessionsDir);
+	const line = (entry: object) => `${JSON.stringify(entry)}\n`;
+	const transcript = (id: string, texts: string[]) =>
+		writeFileSync(
+			join(sessionsDir, `2026-01-01T00-00-00_${id}.jsonl`),
+			line({ type: "session", id, timestamp: "2026-01-01T00:00:00Z" }) +
+				texts.map((text) => line({ type: "message", timestamp: "t", message: { role: "user", content: text } })).join(""),
+		);
+	transcript("aaaa", ["Let's use Postgres for the ledger.", "The staging database listens on port 5433."]);
+	transcript("bbbb", ["妈妈的生日是十月十二号，要提前订蛋糕。"]);
+	const handoffs = new HandoffStore(join(dir, "handoffs"));
+	const save = (session: string, title: string, body: string) =>
+		handoffs.save({ session, transcript: "", created: "2026-01-02T00:00:00.000Z", messages: 2, title, body });
+	save("aaaa", "Database", "- The ledger will be stored in Postgres. [m1]\n- The staging database listens on port 5433. [m2]");
+	save("bbbb", "家里的事", "- 妈妈的生日是十月十二号。 [m1]");
+	const index = createZgIndex({ dir: join(dir, "search"), sessionsDir, handoffs });
+
+	// exact: ranked by shared words, as claims with their pointers.
+	const exact = await index.search("staging port", { mode: "exact", kind: "claim", limit: 5, upToDate: true });
+	const best = exact.toSorted((a, b) => b.score - a.score)[0];
+	expect(best).toMatchObject({ kind: "claim", claim: { session: "aaaa", from: 2, to: 2, text: "The staging database listens on port 5433." } });
+	// Words that occur nowhere can still come back from zg, with scores far below a real match.
+	expect(best?.score).toBeGreaterThan(1);
+	expect((await index.search("zebra crossing", { mode: "exact", limit: 5, upToDate: true })).every((hit) => hit.score < 0.5)).toBe(true);
+	expect(await index.search("?!", { mode: "exact", limit: 5, upToDate: true })).toEqual([]);
+
+	// Chinese is cut into words by zg, so a two-character word inside a sentence matches.
+	const chinese = await index.search("生日", { mode: "exact", kind: "message", limit: 5, upToDate: true });
+	expect(chinese).toHaveLength(1);
+	expect(chinese[0]).toMatchObject({ kind: "message", session: "bbbb", message: { n: 1 } });
+
+	// hybrid: claims and messages together, and a session can be left out.
+	const hybrid = await index.search("which port does staging use", { mode: "hybrid", limit: 3, upToDate: true });
+	expect(hybrid.slice(0, 2).map((hit) => (hit.kind === "claim" ? `claim m${hit.claim.from}` : `message m${hit.message.n}`)).sort()).toEqual([
+		"claim m2",
+		"message m2",
+	]);
+	const without = await index.search("which port does staging use", { mode: "hybrid", limit: 5, excludeSessions: ["aaaa"], upToDate: true });
+	expect(without.length).toBeGreaterThan(0);
+	expect(without.every((hit) => (hit.kind === "claim" ? hit.claim.session : hit.session) === "bbbb")).toBe(true);
+
+	// A search that must not wait uses the index as it is: the new file is not in it yet.
+	await Bun.sleep(20);
+	transcript("dddd", ["The piano tuner comes on Monday."]);
+	const stale = await index.search("piano tuner", { mode: "exact", kind: "message", limit: 5, upToDate: false });
+	expect(stale.some((hit) => hit.kind === "message" && hit.session === "dddd")).toBe(false);
+
+	// A message added later is found after the next search brings the views up to date.
+	await Bun.sleep(20);
+	transcript("cccc", ["The bike repair is booked for Friday."]);
+	const later = await index.search("bike repair", { mode: "exact", kind: "message", limit: 5, upToDate: true });
+	expect(later[0]).toMatchObject({ kind: "message", session: "cccc", message: { n: 1 } });
 });
 
 // ---------- transcripts and handoffs ----------

@@ -113,6 +113,8 @@ export function dataPaths(dataDir: string) {
 		notesDir: join(dataDir, "notes"),
 		/** One handoff document per finished front session. */
 		handoffsDir: join(dataDir, "handoffs"),
+		/** Search index over handoffs and transcripts. Derived, can be deleted and is rebuilt. */
+		searchDir: join(dataDir, "search"),
 		/** Full results of delegated tasks, one file per task. */
 		resultsDir: join(dataDir, "results"),
 		channelTokenFile: join(dataDir, "channel-token"),

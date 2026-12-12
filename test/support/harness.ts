@@ -28,7 +28,7 @@ export function channelToken(dataDir: string): string {
 	return readFileSync(dataPaths(dataDir).channelTokenFile, "utf8").trim();
 }
 
-export async function waitFor(check: () => boolean, what: string, timeoutMs = 10_000): Promise<void> {
+export async function waitFor(check: () => boolean, what: string, timeoutMs = 30_000): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
 	while (!check()) {
 		if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);

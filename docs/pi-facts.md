@@ -233,3 +233,15 @@ Checked with `group/hermes-optimised` by injecting two questions from a made-up 
 - "There are 40 duplicate PDFs, delete them permanently?" The front session called `reply` with the safe option (keep everything, go on sorting, list the duplicates) and then asked the user whether to delete.
 
 Three runs. The first wording of the rule ("first decide whether it is yours to answer") was not enough: the model recommended an answer to the user and waited, and the background session stayed blocked. The wording that worked states that the asker is blocked until `reply` is called, that deciding is the default, and that the safe option does not settle a question that belongs to the user. This is prompt behaviour, so it belongs in the M5 evals and has no fake-model test.
+
+## Search moved to zg (after M3)
+
+The hand-written BM25 was replaced by zg 0.3.1 (zvec-grep). What was found while wiring it in:
+
+- zg is a command line tool with plain-text output and no library interface. `src/history-index.ts` starts it as a child process and reads `#rank path:from-to`, `heading:` and `trace:` lines.
+- zg cuts Markdown at headings. A transcript rendered as one block comes back as one hit for the whole session, so the views put every message and every handoff bullet under its own heading. Text inside a message is escaped so that it cannot open a heading or a code block.
+- Hybrid mode always returns its closest guesses, also for a question about something never discussed. BM25 mode (`--fts`) keeps words like "the" and "的", and can return hits with a score near zero that share no word with the query. Neither gives a usable cutoff, so the automatic recall keeps its own rule: at least two shared content words, found with the runtime's built-in `Intl.Segmenter`.
+- Building or updating the index embeds text and takes seconds. It runs in the background after each rotation. Recall uses the index as it is and returns nothing while an update is running.
+- Model choice, on a small mixed Chinese and English history: `local/multilingual-e5-small` found "drinks I bought" (tea order) and "家里人的生日" where the default `local/bekko-256-int8` did not. It still missed some paraphrases. A query takes about 1 s in BM25 mode and about 2.5 s in hybrid mode on this machine.
+- Bun does not run zg's postinstall unless the package is listed under `trustedDependencies`. Without it the binary is missing. The script was read: for a local install it only copies the native binary into place.
+- Pi's `parseSessionEntries` now reads the session files. It skips a torn last line, which was checked.

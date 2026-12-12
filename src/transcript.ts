@@ -1,9 +1,11 @@
 // Reads raw transcripts: Pi session JSONL files, kept forever. Messages get a
 // stable number (m1, m2, ...) so a handoff can point back at them.
-// No Pi imports here: the file format is documented in Pi's docs/session-format.md.
+// The file itself is parsed by Pi (parseSessionEntries), so a change of the
+// session format arrives with the Pi version that makes it.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseSessionEntries } from "@earendil-works/pi-coding-agent";
 
 export type TranscriptRole = "user" | "assistant" | "tool" | "peer" | "memory";
 
@@ -50,46 +52,43 @@ export function loadTranscript(file: string): Transcript {
 	const messages: TranscriptMessage[] = [];
 	let sessionId = "";
 	let startedAt = "";
-	for (const line of readFileSync(file, "utf8").split("\n")) {
-		if (!line.trim()) continue;
-		let entry: Record<string, unknown>;
-		try {
-			entry = JSON.parse(line) as Record<string, unknown>;
-		} catch {
-			continue; // A torn last line after a crash must not make the transcript unreadable.
-		}
+	// Pi skips lines it cannot parse, so a torn last line after a crash is harmless.
+	for (const entry of parseSessionEntries(readFileSync(file, "utf8"))) {
 		const time = typeof entry.timestamp === "string" ? entry.timestamp : "";
-		if (entry.type === "session" && typeof entry.id === "string") {
+		if (entry.type === "session") {
 			sessionId = entry.id;
 			startedAt = time;
 		} else if (entry.type === "message") {
-			const message = entry.message as { role?: string; content?: unknown; toolName?: string } | undefined;
-			const role = message?.role;
+			const message = entry.message as { role?: string; content?: unknown; toolName?: string };
+			const role = message.role;
 			if (role !== "user" && role !== "assistant" && role !== "toolResult") continue;
-			const text = textOf(message?.content);
+			const text = textOf(message.content);
 			if (!text) continue;
 			messages.push({
 				n: messages.length + 1,
 				role: role === "toolResult" ? "tool" : role,
-				text: role === "toolResult" ? `[result of ${message?.toolName ?? "tool"}] ${text}` : text,
+				text: role === "toolResult" ? `[result of ${message.toolName ?? "tool"}] ${text}` : text,
 				time,
 			});
 		} else if (entry.type === "custom_message") {
 			const text = textOf(entry.content);
 			if (!text) continue;
-			const customType = typeof entry.customType === "string" ? entry.customType : "";
-			messages.push({ n: messages.length + 1, role: MEMORY_TYPES.has(customType) ? "memory" : "peer", text, time });
+			messages.push({ n: messages.length + 1, role: MEMORY_TYPES.has(entry.customType) ? "memory" : "peer", text, time });
 		}
 	}
 	return { sessionId, file, startedAt, messages };
 }
 
+/** The session id in a transcript file name ("<time>_<id>.jsonl"), or undefined for other files. */
+export function sessionIdOfFile(name: string): string | undefined {
+	if (!name.endsWith(".jsonl")) return undefined;
+	return name.slice(0, -".jsonl".length).split("_")[1] || undefined;
+}
+
 /** Finds a transcript by session id, or by a prefix of it that matches exactly one file. */
 export function findTranscriptFile(sessionsDir: string, sessionId: string): string | undefined {
 	if (!existsSync(sessionsDir) || !sessionId) return undefined;
-	const matches = readdirSync(sessionsDir).filter(
-		(name) => name.endsWith(".jsonl") && (name.split("_")[1] ?? "").startsWith(sessionId),
-	);
+	const matches = readdirSync(sessionsDir).filter((name) => sessionIdOfFile(name)?.startsWith(sessionId));
 	return matches.length === 1 ? join(sessionsDir, matches[0] as string) : undefined;
 }
 

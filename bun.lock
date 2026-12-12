@@ -6,6 +6,7 @@
       "name": "cutiepi",
       "dependencies": {
         "@earendil-works/pi-coding-agent": "1.10.0",
+        "@zvec/zvec-grep": "0.3.1",
         "typebox": "1.3.27",
       },
       "devDependencies": {
@@ -14,6 +15,9 @@
       },
     },
   },
+  "trustedDependencies": [
+    "@zvec/zvec-grep",
+  ],
   "packages": {
     "@anthropic-ai/sdk": ["@anthropic-ai/sdk@0.129.0", "", { "dependencies": { "json-schema-to-ts": "^3.1.1", "standardwebhooks": "^1.0.0" }, "peerDependencies": { "zod": "^3.25.0 || ^4.0.0" }, "optionalPeers": ["zod"], "bin": { "anthropic-ai-sdk": "bin/cli" } }, "sha512-MH7LB20kNpGLUpPTe2OG5XvL/KhX8HUO9XyBaFjgFk6TLS4Xjt0VPIuMKywe7POKKPslX+QxSlVok9e+8kG5Nw=="],
 
@@ -154,6 +158,20 @@
     "@typescript/typescript-win32-arm64": ["@typescript/typescript-win32-arm64@7.0.2", "", { "os": "win32", "cpu": "arm64" }, "sha512-Gyl1Vy6OsWesLzmq+EP0Fb7b4Nid5232AvcA2SFcdYreldpNtYFFofPjnt62y9hQy7VTaZp65ICJjuAQRaVcIQ=="],
 
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
+
+    "@zvec/zvec-grep": ["@zvec/zvec-grep@0.3.1", "", { "optionalDependencies": { "@zvec/zvec-grep-darwin-arm64": "0.3.1", "@zvec/zvec-grep-darwin-x64": "0.3.1", "@zvec/zvec-grep-linux-arm64-gnu": "0.3.1", "@zvec/zvec-grep-linux-x64-gnu": "0.3.1", "@zvec/zvec-grep-win32-arm64-msvc": "0.3.1", "@zvec/zvec-grep-win32-x64-msvc": "0.3.1" }, "hasInstallScript": true, "bin": { "zg": "bin/zg.exe" } }, "sha512-c4MXv6UFr8YKP/UZNnjnLcyeHqrlkrhO+RdeFKmo9OiaYVgGvvaG44l4AqEzurq8C+KViKF3pHJOgIsdHjaFlg=="],
+
+    "@zvec/zvec-grep-darwin-arm64": ["@zvec/zvec-grep-darwin-arm64@0.3.1", "", { "os": "darwin", "cpu": "arm64" }, "sha512-TTK+nxiBPalDjEaFy83jJYzIZFJwVIZtdJxcsKs98dQx4NwbIUNRI2p8smPMeR6anLQvY/OhxA0Cs8LYXsUXjA=="],
+
+    "@zvec/zvec-grep-darwin-x64": ["@zvec/zvec-grep-darwin-x64@0.3.1", "", { "os": "darwin", "cpu": "x64" }, "sha512-qVNQdA01ppYnnoUWeDYPeeFgRFn9hfChqXLe7DDzm8amyeQpwR0W5+oVgHBq2+LtAgvoN0e7DtWRP31QaXccpg=="],
+
+    "@zvec/zvec-grep-linux-arm64-gnu": ["@zvec/zvec-grep-linux-arm64-gnu@0.3.1", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-KoCvmTGvMujxzsuVj91H50hYKWRx+E1ZaM6EGPUHaTm8438Ci+k82NiQ9v0UG51/P5hWVducyJlE4SVOfNwGKg=="],
+
+    "@zvec/zvec-grep-linux-x64-gnu": ["@zvec/zvec-grep-linux-x64-gnu@0.3.1", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-C7d4qeF+szqOPOCTnGMb45SX4o9PUskMh6hOTEILNbsjqvvZOB3K2J1Ls9j2eya3mAj/2s0En9j9uSyydMMEEQ=="],
+
+    "@zvec/zvec-grep-win32-arm64-msvc": ["@zvec/zvec-grep-win32-arm64-msvc@0.3.1", "", { "os": "win32", "cpu": "arm64" }, "sha512-WHyB45aKP/W6UKXYTww91Ibj2vNMIMnBonDWj25lJ8LdOJNRSyoRhxzJi6FD8qieAOOU9Sm9BRUDkiP1XcZ3nQ=="],
+
+    "@zvec/zvec-grep-win32-x64-msvc": ["@zvec/zvec-grep-win32-x64-msvc@0.3.1", "", { "os": "win32", "cpu": "x64" }, "sha512-m+0zbw1/aNMiPjy93q0AAG+ym2S3nLugd9ov5Lm6xzOkdsyCfWpagT5Pea5MUAiUxLKWZaJ8LIeR1MYB1k/1pA=="],
 
     "agent-base": ["agent-base@9.0.0", "", {}, "sha512-TQf59BsZnytt8GdJKLPfUZ54g/iaUL2OWDSFCCvMOhsHduDQxO8xC4PNeyIkVcA5KwL2phPSv0douC0fgWzmnA=="],
 
