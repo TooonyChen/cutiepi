@@ -23,6 +23,8 @@ export interface Config {
 	logRequests: boolean;
 	/** Directory background sessions work in. */
 	workspaceDir: string;
+	/** The embedding model zg uses for history search. One of its local models. */
+	searchModel: string;
 	limits: {
 		/** Background sessions that may run at the same time. */
 		maxLiveSessions: number;
@@ -64,6 +66,18 @@ function integer(env: Record<string, string | undefined>, name: string, fallback
 	return value;
 }
 
+/**
+ * Only models that run on this machine. A remote embedding model would send every
+ * handoff and transcript to a third party, which nobody should switch on by a typo.
+ */
+function searchModel(env: Record<string, string | undefined>): string {
+	const value = env.CUTIEPI_SEARCH_MODEL?.trim() || "local/multilingual-e5-small";
+	if (!/^local\/[\w.-]+$/.test(value)) {
+		throw new ConfigError(`CUTIEPI_SEARCH_MODEL must be one of zg's local models, such as local/multilingual-e5-small, got "${value}".`);
+	}
+	return value;
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
 	const dataDir = resolve(env.CUTIEPI_DATA_DIR?.trim() || join(homedir(), ".cutiepi"));
 	const contextWindow = integer(env, "CUTIEPI_CONTEXT_WINDOW", 128_000);
@@ -86,6 +100,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 			askTimeoutMs: integer(env, "CUTIEPI_ASK_TIMEOUT_S", 900) * 1000,
 			taskTokenBudget: integer(env, "CUTIEPI_TASK_TOKEN_BUDGET", 2_000_000),
 		},
+		searchModel: searchModel(env),
 		rotation: {
 			atTokens: integer(env, "CUTIEPI_ROTATE_AT_TOKENS", Math.round(contextWindow * 0.6)),
 			quietMs: integer(env, "CUTIEPI_ROTATE_QUIET_S", 120) * 1000,

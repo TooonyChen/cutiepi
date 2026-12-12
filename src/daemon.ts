@@ -79,7 +79,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const ledger = new Ledger(paths.ledgerFile);
 	const notes = new Notes(paths.notesDir);
 	const handoffs = new HandoffStore(paths.handoffsDir);
-	const index = createZgIndex({ dir: paths.searchDir, sessionsDir: paths.sessionsDir, handoffs });
+	const index = createZgIndex({ dir: paths.searchDir, sessionsDir: paths.sessionsDir, handoffs, embedding: config.searchModel });
 	/** Indexing embeds new text, which takes seconds. It runs in the background and replies do not wait for it. */
 	const refreshIndex = () => {
 		index.refresh().catch((error: unknown) => log(`search index not updated: ${error instanceof Error ? error.message : String(error)}`));

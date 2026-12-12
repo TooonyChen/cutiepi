@@ -1,9 +1,10 @@
 // Unit tests for the memory modules. The index test runs the real zg binary.
 
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadConfig } from "../src/config.ts";
 import { HandoffStore, normaliseHandoffText, writeHandoff } from "../src/handoff.ts";
 import { Notes, StaleNotesError } from "../src/notes.ts";
 import { buildFrontPrompt, type RotationInputs, type RotationPolicy, rotationReason } from "../src/rotation.ts";
@@ -61,6 +62,14 @@ test("replace needs text that occurs exactly once", () => {
 });
 
 // ---------- search ----------
+
+test("the search model is a setting, and only models that run on this machine are accepted", () => {
+	const env = { OPENAI_BASE_URL: "http://localhost/v1", OPENAI_API_KEY: "k", CUTIEPI_MODEL: "m" };
+	expect(loadConfig(env).searchModel).toBe("local/multilingual-e5-small");
+	expect(loadConfig({ ...env, CUTIEPI_SEARCH_MODEL: "local/qwen3-embedding-0.6b" }).searchModel).toBe("local/qwen3-embedding-0.6b");
+	expect(() => loadConfig({ ...env, CUTIEPI_SEARCH_MODEL: "qwen/text-embedding-v4" })).toThrow("must be one of zg's local models");
+	expect(() => loadConfig({ ...env, CUTIEPI_SEARCH_MODEL: "local/x --allow-remote" })).toThrow("must be one of zg's local models");
+});
 
 test("content words drop punctuation, one-letter words and words every conversation has", () => {
 	expect(contentWords("Which tea did I order?")).toEqual(["tea", "order"]);
@@ -158,6 +167,14 @@ test("the index finds claims and raw messages with zg and maps them back to poin
 	transcript("dddd", ["The piano tuner comes on Monday."]);
 	const stale = await index.search("piano tuner", { mode: "exact", kind: "message", limit: 5, upToDate: false });
 	expect(stale.some((hit) => hit.kind === "message" && hit.session === "dddd")).toBe(false);
+
+	// Another model: the index is rebuilt with it on the next update, and search still works.
+	const other = createZgIndex({ dir: join(dir, "search"), sessionsDir, handoffs, embedding: "local/bekko-256-int8" });
+	expect(readFileSync(join(dir, "search", "embedding-model"), "utf8").trim()).toBe("local/multilingual-e5-small");
+	const rebuilt = await other.search("which port does staging use", { mode: "hybrid", limit: 3, upToDate: true });
+	expect(readFileSync(join(dir, "search", "embedding-model"), "utf8").trim()).toBe("local/bekko-256-int8");
+	expect(readFileSync(join(dir, "search", ".zvec-grep", "manifest.json"), "utf8")).toContain("bekko-256-int8");
+	expect(rebuilt.some((hit) => hit.kind === "claim" && hit.claim.from === 2)).toBe(true);
 
 	// A message added later is found after the next search brings the views up to date.
 	await Bun.sleep(20);

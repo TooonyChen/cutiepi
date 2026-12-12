@@ -18,6 +18,7 @@ export function testConfig(
 		model: { baseUrl: `${llm.url}/v1`, apiKey: "fake-key", id: "fake-chat", contextWindow: 128_000, maxTokens: 1024 },
 		logRequests: true,
 		workspaceDir: `${dataDir}/workspace`,
+		searchModel: "local/multilingual-e5-small",
 		limits: { maxLiveSessions: 4, taskTimeoutMs: 30_000, askTimeoutMs: 30_000, taskTokenBudget: 1_000_000, ...limits },
 		// Automatic rotation is off in tests unless a test turns it on.
 		rotation: { atTokens: 60_000, quietMs: 0, idleMs: 3_600_000, nightlyHour: -1, checkIntervalMs: 0, recentTurns: 12, ...rotation },

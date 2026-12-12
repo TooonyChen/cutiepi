@@ -5,7 +5,7 @@
 // message), runs zg over it and maps every hit back to a claim or a message.
 // No Pi imports here.
 
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { Claim, HandoffStore } from "./handoff.ts";
 import { loadTranscript, sessionIdOfFile, type Transcript, type TranscriptMessage } from "./transcript.ts";
@@ -48,15 +48,16 @@ export interface ZgIndexOptions {
 	handoffs: HandoffStore;
 	/** Path of the zg executable. Defaults to the one installed with this project. */
 	bin?: string;
-	/** One of zg's local embedding models. An existing index keeps the model it was built with. */
+	/** One of zg's local embedding models. When it differs from the model the index was built with, the index is rebuilt. */
 	embedding?: string;
 }
 
 /**
- * The local embedding model: small, and trained on many languages, which matters for
- * a history that mixes Chinese and English. zg downloads it on first use.
+ * The default embedding model: small, runs on this machine, and trained on many
+ * languages, which matters for a history that mixes Chinese and English. zg downloads
+ * it on first use.
  */
-const EMBEDDING = "local/multilingual-e5-small";
+export const DEFAULT_EMBEDDING = "local/multilingual-e5-small";
 const VIEW_CHARS_PER_MESSAGE = 4000;
 /** The first index run downloads the embedding model, which can take a while. */
 const INDEX_TIMEOUT_MS = 300_000;
@@ -208,6 +209,10 @@ export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 	const hasViews = () => [claimsDir, messagesDir].some((dir) => readdirSync(dir).some((name) => name.endsWith(".md")));
 
 	const indexExists = () => existsSync(join(options.dir, ".zvec-grep"));
+	const embedding = options.embedding ?? DEFAULT_EMBEDDING;
+	/** Which model the index was built with. zg keeps the vectors of one model per index. */
+	const modelFile = join(options.dir, "embedding-model");
+	const indexedModel = () => (existsSync(modelFile) ? readFileSync(modelFile, "utf8").trim() : "");
 
 	async function update(skipSessions: ReadonlySet<string>): Promise<void> {
 		const hadIndex = indexExists();
@@ -215,8 +220,13 @@ export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 		if (!hasViews()) return;
 		updating++;
 		try {
-			if (!hadIndex) await zg(["--index", "--embedding", options.embedding ?? EMBEDDING], INDEX_TIMEOUT_MS);
-			else if (changed) await zg(["--index"], INDEX_TIMEOUT_MS);
+			if (!hadIndex || indexedModel() !== embedding) {
+				// Vectors of two models cannot be compared, so a change of model embeds everything again.
+				await zg(["--index", ...(hadIndex ? ["--rebuild"] : []), "--embedding", embedding], INDEX_TIMEOUT_MS);
+				writeFileSync(modelFile, `${embedding}\n`);
+			} else if (changed) {
+				await zg(["--index"], INDEX_TIMEOUT_MS);
+			}
 		} finally {
 			updating--;
 		}
