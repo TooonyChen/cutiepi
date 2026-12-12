@@ -140,7 +140,8 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 		return script({ brief, last: lastMessageOf(request) });
 	});
 
-	const { telegram: _noTelegram, ...base } = options.base;
+	// The evals judge the front session. They need neither Telegram nor a browser.
+	const { telegram: _noTelegram, browser: _noBrowser, ...base } = options.base;
 	const config: Config = {
 		...base,
 		dataDir,

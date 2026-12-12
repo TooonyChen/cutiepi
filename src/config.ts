@@ -2,6 +2,7 @@
 
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import type { BrowserConfig } from "./browser.ts";
 import { parseQuietHours } from "./outbox.ts";
 
 export interface ModelConfig {
@@ -37,6 +38,8 @@ export interface Config {
 		chatId?: number;
 		apiRoot?: string;
 	};
+	/** Present when background sessions get a browser. */
+	browser?: BrowserConfig;
 	limits: {
 		/** Background sessions that may run at the same time. */
 		maxLiveSessions: number;
@@ -119,6 +122,33 @@ function quietHours(env: Record<string, string | undefined>): string {
 	return value;
 }
 
+/** CUTIEPI_BROWSER=1 gives background sessions a browser. */
+function browser(env: Record<string, string | undefined>): Pick<Config, "browser"> {
+	if (env.CUTIEPI_BROWSER?.trim() !== "1") return {};
+	const os = env.CUTIEPI_BROWSER_OS?.trim();
+	if (os && os !== "windows" && os !== "macos" && os !== "linux") {
+		throw new ConfigError(`CUTIEPI_BROWSER_OS must be windows, macos or linux, got "${os}".`);
+	}
+	const executable = env.CUTIEPI_BROWSER_EXECUTABLE?.trim();
+	const voxl = env.CUTIEPI_VOXL?.trim();
+	const viewHost = env.CUTIEPI_BROWSER_VIEW_HOST?.trim();
+	if (viewHost && !/^[\w.-]+$/.test(viewHost)) throw new ConfigError(`CUTIEPI_BROWSER_VIEW_HOST must be a host name, got "${viewHost}".`);
+	return {
+		browser: {
+			...(executable ? { executable: resolve(executable) } : {}),
+			// The browser runs on a Linux display. Claiming another system makes Camoufox add canvas
+			// noise to hide the real one, which is itself a tell, so Linux is the default.
+			os: (os as BrowserConfig["os"]) ?? "linux",
+			display: integer(env, "CUTIEPI_BROWSER_DISPLAY", 87, 1),
+			...(voxl ? { voxl: resolve(voxl) } : {}),
+			// Whoever reaches the live view controls a browser that is logged in as the user.
+			viewAddr: env.CUTIEPI_BROWSER_VIEW_ADDR?.trim() || "127.0.0.1",
+			viewPort: integer(env, "CUTIEPI_BROWSER_VIEW_PORT", 6901, 1),
+			...(viewHost ? { viewHost } : {}),
+		},
+	};
+}
+
 function telegram(env: Record<string, string | undefined>): Pick<Config, "telegram"> {
 	const token = env.TELEGRAM_BOT_TOKEN?.trim();
 	if (!token) return {};
@@ -159,6 +189,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 		searchModel: searchModel(env),
 		quietHours: quietHours(env),
 		...telegram(env),
+		...browser(env),
 		rotation: {
 			atTokens: integer(env, "CUTIEPI_ROTATE_AT_TOKENS", Math.round(contextWindow * 0.6)),
 			quietMs: integer(env, "CUTIEPI_ROTATE_QUIET_S", 120) * 1000,
@@ -195,5 +226,6 @@ export function dataPaths(dataDir: string) {
 		/** Full results of delegated tasks, one file per task. */
 		resultsDir: join(dataDir, "results"),
 		channelTokenFile: join(dataDir, "channel-token"),
+		browserDir: join(dataDir, "browser"),
 	};
 }

@@ -12,7 +12,9 @@ export type ClientMessage =
 	| { type: "new_session" }
 	| { type: "list_triggers" }
 	/** The person runs a trigger now, without waiting for its schedule. */
-	| { type: "fire_trigger"; name: string };
+	| { type: "fire_trigger"; name: string }
+	/** The person asks for the link to the browser's live view. It never goes through a model. */
+	| { type: "browser_view" };
 
 /** A ledger entry as shown to the person. */
 export interface TaskView {
@@ -72,6 +74,7 @@ export function parseUserLine(line: string): ClientMessage | undefined {
 	if (text === "/tasks") return { type: "list_tasks" };
 	if (text === "/new") return { type: "new_session" };
 	if (text === "/triggers") return { type: "list_triggers" };
+	if (text === "/browser") return { type: "browser_view" };
 	if (command === "/kill" && argument) return { type: "cancel_task", taskId: argument };
 	if (command === "/fire" && argument) return { type: "fire_trigger", name: argument };
 	return { type: "user_message", text };
@@ -114,7 +117,7 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
 	if (typeof parsed !== "object" || parsed === null) return undefined;
 	const { type, text, taskId, name } = parsed as Record<string, unknown>;
 	if (type === "user_message" && typeof text === "string" && text.trim() !== "") return { type, text };
-	if (type === "list_tasks" || type === "new_session" || type === "list_triggers") return { type };
+	if (type === "list_tasks" || type === "new_session" || type === "list_triggers" || type === "browser_view") return { type };
 	if (type === "fire_trigger" && typeof name === "string" && name !== "") return { type, name };
 	if (type === "cancel_task" && typeof taskId === "string" && taskId !== "") return { type, taskId };
 	return undefined;

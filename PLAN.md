@@ -58,6 +58,16 @@ Done when: a scheduled morning check runs with the laptop closed and one useful 
 
 Done when: one command prints a score per category and a prompt change can be judged by the numbers.
 
+## M6. Browser
+
+- Background sessions can use a browser. The front session cannot: page snapshots are large and belong in a context that is thrown away with the task.
+- The browser is Camoufox (the official `camoufox` npm launcher), not stock Chromium, which sites such as x.com refuse. One browser, owned by the daemon, with a persistent profile so that a login survives a restart.
+- The tools come from Playwright MCP, pinned to a version built on a Playwright release that Camoufox supports, and attached through Pi's MCP support. If the pin becomes a burden, a handful of our own tools on the Playwright API replace it without touching the rest.
+- The browser runs headed on a virtual display (Xvfb). voxl streams that display to a browser tab, so the user can watch and can take over the mouse and keyboard, for example to log in.
+- Taking over uses what exists: the background session asks, the front session passes the question on with the link to the live view, the user acts in the view and answers, the session carries on.
+
+Done when: asked to read a page that refuses stock headless Chromium, the assistant answers from the page, the user can watch it happen in a tab, takes over to log in, and the login is still there after a restart.
+
 ## Later, not now
 
 - Relevance-based pruning of the front session's context (stub plus recall). Only worth doing once M3 shows the front window still fills too fast.

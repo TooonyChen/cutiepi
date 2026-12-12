@@ -3,7 +3,8 @@
 
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentSession, ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { type AgentSession, createMcpExtension, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { BROWSER_NOTE, type Browser, FRONT_BROWSER_NOTE, startBrowser } from "./browser.ts";
 import { Bus } from "./bus.ts";
 import { type ClientMessage, renderServerMessage, type ServerMessage, type TaskView, type TriggerView, type UserChannel } from "./channel.ts";
 import { type Config, dataPaths } from "./config.ts";
@@ -43,6 +44,8 @@ export interface Daemon {
 	readonly index: HistoryIndex;
 	readonly triggers: TriggerRunner;
 	readonly outbox: Outbox;
+	/** Present when background sessions have a browser. */
+	readonly browser: Browser | undefined;
 	/**
 	 * Replaces the front session with a fresh one now, regardless of the rotation policy.
 	 * Returns the handoff that was written, or undefined when rotating was not possible.
@@ -148,6 +151,31 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	};
 	// Recall needs an index only once there is a handoff to recall from.
 	if (handoffs.list().length > 0) refreshIndex();
+	// The browser is started before anything can ask for it. A daemon that was told to
+	// have one and cannot start it says so and stops, instead of running without.
+	const browser: Browser | undefined = config.browser
+		? await startBrowser(config.browser, { dir: paths.browserDir, logFile: join(paths.logsDir, "browser.log") }, log)
+		: undefined;
+	/** Gives a background session the browser tools, declared like built-in tools. */
+	const browserTools = (): ExtensionFactory[] =>
+		browser
+			? [
+					createMcpExtension({
+						loadConfig: () => ({
+							servers: [
+								{
+									name: "browser",
+									source: "cutiepi",
+									config: { url: browser.mcpUrl, exposure: "direct", description: "A web browser: open pages, read them, click and type." },
+								},
+							],
+							errors: [],
+							autoEnableCodemode: false,
+						}),
+					}),
+				]
+			: [];
+
 	const bus = new Bus();
 	/** The model call records of background sessions, by task. */
 	const workerCalls = new Map<string, ModelLog>();
@@ -163,9 +191,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			workerCalls.set(taskId, calls);
 			const session = await createSession(backgroundDeps, {
 				cwd: config.workspaceDir,
-				appendSystemPrompt: PEER_PROTOCOL_NOTE,
+				appendSystemPrompt: browser ? `${PEER_PROTOCOL_NOTE}\n\n${BROWSER_NOTE}` : PEER_PROTOCOL_NOTE,
 				contextFiles: true,
-				extensions: [peer.extension, calls.extension, ...requestLog(taskId)],
+				extensions: [peer.extension, calls.extension, ...browserTools(), ...requestLog(taskId)],
 			});
 			calls.attach(session);
 			return { session, sendMessage: peer.sendMessage };
@@ -185,6 +213,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		const latest = previous ? handoffs.forSession(previous.sessionId) : undefined;
 		const systemPrompt = buildFrontPrompt({
 			base: FRONT_SYSTEM_PROMPT,
+			...(browser ? { extra: FRONT_BROWSER_NOTE } : {}),
 			notes: notes.read(),
 			handoffs: handoffs.list(),
 			latest,
@@ -350,6 +379,18 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			case "list_triggers":
 				respond({ type: "triggers", triggers: triggerViews() });
 				break;
+			case "browser_view": {
+				const link = browser?.viewLink();
+				respond({
+					type: "notice",
+					text: link
+						? `Live view of the browser: ${link}\nWhoever opens it can operate the browser, so do not pass it on.`
+						: browser
+							? "The browser is on, but there is no live view: voxl is not installed."
+							: "The browser is not turned on. Set CUTIEPI_BROWSER=1.",
+				});
+				break;
+			}
 			case "fire_trigger":
 				triggers.fire(message.name).then(
 					(outcome) => respond({ type: "notice", text: outcome === "started" ? `Trigger ${message.name} fired.` : `Trigger ${message.name}: ${outcome}.` }),
@@ -637,6 +678,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		index,
 		triggers,
 		outbox,
+		browser,
 		rotate,
 		async stop() {
 			if (rotationTimer) clearInterval(rotationTimer);
@@ -651,6 +693,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			await supervisor.stop();
 			await front.session.abort();
 			front.session.dispose();
+			await browser?.stop();
 		},
 	};
 }

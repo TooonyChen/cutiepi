@@ -1,0 +1,257 @@
+// M6: background sessions get a real browser, the front session does not, and the
+// user gets a link to watch it. The tests that start the browser need a Camoufox
+// build and run only when CUTIEPI_TEST_BROWSER_EXECUTABLE points at one
+// (CUTIEPI_TEST_VOXL adds the live view).
+
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BROWSER_NOTE, FRONT_BROWSER_NOTE, mcpConfig } from "../src/browser.ts";
+import { parseClientMessage, parseUserLine } from "../src/channel.ts";
+import { type Config, dataPaths, loadConfig } from "../src/config.ts";
+import { type Daemon, startDaemon } from "../src/daemon.ts";
+import { FRONT_SYSTEM_PROMPT } from "../src/front-prompt.ts";
+import { type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf, toolNamesOf } from "./support/fake-llm.ts";
+import { channelToken, connect, testConfig, waitFor } from "./support/harness.ts";
+
+setDefaultTimeout(120_000);
+
+const executable = process.env.CUTIEPI_TEST_BROWSER_EXECUTABLE;
+const voxl = process.env.CUTIEPI_TEST_VOXL;
+const withBrowser = executable && existsSync(executable) ? test : test.skip;
+
+let llm: FakeLlm;
+let dataDir: string;
+let daemon: Daemon | undefined;
+let logLines: string[];
+
+beforeEach(() => {
+	llm = startFakeLlm();
+	dataDir = mkdtempSync(join(tmpdir(), "cutiepi-test-"));
+	daemon = undefined;
+	logLines = [];
+});
+
+afterEach(async () => {
+	await daemon?.stop();
+	await llm.stop();
+	rmSync(dataDir, { recursive: true, force: true });
+});
+
+async function start(overrides: Partial<Config> = {}) {
+	daemon = await startDaemon({ ...testConfig(dataDir, llm), ...overrides }, (line) => logLines.push(line));
+	const client = await connect(daemon.port, channelToken(dataDir));
+	return { daemon, client };
+}
+
+const isFront = (request: RecordedRequest) => systemPromptOf(request).startsWith(FRONT_SYSTEM_PROMPT);
+const call = (name: string, args: Record<string, unknown>): FakeReply => ({ toolCalls: [{ name, args }] });
+const freePort = () => {
+	const server = Bun.serve({ port: 0, fetch: () => new Response("") });
+	const port = server.port as number;
+	void server.stop(true);
+	return port;
+};
+
+// ---------- settings and wiring, no browser needed ----------
+
+test("the browser is off unless asked for, and its settings are checked", () => {
+	const env = { OPENAI_BASE_URL: "http://x.test/v1", OPENAI_API_KEY: "k", CUTIEPI_MODEL: "m" };
+	expect(loadConfig(env).browser).toBeUndefined();
+
+	// The live view listens on this machine only unless told otherwise: it controls a logged-in browser.
+	expect(loadConfig({ ...env, CUTIEPI_BROWSER: "1" }).browser).toEqual({ os: "linux", display: 87, viewAddr: "127.0.0.1", viewPort: 6901 });
+	expect(
+		loadConfig({
+			...env,
+			CUTIEPI_BROWSER: "1",
+			CUTIEPI_BROWSER_OS: "windows",
+			CUTIEPI_BROWSER_EXECUTABLE: "/opt/camoufox/camoufox-bin",
+			CUTIEPI_VOXL: "/usr/local/bin/voxl",
+			CUTIEPI_BROWSER_VIEW_ADDR: "0.0.0.0",
+			CUTIEPI_BROWSER_VIEW_HOST: "box.tailnet.ts.net",
+			CUTIEPI_BROWSER_DISPLAY: "91",
+		}).browser,
+	).toEqual({
+		executable: "/opt/camoufox/camoufox-bin",
+		os: "windows",
+		display: 91,
+		voxl: "/usr/local/bin/voxl",
+		viewAddr: "0.0.0.0",
+		viewPort: 6901,
+		viewHost: "box.tailnet.ts.net",
+	});
+	expect(() => loadConfig({ ...env, CUTIEPI_BROWSER: "1", CUTIEPI_BROWSER_OS: "amiga" })).toThrow("must be windows, macos or linux");
+	expect(() => loadConfig({ ...env, CUTIEPI_BROWSER: "1", CUTIEPI_BROWSER_VIEW_HOST: "evil.test --read-only=false" })).toThrow("must be a host name");
+});
+
+test("the tool server gets Camoufox's own launch options, headed on our display, with one profile", () => {
+	const launch = { executablePath: "/opt/camoufox/camoufox-bin", headless: true, env: { CAMOU_CONFIG_1: "{...}", DISPLAY: ":0" }, firefoxUserPrefs: { a: 1 } };
+	expect(mcpConfig(launch, { display: 91, profileDir: "/data/browser/profile", outputDir: "/data/browser/output" })).toEqual({
+		browser: {
+			browserName: "firefox",
+			userDataDir: "/data/browser/profile",
+			launchOptions: {
+				executablePath: "/opt/camoufox/camoufox-bin",
+				headless: false,
+				env: { CAMOU_CONFIG_1: "{...}", DISPLAY: ":91" },
+				firefoxUserPrefs: { a: 1 },
+			},
+		},
+		outputDir: "/data/browser/output",
+		outputMode: "file",
+	});
+});
+
+test("/browser is a command, not a message for the model", () => {
+	expect(parseUserLine("/browser")).toEqual({ type: "browser_view" });
+	expect(parseClientMessage('{"type":"browser_view"}')).toEqual({ type: "browser_view" });
+});
+
+test("without the browser nothing about it reaches a model, and /browser says how to turn it on", async () => {
+	llm.setResponder((request) => {
+		const last = lastMessageOf(request);
+		if (!isFront(request)) return call("report", { summary: "Done." });
+		if (last.role === "tool") return { text: "Started." };
+		if (last.text.includes("<peer_message")) return { text: "Finished." };
+		return call("delegate", { brief: "Do it." });
+	});
+	const { daemon: running, client } = await start();
+	expect(running.browser).toBeUndefined();
+
+	await client.say("Do it.");
+	await waitFor(() => client.said().includes("Finished."), "the task to finish");
+	for (const request of llm.requests) {
+		expect(systemPromptOf(request)).not.toContain("mcp__browser__");
+		expect(systemPromptOf(request)).not.toContain("# The browser");
+		expect(toolNamesOf(request).some((name) => name.startsWith("mcp__"))).toBe(false);
+	}
+
+	const from = client.send({ type: "browser_view" });
+	expect((await client.next("notice", from)).text).toBe("The browser is not turned on. Set CUTIEPI_BROWSER=1.");
+});
+
+// ---------- with a real Camoufox ----------
+
+withBrowser("what the browser was given on one run is still there after the daemon restarts", async () => {
+	// A site that hands out a cookie on the first visit and records what later visits bring.
+	const cookies: string[] = [];
+	const site = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		fetch(request) {
+			if (new URL(request.url).pathname !== "/") return new Response("", { status: 404 });
+			cookies.push(request.headers.get("cookie") ?? "");
+			return new Response("<!doctype html><title>Members</title><p>Welcome.</p>", {
+				headers: { "content-type": "text/html", "set-cookie": "session=logged-in-as-the-user; Max-Age=86400; Path=/" },
+			});
+		},
+	});
+	const url = `http://127.0.0.1:${site.port}/`;
+	llm.setResponder((request) => {
+		const last = lastMessageOf(request);
+		if (isFront(request)) {
+			if (last.role === "tool") return { text: "Started." };
+			if (last.text.includes("<peer_message")) return { text: "Finished." };
+			return call("delegate", { brief: `Open ${url}.` });
+		}
+		if (last.role === "user") return call("mcp__browser__browser_navigate", { url });
+		return call("report", { summary: "Opened." });
+	});
+	const browser = { executable: executable as string, display: 94, viewAddr: "127.0.0.1", viewPort: freePort() };
+
+	try {
+		const first = await start({ browser });
+		await first.client.say("Open the members page.");
+		await waitFor(() => first.daemon.ledger.get("t1")?.status === "done", "the first visit", 90_000);
+		first.client.close();
+		await first.daemon.stop();
+
+		const second = await start({ browser });
+		await second.client.say("Open the members page again.");
+		await waitFor(() => second.daemon.ledger.get("t2")?.status === "done", "the second visit", 90_000);
+
+		expect(cookies[0]).toBe("");
+		expect(cookies[cookies.length - 1]).toContain("session=logged-in-as-the-user");
+	} finally {
+		void site.stop(true);
+	}
+});
+
+withBrowser("a background session opens a page in Camoufox and reports what is on it", async () => {
+	// A page on this machine, which also records who asked for it.
+	const agents: string[] = [];
+	const site = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		fetch(request) {
+			agents.push(request.headers.get("user-agent") ?? "");
+			return new Response("<!doctype html><title>Probe page</title><h1>Opening hours</h1><p>Open from nine to five.</p><button>Book a table</button>", {
+				headers: { "content-type": "text/html" },
+			});
+		},
+	});
+	const url = `http://127.0.0.1:${site.port}/`;
+	let navigateResult = "";
+	llm.setResponder((request) => {
+		const last = lastMessageOf(request);
+		if (isFront(request)) {
+			if (last.role === "tool") return { text: "Started." };
+			if (last.text.includes("<peer_message")) return { text: "Finished." };
+			return call("delegate", { brief: `Open ${url} and report the opening hours.` });
+		}
+		if (last.role === "user") return call("mcp__browser__browser_navigate", { url });
+		navigateResult = last.text;
+		return call("report", { summary: `The page says: ${last.text.slice(0, 600)}` });
+	});
+
+	const viewPort = freePort();
+	const { daemon: running, client } = await start({
+		browser: { executable: executable as string, display: 93, viewAddr: "127.0.0.1", viewPort, ...(voxl ? { voxl } : {}) },
+	});
+	try {
+		await client.say("What are the opening hours?");
+		await waitFor(() => running.ledger.get("t1")?.status === "done", "the task to finish", 90_000);
+
+		// The tool ran in the real browser: the page was fetched by a Firefox, and its title came back.
+		expect(navigateResult).toContain("Probe page");
+		expect(running.ledger.get("t1")?.summary).toContain("Probe page");
+		expect(agents.some((agent) => agent.includes("Firefox/"))).toBe(true);
+		expect(agents.some((agent) => /HeadlessChrome|Playwright/i.test(agent))).toBe(false);
+
+		// Only the background session has the tools. Each side is told what it needs to know.
+		const worker = llm.requests.find((request) => !isFront(request)) as RecordedRequest;
+		const front = llm.requests.find(isFront) as RecordedRequest;
+		expect(toolNamesOf(worker)).toContain("mcp__browser__browser_navigate");
+		expect(toolNamesOf(worker)).toContain("mcp__browser__browser_click");
+		expect(systemPromptOf(worker)).toContain(BROWSER_NOTE);
+		expect(toolNamesOf(front).some((name) => name.startsWith("mcp__"))).toBe(false);
+		expect(systemPromptOf(front)).toContain(FRONT_BROWSER_NOTE);
+
+		// The profile is on disk, which is what keeps a login.
+		expect(readdirSync(join(dataPaths(dataDir).browserDir, "profile")).length).toBeGreaterThan(0);
+
+		const from = client.send({ type: "browser_view" });
+		const notice = (await client.next("notice", from)).text;
+		if (voxl) {
+			// The link signs the user in, and the view shows the display.
+			const link = notice.match(/http:\/\/localhost:\d+\/\?token=([0-9a-f]{48})/);
+			expect(link).not.toBeNull();
+			const shot = await fetch(`http://127.0.0.1:${viewPort}/screenshot`, { headers: { authorization: `Bearer ${link?.[1]}` } });
+			expect(shot.status).toBe(200);
+			expect(shot.headers.get("content-type")).toContain("image/png");
+			expect((await fetch(`http://127.0.0.1:${viewPort}/screenshot`)).status).toBe(401);
+		} else {
+			expect(notice).toBe("The browser is on, but there is no live view: voxl is not installed.");
+		}
+	} finally {
+		void site.stop(true);
+	}
+
+	// Stopping the daemon takes the display, the tool server and the view down with it.
+	await running.stop();
+	daemon = undefined;
+	expect(existsSync("/tmp/.X11-unix/X93")).toBe(false);
+	if (voxl) await expect(fetch(`http://127.0.0.1:${viewPort}/healthz`)).rejects.toThrow();
+});

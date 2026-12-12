@@ -6,7 +6,7 @@ Design rules are in [AGENTS.md](AGENTS.md), the build order is in [PLAN.md](PLAN
 
 ## Status
 
-M0 to M5 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools: it delegates work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers.
+M0 to M6 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools: it delegates work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over.
 
 Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. This is a decision, the same as the default local backend of Hermes Agent, and no separate sandbox for background sessions is planned.
 
@@ -33,7 +33,7 @@ bun run chat
 
 Stop the daemon, start it again, and the conversation continues where it left off.
 
-In the chat client, `/tasks` lists background tasks, `/kill <id>` stops one, and `/new` starts a new conversation now: the current one is summarised into a handoff and stays searchable. `/triggers` lists scheduled work and `/fire <name>` runs a trigger now. None of them goes through a model.
+In the chat client, `/browser` gives the link to the browser's live view, `/tasks` lists background tasks, `/kill <id>` stops one, and `/new` starts a new conversation now: the current one is summarised into a handoff and stays searchable. `/triggers` lists scheduled work and `/fire <name>` runs a trigger now. None of them goes through a model.
 
 ### Telegram
 
@@ -64,6 +64,42 @@ What keeps this from becoming noise:
 
 Schedules run on local time (set `TZ` to change it). Firings that fall in a time when the daemon is down are not made up for, except a one-off, which fires at the next start.
 
+## The browser
+
+With `CUTIEPI_BROWSER=1` background sessions get a real browser. The front session does not: page snapshots are large and belong in a context that ends with the task.
+
+The browser is [Camoufox](https://github.com/daijro/camoufox), a Firefox build that presents a consistent device identity and hides the signs of automation. On the machine this was built on, stock headless Chromium driven by Playwright got a 403 and an empty page from `x.com/elonmusk`, and Camoufox got the profile with its posts. That run went through a datacenter address, so it says nothing about sites that judge the network you come from.
+
+What runs, all started and stopped by the daemon:
+
+| Piece | Job |
+|---|---|
+| Xvfb | A virtual display. The browser runs headed on it, which is harder to tell from a person's browser than headless mode |
+| Playwright MCP 0.0.78 | Launches Camoufox with one persistent profile and offers the tools: open, snapshot with element references, click, type, tabs, screenshot. Attached to background sessions through Pi's MCP support |
+| [voxl](https://github.com/tembo/voxl) | Streams the display to a browser tab. You see what the assistant does and your mouse and keyboard work in it |
+
+Install the three once (Linux):
+
+```bash
+bunx camoufox fetch
+```
+
+```bash
+sudo apt-get install xvfb libx264-dev libyuv-dev libopus-dev clang pkg-config
+```
+
+```bash
+cargo install voxl-server --no-default-features
+```
+
+The Camoufox download is 1.3 GB and takes 2.4 GB on disk. voxl also needs `esbuild` on the PATH to build, and `--no-default-features` leaves out desktop audio and with it PulseAudio. The `cargo install` line is the one voxl's README gives. Here voxl was built from a checkout of its repository with `cargo build --release --no-default-features`. Without voxl everything works except the live view.
+
+`/browser` in the chat client or in Telegram answers with the link to the live view. The link signs you in. The view listens on `127.0.0.1` only, because whoever opens it operates a browser that is logged in as you: reach it through an SSH tunnel or a private network, and set `CUTIEPI_BROWSER_VIEW_ADDR` and `CUTIEPI_BROWSER_VIEW_HOST` for the latter.
+
+Logging in: when a page needs you, the assistant tells you to open the live view. Log in there yourself and say when you are done. The profile is kept in `browser/profile`, so the login is still there after a restart. The assistant never asks for a password in the chat.
+
+Limits: Linux only for now, since the display is Xvfb. All background sessions share the one browser and its tabs. Playwright MCP is pinned to 0.0.78 because later versions are built on a Playwright release that Camoufox 0.5.9 does not support, so the two are upgraded together. A voxl binary is distributed under the GPL because it links x264.
+
 ## Where things live
 
 Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DATA_DIR`):
@@ -81,6 +117,8 @@ Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DAT
 | `search/` | Markdown views of handoffs and transcripts, and zg's index over them. Derived: delete it and it is rebuilt |
 | `workspace/` | Working directory of background sessions (override with `CUTIEPI_WORKSPACE_DIR`) |
 | `channel-token` | Bearer token for the local user channel, readable by you only |
+| `browser/` | The browser's profile (cookies, logins), the page snapshots its tools write, and the token of the live view |
+| `logs/browser.log` | Output of the display, the tool server and the live view |
 | `logs/model-calls.jsonl` | One line per model call event: sent, HTTP status, first piece of the stream, how it ended, retries, turns that were stopped. No prompts and no replies |
 | `logs/requests.jsonl` | Every outgoing model request, when `CUTIEPI_LOG_REQUESTS=1` |
 | `pi-agent/` | Pi's own agent directory, kept apart from `~/.pi` |

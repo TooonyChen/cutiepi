@@ -1,0 +1,192 @@
+// The browser that background sessions use. Three processes, all owned by the daemon:
+// a virtual display (Xvfb), a Playwright MCP server that launches Camoufox on it with
+// one persistent profile, and voxl, which streams the display to a browser tab so the
+// user can watch and take over. No Pi imports here.
+
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { launchOptions } from "camoufox";
+
+export interface BrowserConfig {
+	/** The Camoufox binary. Without it the build installed by `bunx camoufox fetch` is used. */
+	executable?: string;
+	/** The operating system the browser claims to run on. Camoufox picks one when unset. */
+	os?: "windows" | "macos" | "linux";
+	/** Number of the X display the browser runs on. */
+	display: number;
+	/** The voxl binary. Without it, `voxl` on the PATH. Without either there is no live view. */
+	voxl?: string;
+	/** Where the live view listens. */
+	viewAddr: string;
+	viewPort: number;
+	/** The name the user's device reaches this machine by, when that is not localhost. */
+	viewHost?: string;
+}
+
+export interface BrowserPaths {
+	/** Profile, tool output, view token and the generated MCP config. */
+	dir: string;
+	logFile: string;
+}
+
+export interface Browser {
+	/** Where sessions connect to get the browser tools. */
+	readonly mcpUrl: string;
+	/** The link the user opens to watch and operate the browser. Undefined without voxl. */
+	viewLink(): string | undefined;
+	stop(): Promise<void>;
+}
+
+export class BrowserError extends Error {}
+
+/** Added to the instructions of a background session that has the browser tools. */
+export const BROWSER_NOTE = `You have a real web browser: the tools whose names start with mcp__browser__. Use it for pages that need JavaScript or a login, or that refuse a plain HTTP request. It keeps its cookies and logins from one task to the next.
+- A page snapshot is saved to a file. Read or search the file that the tool result names, and use the element references from it to click and type.
+- The user can watch this browser and operate it with their own mouse and keyboard. When a page needs them (a login, a captcha, a confirmation on their phone), call ask, say exactly what they should do in the browser, and carry on when they answer. Never ask for a password or a code in the question itself: they type it into the page.
+- Close the tabs you opened when you are done.`;
+
+/** Added to the front session's instructions when the browser is on. */
+export const FRONT_BROWSER_NOTE = `# The browser
+
+Background sessions can use a real web browser that keeps the user's logins. Delegate anything that needs a web page to be opened, read or operated.
+
+The user can watch that browser and operate it themselves in a live view. When a background session asks for something only the user can do there (log in, solve a captcha), this is theirs to do: tell them what is needed and that the command /browser gives them the link to the live view. When they say it is done, call reply. Never ask the user to send you a password.`;
+
+/** The Playwright MCP configuration: Camoufox's launch options, headed on our display, one profile. */
+export function mcpConfig(launch: Record<string, unknown>, options: { display: number; profileDir: string; outputDir: string }): Record<string, unknown> {
+	const env = (launch.env ?? {}) as Record<string, string>;
+	return {
+		browser: {
+			browserName: "firefox",
+			userDataDir: options.profileDir,
+			launchOptions: { ...launch, headless: false, env: { ...env, DISPLAY: `:${options.display}` } },
+		},
+		outputDir: options.outputDir,
+		// Snapshots go to files, so a tool result stays small and the session reads what it needs.
+		outputMode: "file",
+	};
+}
+
+function freePort(): number {
+	const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
+	const port = server.port;
+	void server.stop(true);
+	if (port === undefined) throw new BrowserError("could not find a free port");
+	return port;
+}
+
+async function until(check: () => boolean | Promise<boolean>, what: string, timeoutMs: number): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		try {
+			if (await check()) return;
+		} catch {
+			// Not up yet.
+		}
+		if (Date.now() > deadline) throw new BrowserError(`${what} did not come up within ${Math.round(timeoutMs / 1000)} seconds`);
+		await Bun.sleep(100);
+	}
+}
+
+/** The token that signs the user in to the live view. Kept so the link survives a restart. */
+function viewToken(file: string): string {
+	if (existsSync(file)) return readFileSync(file, "utf8").trim();
+	const token = randomBytes(24).toString("hex");
+	writeFileSync(file, `${token}\n`, { mode: 0o600 });
+	chmodSync(file, 0o600);
+	return token;
+}
+
+export async function startBrowser(config: BrowserConfig, paths: BrowserPaths, log: (line: string) => void): Promise<Browser> {
+	const profileDir = join(paths.dir, "profile");
+	const outputDir = join(paths.dir, "output");
+	mkdirSync(profileDir, { recursive: true });
+	mkdirSync(outputDir, { recursive: true });
+	mkdirSync(dirname(paths.logFile), { recursive: true });
+	const logFd = openSync(paths.logFile, "a");
+
+	const children: Array<{ name: string; process: Bun.Subprocess }> = [];
+	let stopping = false;
+	const run = (name: string, cmd: string[], env: Record<string, string | undefined> = {}) => {
+		const child = Bun.spawn({ cmd, env: { ...process.env, ...env }, stdin: "ignore", stdout: logFd, stderr: logFd });
+		children.push({ name, process: child });
+		void child.exited.then((code) => {
+			if (!stopping) log(`browser: ${name} stopped unexpectedly (exit ${code}). See ${paths.logFile}. The browser is unavailable until the daemon restarts.`);
+		});
+		return child;
+	};
+	const stop = async () => {
+		stopping = true;
+		for (const { process: child } of [...children].reverse()) {
+			child.kill();
+			await Promise.race([child.exited, Bun.sleep(3000)]);
+			if (child.exitCode === null && child.signalCode === null) child.kill(9);
+		}
+	};
+
+	try {
+		// 1. The display.
+		const xvfb = Bun.which("Xvfb");
+		if (!xvfb) throw new BrowserError("Xvfb is not installed. The browser runs on a virtual display: install the xvfb package.");
+		const socket = `/tmp/.X11-unix/X${config.display}`;
+		if (existsSync(socket)) throw new BrowserError(`X display :${config.display} is already in use. Set CUTIEPI_BROWSER_DISPLAY to a free number.`);
+		run("Xvfb", [xvfb, `:${config.display}`, "-screen", "0", "1440x900x24", "-nolisten", "tcp"]);
+		await until(() => existsSync(socket), "the virtual display", 10_000);
+
+		// 2. The tools. Playwright MCP launches Camoufox itself, on the first tool call.
+		let launch: Record<string, unknown>;
+		try {
+			launch = (await launchOptions({
+				headless: false,
+				// With an identity of this machine's own system, Camoufox starts the browser once to measure it.
+				env: { ...process.env, DISPLAY: `:${config.display}` } as Record<string, string>,
+				...(config.executable ? { executable_path: config.executable } : {}),
+				...(config.os ? { os: config.os } : {}),
+			})) as Record<string, unknown>;
+		} catch (error) {
+			throw new BrowserError(
+				`Camoufox is not ready: ${error instanceof Error ? error.message : String(error)}. Install it with "bunx camoufox fetch", or point CUTIEPI_BROWSER_EXECUTABLE at a camoufox-bin.`,
+			);
+		}
+		const configFile = join(paths.dir, "mcp-config.json");
+		writeFileSync(configFile, JSON.stringify(mcpConfig(launch, { display: config.display, profileDir, outputDir })), { mode: 0o600 });
+		const mcpPort = freePort();
+		const cli = join(dirname(Bun.resolveSync("@playwright/mcp/package.json", import.meta.dir)), "cli.js");
+		run("the browser tool server", [process.execPath, cli, "--config", configFile, "--port", String(mcpPort), "--host", "localhost", "--shared-browser-context"]);
+		const mcpUrl = `http://localhost:${mcpPort}/mcp`;
+		await until(
+			async () => (await fetch(`http://localhost:${mcpPort}/`, { signal: AbortSignal.timeout(1000) })).status > 0,
+			"the browser tool server",
+			20_000,
+		);
+
+		// 3. The live view.
+		const voxl = config.voxl ?? Bun.which("voxl") ?? undefined;
+		let link: string | undefined;
+		if (!voxl) {
+			log("browser: voxl was not found, so there is no live view. Install it (cargo install voxl-server) or set CUTIEPI_VOXL.");
+		} else {
+			const token = viewToken(join(paths.dir, "view-token"));
+			run(
+				"the live view",
+				[voxl, `--addr=${config.viewAddr}`, `--port=${config.viewPort}`, "--audio-enabled=false", "--title=cutiepi browser", ...(config.viewHost ? [`--allowed-hosts=${config.viewHost}`] : [])],
+				{ DISPLAY: `:${config.display}`, VOXL_PASSWORD: token },
+			);
+			const local = config.viewAddr === "0.0.0.0" ? "127.0.0.1" : config.viewAddr;
+			await until(
+				async () => (await fetch(`http://${local}:${config.viewPort}/healthz`, { signal: AbortSignal.timeout(1000) })).ok,
+				"the live view",
+				10_000,
+			);
+			const host = config.viewHost ?? (config.viewAddr === "127.0.0.1" || config.viewAddr === "0.0.0.0" ? "localhost" : config.viewAddr);
+			link = `http://${host}:${config.viewPort}/?token=${token}`;
+		}
+
+		log(`browser: ready on display :${config.display}${link ? `, live view on port ${config.viewPort}` : ""}`);
+		return { mcpUrl, viewLink: () => link, stop };
+	} catch (error) {
+		await stop();
+		throw error;
+	}
+}

@@ -61,13 +61,15 @@ const escapeTag = (text: string, tag: string) => text.replace(new RegExp(`<(/?${
  */
 export function buildFrontPrompt(input: {
 	base: string;
+	/** Instructions that depend on how the daemon is set up. They follow the base prompt. */
+	extra?: string;
 	notes: { version: number; text: string };
 	handoffs: readonly Handoff[];
 	/** Handoff of the session this one replaces. */
 	latest: Handoff | undefined;
 	recent: readonly TranscriptMessage[];
 }): string {
-	const parts = [input.base];
+	const parts = input.extra ? [input.base, input.extra] : [input.base];
 	parts.push(
 		`<notes version="${input.notes.version}">\n${escapeTag(input.notes.text.trim() || "(empty)", "notes")}\n</notes>`,
 	);
