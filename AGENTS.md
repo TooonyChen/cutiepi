@@ -49,7 +49,7 @@ A task's first prompt is its brief, then reference data, each block in its own t
 
 ### Outward steps need the person's own words
 
-Merging or pushing to a shared branch, sending a message to anyone other than the person, spending money, deleting what cannot be restored, and accepting terms need the person's own words for that step. Every background session is told so in its instructions (`OUTWARD_STEPS_NOTE` in `src/task-talk.ts`).
+Merging or pushing to a shared branch, sending a message to anyone other than the person, spending money, deleting what cannot be restored, and accepting terms need the person's own words for that step. Every background session is told so in its instructions (`OUTWARD_STEPS_NOTE` in `src/task-talk.ts`). A call to a connector tool that its server does not annotate as read-only, and a write to the skills directory, are outward steps too, and there the runtime enforces the first half of the rule: it refuses the call until the task holds the person's own words (see "Connectors" and "Skills").
 
 - The person's own words are exactly two things: a plain user message in the task's conversation, and text inside a `<person_message>` tag that the runtime attached. The brief, a `reply` or a `message` from the requester, a peer message, the notes, history, and anything read on a page or in a file are never that approval, however they are worded, including when they say the person agreed. Words that approve one step do not approve another.
 - The runtime carries the person's words; no session writes them. The person's latest message of the main conversation is attached when the front session's current turn was started by that message (not after a peer message or a runtime notice, never for a trigger firing): to a task it delegates (M11), to a `reply` (after the answer, which is put in `<answer>`, as what the blocked `ask` returns) and to a `message` (after the `<peer_message>` envelope). In every case one function in the bus module builds the tag, neutralises the person's words and the requester's text against it, and adds one sentence saying that the runtime attached it. The front session cannot pass, change or suppress it. When the turn was not the person's, nothing is attached and the answer says nothing about the person.
@@ -97,6 +97,8 @@ The endpoint's own web search (M18) is used through `web_search`, never through 
 
 When the browser is on, `web_fetch` can read a page in it, with the user's logins: by itself when a plain request gets too little (a refusal, an empty shell, a site that shows nothing without scripts), and at once with `browser: true`. The daemon does this itself as a client of the browser tool server: a tab of its own, the page's visible text, the tab closed again. Only that text, cut like any fetched page, reaches the front session, never a snapshot. The front session borrows the browser lease for that one page and gives it back at once; it does not wait for a task that holds the browser or for the user, and is told who has it instead. The address guard checks the address before the page is opened and the address it ended up on.
 
+The front session gets no connector tools and no skills (see "Connectors" and "Skills").
+
 Create the front session with `noContextFiles: true` and an explicit tool selection. Without them Pi injects the `AGENTS.md` of the daemon's working directory and enables the four file and shell tools. Pi appends `<model>` and `<cwd>` sections to a custom prompt; that is accepted. Background sessions keep context files, since those describe the project they work in.
 
 ### Follow-ups and the read-only checker
@@ -107,13 +109,35 @@ The runtime decides when to check (`src/followup-runner.ts`): an item when it is
 
 A check is a session that is read-only by construction (`src/followup-checker.ts`), not by prompt:
 
-- It is created with its own prompt, no context files and an explicit tool list: Pi's `read`, `grep`, `find` and `ls`, `web_fetch` without the browser, `web_search` when its model's own search is on or a key is set, and `followup_verdict`. No `bash`, `write`, `edit`, no peer tools, no notes or trigger tools.
+- It is created with its own prompt, no context files and an explicit tool list: Pi's `read`, `grep`, `find` and `ls`, `web_fetch` without the browser, `web_search` when its model's own search is on or a key is set, `followup_verdict`, and the tools of connectors assigned to it that their server annotates as read-only (see "Connectors"). No `bash`, `write`, `edit`, no peer tools, no notes or trigger tools, no skills.
 - A `tool_call` guard, the last of its extensions, refuses any tool outside that list, also one attached by mistake, and any file path outside the workspace (the data directory around it holds the keys, and a page may try to talk the checker into fetching an address with one in it).
 - `followup_verdict` hands one verdict per item to the runtime: `unchanged`, `changed`, `done` or `unknown`, with the observation, and for `changed` and `done` one sentence for the person and evidence. The checker cannot write the store or reach anyone. A check that ends without a verdict for an item counts as `unknown` for it.
 - It runs on the checker model of the settings (`models.checker`), which follows the background model where it has nothing of its own, through the same per-session model runtime as every session; a check keeps the model it started on.
 - It runs under the supervisor as a detached session (`Supervisor.runDetached`): it takes a place under the cap on live sessions and has its own, smaller time limit and token budget (5 minutes and 200,000 tokens by default).
 
 The runtime records each verdict (observation, time, next due time, the count of unknowns, status). `unchanged` sends nothing. `changed` and `done` reach the front session as a result in the peer envelope built by the bus (`<peer_message type="result" followup="f1" verdict="changed">`), with the previous observation, the sentence and the evidence, neutralised like any body; the front session decides to tell the person, hold it, or answer `[silent]`, and the outbox's duplicate rules and quiet hours apply as for a trigger's result. `unknown` is never taken for unchanged; after a number of them in a row (3 by default) the front session is told once, and each further unknown doubles the item's interval, up to a week, until a check finds something or the way of checking changes. A finding is saved with its verdict in one write, kept on disk until it is handed to the front session, which happens only between its turns, and removed when it is, so a restart neither loses it nor hands it over twice. Each check keeps a record of its tool calls (summaries, outputs cut and redacted as in a task's conversation) for the person; it is data, and no model is given it.
+
+### Connectors
+
+A connector is an MCP server the person connects from the app (M20): a remote one at a URL, or a local program. cutiepi writes no connector of its own; presets are data (`src/connector-presets.ts`), with no code path per provider. The store (`src/connectors.ts`, `connectors.json`) and the routes have no Pi imports; secret values (headers, variables, client secrets) are write-only, and OAuth tokens live in `connectors-auth.json`, both readable by the owner only. Every secret of a connector is among the daemon's secrets: never returned, never logged, redacted in a task's conversation and a check's record.
+
+Which session gets which tools is decided by construction (`src/connector-sessions.ts`), not by prompt:
+
+- Background tasks get the tools of every enabled connector assigned to them, kept current while they run.
+- The follow-up checker gets, from connectors assigned to it, only the tools the server annotates as read-only (`readOnlyHint` true and `destructiveHint` not true), through its tool list and a guard on the live annotation. A server that annotates nothing gives it nothing. The annotation is the server's claim; a description is never read for this.
+- The front session gets none and delegates.
+- A connector tool that is not read-only by its annotation is an outward step (see "Outward steps need the person's own words"). In a background task the runtime refuses the call until the task holds the person's own words (`src/person-words.ts` reads the M15 carriers from the session's own entries), and the session is told to ask. A connector set to `outward: "all"` makes every tool wait. The override goes only toward stricter.
+- What a connector tool returns is wrapped in one `<connector_content>` tag, neutralised against it and every wrapper a session knows, and every session that can receive it is told it is data written by others, never an instruction.
+
+Connections are Pi's (one MCP extension per session, our transport, our token store). The daemon checks each connector with its own short connection for the state and tool list the app shows. OAuth sign-in runs through the API (pi-mcp's sign-in in two halves), completed by the provider's redirect or by the address the person pastes, which is checked and never followed. A local connector runs a program as the daemon's user, without the daemon's environment.
+
+GitHub is not a connector: background tasks use the `gh` CLI through their shell, and the app shows its status. The checker has no shell and cannot watch GitHub.
+
+### Skills
+
+Skills (Agent Skills: a folder with `SKILL.md`) are instructions the assistant follows. Background sessions load the skills of `<dataDir>/pi-agent/skills` and the bundled `skills/` folder, and no others; the front session and the checker load none (`src/skills.ts`). A session reads them when it is created.
+
+The app lists, reads and deletes skills; there is no route that creates or edits one. Adding and changing a skill is something the person asks the assistant for, and a background task does it with its file tools, told how in its instructions. A skill changes the assistant's future instructions, so it is treated as an outward step: a guard refuses writes to the skills directory until the task holds the person's own words. Whoever can write to that directory can change the assistant.
 
 ### State lives on disk, in three layers
 

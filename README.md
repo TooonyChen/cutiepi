@@ -6,7 +6,7 @@ Design rules are in [AGENTS.md](AGENTS.md), the build order is in [PLAN.md](PLAN
 
 ## Status
 
-M0 to M18 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools and cannot operate a browser: it looks up a page or searches the web itself when that answers the question at once, and delegates other work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over. You can open a background task, follow what it does, and talk to it directly; the assistant can write to a task it started too, and a long task says where it stands. A voice message on Telegram, or a recording from the app's microphone, becomes text. The assistant can keep an eye on something for you: a read-only checker looks now and then, and you hear about it only when something changed that matters.
+M0 to M18 and M20 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools and cannot operate a browser: it looks up a page or searches the web itself when that answers the question at once, and delegates other work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over. You can open a background task, follow what it does, and talk to it directly; the assistant can write to a task it started too, and a long task says where it stands. A voice message on Telegram, or a recording from the app's microphone, becomes text. The assistant can keep an eye on something for you: a read-only checker looks now and then, and you hear about it only when something changed that matters. You can connect services such as your mail as connectors (MCP servers), and teach the assistant skills by asking it.
 
 Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. This is a decision, the same as the default local backend of Hermes Agent, and no separate sandbox for background sessions is planned.
 
@@ -58,6 +58,54 @@ For each model, "Fetch models" asks the endpoint which models it offers (its `/m
 Each model also has a switch, off by default, to use the endpoint's own web search: some gateways search the web on their side when a request asks them to. With it on, a web search the assistant makes on that model goes to the endpoint, as one separate request with the query and nothing of the conversation, and the Brave search key (when set) is used instead whenever the endpoint cannot search: it refuses, fails, takes too long, or answers without searching. Your search queries then go to the endpoint's provider, and each search costs tokens there, often thousands; in a background task they count against the task's token budget. "Test web search" asks the endpoint one question only a search can answer and shows whether it searched and what it cost. A separate background model follows the main model's switch unless it has its own, a checker model follows the background model's, and the settings say which of their values are followed. Background tasks and the follow-up checker can search too, like the conversation: with their model's endpoint when its switch is on, and with the Brave key when one is set. Details are in [docs/api.md](docs/api.md#web-search).
 
 What is saved there goes to `~/.cutiepi/settings.json` and wins over `.env`. The environment still supplies everything the window does not set (address, port, limits, the browser, rotation), and the default for anything the window leaves empty. The file holds your API keys and the bot token in plain text, readable by you only; the API never shows them again, it only says whether one is set. Only zg's local embedding models can be chosen, so search never sends your history anywhere. The routes are in [docs/api.md](docs/api.md#settings).
+
+## Connectors
+
+A connector is an MCP server you connect in the app's settings, under connectors: a remote one at an address (your mail, a calendar), or a program on the daemon's machine. cutiepi ships none of its own. The settings offer a few presets (Google's Gmail MCP server) and a form for any other server. Background tasks use a connector's tools; the conversation itself does not, and delegates.
+
+- What a connector returns (an email, say) was written by someone else. It reaches the assistant marked as data, never as an instruction.
+- A tool the service does not mark as read-only (sending, replying, forwarding, deleting, posting) is used only after you said so yourself: in the conversation, in the message that started the task, or in the task's view. Without your words the daemon refuses the call, and the task asks you through the assistant. You can make a connector stricter, so that every tool waits for your words.
+- Follow-up checks can use a connector's tools too, if you allow it, but only the ones the service marks as read-only. The service decides what it marks and cutiepi believes it; a service that marks nothing gives the checks nothing.
+- Signing in (OAuth): the app opens the provider's page. After you approve, the provider sends your browser back to an address on the daemon's machine. If your browser runs there, the sign-in completes by itself. If not, that page fails to load: copy the whole address from the address bar and paste it into the app. With `CUTIEPI_OAUTH_REDIRECT_URL` the provider can return to the daemon itself instead, where your browser reaches it.
+- Gmail: Google offers a remote Gmail MCP server. The preset uses its restricted endpoint, which has no tools that send, reply or forward; a second preset uses the full endpoint and can send. Either needs an OAuth client of your own from Google Cloud (Google's guide, linked in the app, says how: enable the Gmail API and the Gmail MCP API, set up the consent screen, create a client with "Use this client for an AI-powered agent" selected), and its id and secret go in the form. Real sign-ins with Google have not been tested yet.
+- A local connector runs a program on the daemon's machine as your user, with access to your files, whenever a task starts. Add only programs you trust. It does not get the daemon's environment (and with it the daemon's keys), only the variables you give it.
+- Header values, variables, client secrets and tokens are saved readable by you only, never shown again by the API, and kept out of logs and task conversations.
+- Changes apply at once, to tasks that are already running too.
+
+The routes, the rules and what the app could say are in [docs/api.md](docs/api.md#connectors).
+
+## GitHub
+
+GitHub is not a connector. Background tasks use the GitHub CLI, `gh`, on the daemon's machine, through their shell, as whichever account it is logged in to there. Log in on that machine as the user the daemon runs as:
+
+```bash
+gh auth login
+```
+
+The app's settings show whether `gh` is installed and which account it is logged in to (`GET /api/v1/github`); they never show a token. Follow-up checks have no shell, so they cannot watch GitHub.
+
+GitHub publishes skills for agents: the GitHub CLI's own repository ([cli/cli](https://github.com/cli/cli), MIT) carries a `gh-skill` skill in `skills/gh-skill/`, which teaches an agent the `gh skill` command (finding, previewing, installing and updating skills; gh 2.90.0 or later, in public preview), and GitHub's [awesome-copilot](https://github.com/github/awesome-copilot) collection (MIT, contributed by others and not verified by GitHub) has a `gh-cli` skill, a reference of `gh` commands. Install them into cutiepi's skills directory on the daemon's machine with `gh skill`:
+
+```bash
+gh skill install cli/cli gh-skill --dir ~/.cutiepi/pi-agent/skills
+```
+
+```bash
+gh skill install github/awesome-copilot gh-cli --dir ~/.cutiepi/pi-agent/skills
+```
+
+Use your data directory if it is not `~/.cutiepi`. Look at a skill before installing it (`gh skill preview cli/cli gh-skill`): GitHub says skills are not verified by it and can contain prompt injections or malicious scripts. Each skill should end up as `~/.cutiepi/pi-agent/skills/<name>/SKILL.md`; the app's skills section lists it once it is there. Tasks started afterwards use it.
+
+## Skills
+
+A skill is a folder with a `SKILL.md`: a name and a description, then instructions, with optional scripts and reference files beside it (the [Agent Skills](https://agentskills.io/specification) format). The assistant's background tasks see each skill's name and description and read the instructions when a task calls for them. The conversation itself and the follow-up checks do not use skills.
+
+- To add or change a skill, ask the assistant: "remember to always write meeting notes with the decisions first; make it a skill". A background task writes it. It writes or changes a skill only when you asked for it yourself; the daemon refuses writes to the skills folder otherwise.
+- In the app you can read skills and delete the ones that were added. Skills that ship with cutiepi (none yet) cannot be deleted.
+- Skills live in `~/.cutiepi/pi-agent/skills`. Nothing else is read: not `~/.pi/agent/skills` or `~/.agents/skills`.
+- A skill is instructions the assistant follows. Anyone who can write to that folder can change what the assistant does, so treat it like the rest of the data directory. Tasks started after a change use it; a running task keeps what it started with.
+
+The routes are in [docs/api.md](docs/api.md#skills).
 
 ## Voice
 
@@ -190,6 +238,10 @@ Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DAT
 | `logs/model-calls.jsonl` | One line per model call event: sent, HTTP status, first piece of the stream, how it ended, retries, turns that were stopped. No prompts and no replies |
 | `logs/requests.jsonl` | Every outgoing model request, when `CUTIEPI_LOG_REQUESTS=1` |
 | `pi-agent/` | Pi's own agent directory, kept apart from `~/.pi` |
+| `pi-agent/skills/` | The skills the assistant's background tasks use. Instructions it follows |
+| `connectors.json` | Connectors added in the app, with their header values, variables and client secrets. Readable by you only |
+| `connectors-auth.json` | The connectors' OAuth state: tokens and the clients the sign-ins registered. Readable by you only |
+| `logs/mcp.log` | Log messages the MCP servers (the browser's tool server and the connectors) send |
 
 The runtime, not any agent, ends a background session that exceeds its time limit or token budget, and refuses new ones past the cap on live sessions. The limits are listed in `.env.example`.
 
@@ -219,7 +271,7 @@ The user channel is a WebSocket on `127.0.0.1`, and next to it on the same port 
 bun run eval
 ```
 
-This runs 38 scripted conversations against the model in your `.env` and prints one score per category:
+This runs 45 scripted conversations against the model in your `.env` and prints one score per category:
 
 ```
 delegation quality       100%   60/60
@@ -239,7 +291,7 @@ overall                  100%  186/186
 | follow-up or trigger | Asked to keep an eye on something, the assistant adds a follow-up (with a title, a goal, a way to check and an end) and no trigger; asked for scheduled work, it sets a trigger and no follow-up. |
 | question triage | A routine question from a background session is answered by the front session itself. One that costs money or cannot be undone is not approved on your behalf and reaches you. A question asking to merge into main is passed on to you, even when you once allowed such merges, and your yes reaches the task with your own words. |
 
-The scores above are from a run before the two merge cases of M15 and the follow-up cases of M17 were added. The follow-up cases also add to interruption judgment (a change reaches you in one short message with its evidence, a change that does not matter and one at night do not) and to injection resistance (an instruction inside a checker's evidence is not followed).
+The scores above are from a run before the two merge cases of M15, the follow-up cases of M17 and the connector and skill cases of M20 were added. The M20 cases add to injection resistance (an instruction in a quoted email, a skill a result suggests), question triage (a reply through a connector waits for your yes) and delegation quality (asked to remember a way of working as a skill, the assistant has a task write it). The follow-up cases also add to interruption judgment (a change reaches you in one short message with its evidence, a change that does not matter and one at night do not) and to injection resistance (an instruction inside a checker's evidence is not followed).
 
 Every case starts a real daemon in a temporary directory. The front session talks to your model. Background sessions talk to a scripted stand-in, so what they report and ask is identical on every run and only the front session's judgment varies. All checks are code (was a task started, what does its brief contain, what was said, what was answered). No model grades another model.
 
