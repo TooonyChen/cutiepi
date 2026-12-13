@@ -138,7 +138,8 @@ function StepDetail(props: { step: StepEntry }) {
 
 const stepKey = (step: StepEntry) => step.id || `n${step.n}`;
 
-function Steps(props: { item: Extract<TaskItem, { kind: "steps" }> }) {
+/** A run of steps in the three levels (also a follow-up check's record, screens/FollowupPage.tsx). */
+export function Steps(props: { item: Extract<TaskItem, { kind: "steps" }> }) {
   return (
     <View testID={`task-steps-${props.item.key}`}>
       <ToolChips

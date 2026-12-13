@@ -32,11 +32,14 @@ export function followupState(item: FollowupView, now: number, checking: boolean
   if (item.status === "done") return "done";
   if (item.status !== "active") return "cancelled";
   if (checking) return "checking";
-  if (item.unknownReported || item.unknownStreak >= UNKNOWN_LIMIT) return "cannot";
+  if (item.backoffMinutes !== undefined || item.unknownReported || item.unknownStreak >= UNKNOWN_LIMIT) return "cannot";
   const change = lastChange(item);
   if (change && now - Date.parse(change.at) < CHANGED_RECENTLY_MS) return "changed";
   return "watching";
 }
+
+/** A check whose record of what it did may be asked for: it has a number and the daemon keeps its record. */
+export const hasTrace = (check: FollowupCheck): check is FollowupCheck & { n: number } => check.hasTrace === true && typeof check.n === "number";
 
 /** The checks to show, newest first. */
 export const newestFirst = (history: readonly FollowupCheck[]): FollowupCheck[] => [...history].reverse();

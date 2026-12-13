@@ -3,7 +3,9 @@
 
 import type {
   BrowserState,
+  CheckTrace,
   ConversationSummary,
+  FollowupCheck,
   FollowupView,
   Message,
   ModelCheckFields,
@@ -139,6 +141,9 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
     checkFollowup: (id: string) => call<{ started: boolean }>("POST", `/followups/${encodeURIComponent(id)}/check`),
     /** Ends an active one as cancelled; 409 `not_active` when it has ended already. */
     endFollowup: (id: string) => call<{ followup: FollowupView }>("POST", `/followups/${encodeURIComponent(id)}/end`, {}),
+    /** One check with the record of what it did; 404 once the record is no longer kept, or from a daemon without records. */
+    followupCheck: (id: string, n: number) =>
+      call<{ check: FollowupCheck & { trace: CheckTrace } }>("GET", `/followups/${encodeURIComponent(id)}/checks/${n}`),
     deleteFollowup: (id: string) => call<{ removed: boolean }>("DELETE", `/followups/${encodeURIComponent(id)}`),
     notes: () => call<Notes>("GET", "/notes"),
     conversations: () => call<{ conversations: ConversationSummary[] }>("GET", "/memory/conversations"),

@@ -116,14 +116,19 @@ export function everyInWords(minutes: number): string {
  * "2 小时前看过，明天 08:00 再看", "还没看过，今天 15:00 第一次看", or for an ended one when it ended.
  */
 export function followupWhen(
-  item: { status: string; lastCheckedAt?: string; nextDueAt: string; endedAt?: string; updatedAt: string },
+  item: { status: string; lastCheckedAt?: string; nextDueAt: string; endedAt?: string; updatedAt: string; backoffMinutes?: number },
   now: number,
+  options: { backoff?: boolean } = {},
 ): string {
   if (item.status !== "active") {
     const ended = s.endedOn(dayLabelLower(item.endedAt ?? item.updatedAt, now));
     return item.lastCheckedAt ? s.joinClauses(ended, s.lastLookedAgo(ago(item.lastCheckedAt, now))) : ended;
   }
   const due = Date.parse(item.nextDueAt) > now;
+  // An item that keeps coming back unknown says so first: it is looked at less often.
+  if (item.backoffMinutes !== undefined && options.backoff !== false) {
+    return s.joinClauses(backoffInWords(item.backoffMinutes), due ? s.nextLookAt(upcoming(item.nextDueAt, now)) : s.nextLookSoon);
+  }
   if (!item.lastCheckedAt) return s.joinClauses(s.notLookedYet, due ? s.firstLookAt(upcoming(item.nextDueAt, now)) : s.firstLookSoon);
   return s.joinClauses(s.lookedAgo(ago(item.lastCheckedAt, now)), due ? s.nextLookAt(upcoming(item.nextDueAt, now)) : s.nextLookSoon);
 }
@@ -134,4 +139,18 @@ function dayLabelLower(at: string, now: number): string {
   if (days === 0) return s.todayWord;
   if (days === 1) return s.yesterdayWord;
   return dayLabel(at, now);
+}
+
+/** "查不到，改为每 2 天看一次": an item that keeps coming back unknown, looked at less often. */
+export function backoffInWords(minutes: number): string {
+  const every = everyInWords(minutes);
+  // In the middle of an English sentence: "every 2 days".
+  return s.backoffEvery(every.charAt(0).toLowerCase() + every.slice(1));
+}
+
+/** How long a check ran, in words: 8 秒, 2 分钟. */
+export function elapsedInWords(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return s.seconds(seconds);
+  return s.minutes(Math.round(seconds / 60));
 }

@@ -1815,3 +1815,39 @@ app.followupNotFoundBody:
 app.followupTooOldTitle:
   en: "This cutiepi is too old to have follow-ups"
   zh: "这个 cutiepi 版本太旧，没有跟进"
+
+app.backoffEvery:
+  en: "Cannot be checked, now looked at only %{every}"
+  zh: "查不到，改为%{every}看一次"
+
+app.traceMeta:
+  en: "Took %{time} · %{tokens} tokens"
+  zh: "用了 %{time} · %{tokens} tokens"
+
+app.traceEndedTimedOut:
+  en: "Stopped at its time limit"
+  zh: "到时间停了"
+
+app.traceEndedOverBudget:
+  en: "Stopped at its token budget"
+  zh: "用量到上限停了"
+
+app.traceEndedFailed:
+  en: "Failed"
+  zh: "出错停了"
+
+app.traceShared:
+  en: "Checked together with %{n} others"
+  zh: "这次一起查了另外 %{n} 件"
+
+app.traceSharedOne:
+  en: "Checked together with 1 other"
+  zh: "这次一起查了另外 1 件"
+
+app.traceLeftOut:
+  en: "%{n} more steps were not kept"
+  zh: "另有 %{n} 步没有记下"
+
+app.traceNoSteps:
+  en: "No tools were called"
+  zh: "没有调用工具"

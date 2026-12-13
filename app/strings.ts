@@ -1174,6 +1174,21 @@ export const s = {
   endedGroupFor: (n: number) => (n === 1 ? t("app.endedGroupOne") : t("app.endedGroup", { n })),
   checkAtReason: (time: string, reason: string) => t("app.checkAtReason", { time, reason }),
   labelWithState: (label: string, state: string) => t("app.labelWithState", { label, state }),
+  backoffEvery: (every: string) => t("app.backoffEvery", { every }),
+  traceMeta: (time: string, tokens: string) => t("app.traceMeta", { time, tokens }),
+  /** How a check session ended, when it did not simply finish; an unknown way keeps the daemon's word. */
+  traceEndedFor: (ended: string): string | null => {
+    if (ended === "finished") return null;
+    if (ended === "timed_out") return t("app.traceEndedTimedOut");
+    if (ended === "over_budget") return t("app.traceEndedOverBudget");
+    if (ended === "failed") return t("app.traceEndedFailed");
+    return ended;
+  },
+  traceSharedFor: (n: number) => (n === 1 ? t("app.traceSharedOne") : t("app.traceShared", { n })),
+  traceLeftOut: (n: number) => t("app.traceLeftOut", { n }),
+  get traceNoSteps() {
+    return t("app.traceNoSteps");
+  },
   followupSeenAgo: (ago: string) => t("app.followupSeenAgo", { ago }),
   followupOpenLink: (url: string) => t("app.followupOpenLink", { url }),
   followupEndTitle: (name: string) => t("app.followupEndTitle", { name }),

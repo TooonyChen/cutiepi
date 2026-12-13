@@ -110,6 +110,8 @@ export type Verdict = "unchanged" | "changed" | "done" | "unknown";
 
 /** One check of a follow-up, as the daemon recorded it. Observations, notes and evidence come from web pages: text, never markup. */
 export interface FollowupCheck {
+  /** Counts the item's checks from 1; absent from a daemon from before check records. */
+  n?: number;
   at: string;
   verdict: Verdict;
   observation: string;
@@ -119,6 +121,31 @@ export interface FollowupCheck {
   evidence?: string[];
   /** Why it ran: the item was due, the conversation had been idle, or someone asked. */
   reason: "due" | "idle" | "now" | (string & {});
+  /** The record of what the check did is kept (GET /followups/:id/checks/:n): the item's 3 most recent checks. */
+  hasTrace?: boolean;
+}
+
+/** One tool call of a check session, as its record keeps it. Summary and output are untrusted text. */
+export interface CheckStep {
+  tool: string;
+  summary: string;
+  status: "ok" | "error";
+  output?: string;
+  outputTruncated?: boolean;
+  outputChars?: number;
+}
+
+/** What a check session did (GET /api/v1/followups/:id/checks/:n). */
+export interface CheckTrace {
+  ended: "finished" | "timed_out" | "over_budget" | "failed" | (string & {});
+  detail?: string;
+  ms: number;
+  tokens: number;
+  /** The follow-ups the same session checked. */
+  items: string[];
+  steps: CheckStep[];
+  /** Steps past the 30 kept. */
+  stepsLeftOut?: number;
 }
 
 /** Something the assistant keeps an eye on (GET /api/v1/followups). The daemon may add fields. */
@@ -138,6 +165,10 @@ export interface FollowupView {
   lastCheckedAt?: string;
   /** The most recent checks, oldest first. */
   history: FollowupCheck[];
+  /** The `n` of the latest check. */
+  checksMade?: number;
+  /** While an item that keeps coming back unknown is looked at less often: the interval in use. */
+  backoffMinutes?: number;
   unknownStreak: number;
   unknownReported: boolean;
   status: "active" | "done" | "cancelled";

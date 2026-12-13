@@ -4,7 +4,10 @@
 // when it ends and how often (shadcn-nsh Cards); the last thing seen; and the recent checks,
 // newest first, as shadcn-nsh Items: the time and why it ran, the verdict as an icon named for
 // screen readers, the observation, and for a change or an end the sentence for the person and
-// the evidence. What a check, an end or a delete came to is a Toast.
+// the evidence. A check whose record the daemon keeps (its 3 most recent) also shows what the
+// check session did, as a task's steps are shown (TaskPage's Steps: one folded line, then the
+// tools' names, then a step's input and output in CodeBlocks, as literal text), with how long
+// it took and what it spent in a muted line. What a check, an end or a delete came to is a Toast.
 // Observations, notes and evidence are what a checker read on web pages: shown as plain text,
 // never as markup. Only an http or https address in the evidence is offered as a link (a
 // Beautiful UI Button under the line), opened when it is pressed and never fetched by the app.
@@ -25,13 +28,14 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { Item, ItemContent, ItemGroup, ItemMedia, ItemSeparator } from "../components/ui/item";
 import { Spinner } from "../components/ui/spinner";
 import { toast } from "../components/ui/toast";
-import { isEnded, linksIn, newestFirst } from "../data/followups";
-import { ago, everyInWords, followupWhen, shortTime } from "../data/format";
+import { hasTrace, isEnded, linksIn, newestFirst } from "../data/followups";
+import { ago, backoffInWords, elapsedInWords, everyInWords, followupWhen, shortTime } from "../data/format";
 import type { Store } from "../data/store";
-import type { FollowupCheck, FollowupView } from "../data/types";
+import type { CheckStep, CheckTrace, FollowupCheck, FollowupView, StepEntry } from "../data/types";
 import { colors } from "../lib/ui/theme";
 import { s } from "../strings";
 import { LookIcon, stateLook, stateOf, verdictLook } from "./followups";
+import { Steps } from "./TaskPage";
 
 const REASON: Record<string, () => string> = { due: () => s.reasonDue, idle: () => s.reasonIdle, now: () => s.reasonNow };
 
@@ -75,7 +79,56 @@ function Evidence(props: { line: string; testID: string }) {
   );
 }
 
-function Check(props: { check: FollowupCheck; index: number; now: number }) {
+/**
+ * A record's steps as a task's steps, so the task page's rendering shows them. Numbers are
+ * made unique per check (its `n` times 1000), as they name the steps' code blocks.
+ */
+function asSteps(check: FollowupCheck & { n: number }, steps: readonly CheckStep[]): StepEntry[] {
+  return steps.map((step, i) => ({
+    n: check.n * 1000 + i + 1,
+    at: check.at,
+    kind: "step",
+    id: `check${check.n}-${i + 1}`,
+    tool: step.tool,
+    summary: step.summary,
+    status: step.status === "error" ? "error" : "ok",
+    output: step.output ?? "",
+    ...(step.outputTruncated ? { outputTruncated: true } : {}),
+    ...(step.outputChars !== undefined ? { outputChars: step.outputChars } : {}),
+  }));
+}
+
+/** How long it ran and what it spent, how it ended when it did not finish, and what it shared. */
+function traceMeta(trace: CheckTrace): string {
+  const parts = [s.traceMeta(elapsedInWords(trace.ms), trace.tokens.toLocaleString("en-US"))];
+  const ended = s.traceEndedFor(trace.ended);
+  if (ended) parts.push(trace.detail ? `${ended}: ${trace.detail}` : ended);
+  if (trace.items.length > 1) parts.push(s.traceSharedFor(trace.items.length - 1));
+  if (trace.stepsLeftOut) parts.push(s.traceLeftOut(trace.stepsLeftOut));
+  return parts.join(" · ");
+}
+
+/** What a check session did, asked for when the check is shown; nothing while it comes or once the daemon no longer keeps it. */
+function Trace(props: { store: Store; id: string; check: FollowupCheck & { n: number }; index: number }) {
+  void props.store.loadCheckTrace(props.id, props.check.n);
+  const trace = () => props.store.traces()[`${props.id}:${props.check.n}`];
+  return (
+    <If when={trace()}>
+      {(t) => (
+        <View class="mt-1.5 flex-col gap-1" testID={`check-${props.index}-trace`}>
+          <If when={t().steps.length > 0} else={<Text class="text-[12px] text-ink-3">{s.traceNoSteps}</Text>}>
+            <Steps item={{ kind: "steps", key: `check${props.check.n}`, steps: asSteps(props.check, t().steps) }} />
+          </If>
+          <Text class="text-[11.5px] tabular-nums text-ink-3" testID={`check-${props.index}-trace-meta`}>
+            {traceMeta(t())}
+          </Text>
+        </View>
+      )}
+    </If>
+  );
+}
+
+function Check(props: { store: Store; id: string; check: FollowupCheck; index: number; now: number }) {
   const look = () => verdictLook(props.check.verdict);
   const reason = () => REASON[props.check.reason]?.() ?? props.check.reason;
   return (
@@ -102,6 +155,9 @@ function Check(props: { check: FollowupCheck; index: number; now: number }) {
             </Each>
           </View>
         </If>
+        <If when={hasTrace(props.check) ? props.check : null}>
+          {(check) => <Trace store={props.store} id={props.id} check={check()} index={props.index} />}
+        </If>
       </ItemContent>
     </Item>
   );
@@ -114,8 +170,14 @@ function Details(props: { store: Store; item: FollowupView; now: number; onCheck
     <Scroll class="min-h-0 flex-1" contentClass="items-center px-4 pb-16 pt-6 sm:px-8">
       <View class="w-full max-w-[720px] flex-col gap-5">
         <View class="flex-col gap-2.5">
+          <If when={item().backoffMinutes !== undefined && !isEnded(item())}>
+            <View class="flex-row items-center gap-1.5" testID="followup-backoff">
+              <LookIcon look={stateLook("cannot")} size={14} />
+              <Text class="text-[12.5px] text-ink-2">{backoffInWords(item().backoffMinutes ?? 0)}</Text>
+            </View>
+          </If>
           <Text class="text-[12.5px] text-ink-3" testID="followup-when">
-            {followupWhen(item(), props.now)}
+            {followupWhen(item(), props.now, { backoff: false })}
           </Text>
           <View class="flex-row flex-wrap gap-2">
             <If when={!isEnded(item())}>
@@ -179,7 +241,7 @@ function Details(props: { store: Store; item: FollowupView; now: number; onCheck
                       <If when={index() > 0}>
                         <ItemSeparator />
                       </If>
-                      <Check check={check()} index={index()} now={props.now} />
+                      <Check store={props.store} id={item().id} check={check()} index={index()} now={props.now} />
                     </View>
                   )}
                 </Each>

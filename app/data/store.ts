@@ -12,6 +12,7 @@ import { type TaskConversation, createTaskConversation } from "./taskConversatio
 import { createVoice } from "./voice";
 import type {
   BrowserState,
+  CheckTrace,
   ClientEvent,
   ConversationSummary,
   FollowupView,
@@ -119,6 +120,12 @@ export function createStore(options: StoreOptions) {
    */
   const checking = signal<Record<string, string | null>>({});
   const checkTimers = new Map<string, unknown>();
+  /**
+   * The records of checks asked for, by `<id>:<n>`: the record, or null when the daemon no
+   * longer keeps it (404). Absent while not asked for or on the way.
+   */
+  const traces = signal<Record<string, CheckTrace | null>>({});
+  const tracesAsked = new Set<string>();
   const browser = signal<BrowserState | null>(null);
   const notes = signal<Notes | null>(null);
   const conversations = signal<ConversationSummary[] | null>(null);
@@ -501,6 +508,7 @@ export function createStore(options: StoreOptions) {
     followups,
     followupsAvailable,
     checking,
+    traces,
     browser,
     notes,
     conversations,
@@ -612,6 +620,22 @@ export function createStore(options: StoreOptions) {
         );
       }
       return { ok: true };
+    },
+    /** Fetches the record of what a check did, once per check; a record no longer kept is stored as null. */
+    async loadCheckTrace(id: string, n: number) {
+      const key = `${id}:${n}`;
+      if (tracesAsked.has(key)) return;
+      tracesAsked.add(key);
+      try {
+        const { check } = await api.followupCheck(id, n);
+        traces.set({ ...traces(), [key]: check.trace ?? null });
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 404 || error.status === 400)) traces.set({ ...traces(), [key]: null });
+        else {
+          tracesAsked.delete(key);
+          fail(error);
+        }
+      }
     },
     /** Ends an active follow-up (the daemon records it as cancelled). */
     async endFollowup(id: string): Promise<FollowupResult> {
