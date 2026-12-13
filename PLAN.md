@@ -132,6 +132,16 @@ Done when: a question one page answers is answered without a task; a request to 
 
 Done when: a page that refuses a plain request is read through the browser and its text cannot close the wrapper; a page a plain request reads is not opened in the browser; a busy browser is reported and not waited for; the tab that was current before is current after.
 
+## M14. Rotation with tasks running, compaction that keeps the brief
+
+- Rotation no longer waits for running tasks (issue #3). At the handover every running task of the old front session gets the new one as requester (`Ledger.handOver`, a `handed_over` event in the task's history). The new session gets one runtime notice listing the tasks it took over, with brief, latest progress and open questions, which starts no turn, and each open question again as the same `<peer_message type="question">` without a wake, so it can answer with `reply`. The ask timeout is not touched.
+- The handover window is closed on the bus: `Bus.hold(old)` from the start of the handover, so a result or a question sent to the old session meanwhile neither wakes it nor is lost. Once the new session has taken over (requesters moved, old session detached, new one bound, all in one synchronous step), the held messages are forwarded to it; when the handover fails they are released to the old session.
+- `rotationReason` keeps "never during a turn" and "never for a session nobody talked to". The soft threshold (`CUTIEPI_ROTATE_AT_TOKENS`, 60%) and the idle and nightly rules also wait for the quiet period and, after a failed rotation, ten minutes. The hard ceiling (`CUTIEPI_ROTATE_HARD_AT_TOKENS`, 85% of the window) waits for neither: it is checked at the end of every front turn as well as on the timer, and retries after one minute when a rotation fails.
+- `/session/new` and `/new` no longer refuse for running tasks. `tasks_running` is gone; `task_starting` covers the moment a trigger creates a task or a message to a task is being handled.
+- Background sessions: after Pi compacts one, a `context` handler (`src/compaction-keep.ts`) puts one `<runtime_notice>` right after the summary in every request, built by `renderCarriedContext` in the bus module from the session's own entries: the task prompt, the person's direct messages and the requester's messages that the summary stands for, word for word, each with what it is. The prompt is cut at 12,000 characters, each message at 4,000, and the newest messages are kept within 16,000; the block says what was cut. Nothing is written to the session file.
+
+Done when: a task running at a rotation reports to the new front session; a result sent during the handover reaches the new session and not the old one; an open question is answered by the new session with `reply`, and an unanswered one still times out on time; the hard ceiling rotates where the threshold would wait; `/session/new` works with a task running; a compacted background session still has its brief, the person's direct message and a requester message verbatim.
+
 ## Later, not now
 
 - Relevance-based pruning of the front session's context (stub plus recall). Only worth doing once M3 shows the front window still fills too fast.

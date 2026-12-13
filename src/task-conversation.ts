@@ -117,9 +117,10 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 	};
 	const askCalls = new Map<string, Question | undefined>();
 
-	// The ledger's events, placed where the session file stood when they happened.
-	const events = [...(task.events ?? [])];
-	const eventDraft = (event: TaskEvent): Draft =>
+	// The ledger's events, placed where the session file stood when they happened. A handover to a
+	// new front session changes where the result goes, not what the session did, so it is not shown.
+	const events = (task.events ?? []).filter((event): event is Exclude<TaskEvent, { kind: "handed_over" }> => event.kind !== "handed_over");
+	const eventDraft = (event: Exclude<TaskEvent, { kind: "handed_over" }>): Draft =>
 		event.kind === "reopened"
 			? { at: event.at, kind: "reopened", ...(event.by ? { by: event.by } : {}) }
 			: {
@@ -130,7 +131,7 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 					...(event.failure !== undefined ? { failure: event.failure } : {}),
 				};
 	const placeEvents = (position: number) => {
-		while (events[0] && (events[0].anchor ?? Number.POSITIVE_INFINITY) <= position) drafts.push(eventDraft(events.shift() as TaskEvent));
+		while (events[0] && (events[0].anchor ?? Number.POSITIVE_INFINITY) <= position) drafts.push(eventDraft(events.shift() as (typeof events)[number]));
 	};
 
 	let briefSeen = false;

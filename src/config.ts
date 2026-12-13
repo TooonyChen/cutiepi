@@ -90,9 +90,11 @@ export interface Config {
 		frontTurnTimeoutMs: number;
 	};
 	rotation: {
-		/** Rotate the front session once its context holds this many tokens. */
+		/** Rotate the front session once its context holds this many tokens, at a quiet moment. */
 		atTokens: number;
-		/** Nothing is rotated until the conversation has been quiet for this long. */
+		/** The hard ceiling: from this many tokens on, rotate as soon as the front session's turn has ended. */
+		hardAtTokens: number;
+		/** Nothing is rotated until the conversation has been quiet for this long (the hard ceiling excepted). */
 		quietMs: number;
 		/** Rotate after this much time without any activity. */
 		idleMs: number;
@@ -258,6 +260,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 		...(appDir ? { appDir: resolve(appDir) } : {}),
 		rotation: {
 			atTokens: integer(env, "CUTIEPI_ROTATE_AT_TOKENS", Math.round(contextWindow * 0.6)),
+			hardAtTokens: integer(env, "CUTIEPI_ROTATE_HARD_AT_TOKENS", Math.round(contextWindow * 0.85)),
 			quietMs: integer(env, "CUTIEPI_ROTATE_QUIET_S", 120) * 1000,
 			idleMs: integer(env, "CUTIEPI_ROTATE_IDLE_S", 7200) * 1000,
 			nightlyHour: integer(env, "CUTIEPI_ROTATE_NIGHTLY_HOUR", 4, -1),

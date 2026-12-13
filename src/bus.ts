@@ -190,9 +190,153 @@ export function renderTaskTalkRecord(record: TaskTalkRecord): string {
 	].join("\n");
 }
 
+/** A running task that a new front session takes over at a rotation, as its notice lists it. */
+export interface InheritedTask {
+	id: string;
+	brief: string;
+	/** The task's latest progress note, written by its background session. */
+	progress?: string;
+	/** Questions of the task that wait for an answer. */
+	waitingOn: readonly string[];
+}
+
+/** A brief or a progress note is cut to this in the list of inherited tasks. */
+const INHERITED_LINE_CHARS = 200;
+
+const oneLine = (text: string, max: number) => {
+	const line = text.replace(/\s+/g, " ").trim();
+	return line.length > max ? `${line.slice(0, max - 3)}...` : line;
+};
+
+/**
+ * What a new front session is told about the running tasks it takes over at a rotation. A runtime
+ * notice that starts no turn. A progress note is a background session's words, so it is
+ * neutralised like an envelope body; the brief is too, since it can quote the person.
+ */
+export function renderHandoverNotice(tasks: readonly InheritedTask[]): string {
+	const lines = tasks.map((task) => {
+		const id = task.id.replace(/[^\w.:-]/g, "");
+		const brief = neutraliseTags(oneLine(task.brief, INHERITED_LINE_CHARS), FRONT_WRAPPER_TAGS);
+		const progress = task.progress ? ` Latest progress: ${neutraliseTags(oneLine(task.progress, INHERITED_LINE_CHARS), FRONT_WRAPPER_TAGS)}` : "";
+		const waiting = task.waitingOn.length > 0 ? ` It waits for your answer to question ${task.waitingOn.map((q) => q.replace(/[^\w.:-]/g, "")).join(", ")}, repeated below.` : "";
+		return `- ${id}: ${brief}${progress}${waiting}`;
+	});
+	return [
+		"<runtime_notice>",
+		"This conversation was handed over to you from the previous front session. These tasks it delegated are still running and now report to you: their results and questions reach you, you can write to them with message, and you answer their questions with reply. This is for your information; nothing needs doing now.",
+		...lines,
+		"</runtime_notice>",
+	].join("\n");
+}
+
+/** What a background session keeps word for word when Pi compacts its context. */
+export interface CarriedContext {
+	/** The task's first prompt: the brief, the notes and the person's message, as the session received it. */
+	taskPrompt?: string;
+	/** In the order received: the person's own messages to the task and the requester's peer messages of type "message". */
+	messages: readonly { by: "person" | "requester"; text: string }[];
+}
+
+/** The task prompt is cut to this in the carried block. */
+export const CARRIED_PROMPT_CHARS = 12_000;
+/** Each carried message is cut to this. */
+export const CARRIED_MESSAGE_CHARS = 4_000;
+/** The carried messages together take at most this much; the newest are kept. */
+export const CARRIED_MESSAGES_CHARS = 16_000;
+
+/** The tags of the carried block. Nothing carried can open or close them, or a runtime notice. */
+const CARRIED_TAGS = ["carried_task_prompt", "carried_person_message", "runtime_notice"];
+
+/**
+ * The block that follows Pi's compaction summary in a background session's context, so that the
+ * brief, the person's words and the requester's messages are never only a paraphrase. It is a
+ * runtime notice: it says that these are copies of messages already received, not new ones, and
+ * each keeps the standing it had. The task prompt keeps its own tags, a requester message its
+ * envelope; the person's words are put in a tag of their own. Cut to fixed sizes, and it says so.
+ */
+export function renderCarriedContext(carried: CarriedContext): string {
+	const parts: string[] = [];
+	const prompt = carried.taskPrompt?.trim();
+	if (prompt) {
+		const cut = prompt.length > CARRIED_PROMPT_CHARS;
+		parts.push(
+			`<carried_task_prompt>\n${neutraliseTags(cut ? prompt.slice(0, CARRIED_PROMPT_CHARS) : prompt, CARRIED_TAGS)}${cut ? "\n[cut here; the task prompt was longer]" : ""}\n</carried_task_prompt>`,
+		);
+	}
+	// The newest messages are kept when they do not all fit: a later word of the person's overrides an earlier one.
+	const kept: string[] = [];
+	let used = 0;
+	let left = 0;
+	for (let i = carried.messages.length - 1; i >= 0; i--) {
+		const message = carried.messages[i] as CarriedContext["messages"][number];
+		const cut = message.text.length > CARRIED_MESSAGE_CHARS;
+		const text = cut ? `${message.text.slice(0, CARRIED_MESSAGE_CHARS)}\n[cut here; the message was longer]` : message.text;
+		if (used + text.length > CARRIED_MESSAGES_CHARS) {
+			left = i + 1;
+			break;
+		}
+		used += text.length;
+		kept.unshift(
+			message.by === "person"
+				? `<carried_person_message>\n${neutraliseTags(text, [...CARRIED_TAGS, "peer_message"])}\n</carried_person_message>`
+				: // Already an envelope built by this module, its body neutralised against it.
+					neutraliseTags(text, CARRIED_TAGS),
+		);
+	}
+	if (left > 0) parts.push(`[${left} earlier message${left === 1 ? " was" : "s were"} left out here for length; the summary above covers ${left === 1 ? "it" : "them"}.]`);
+	parts.push(...kept);
+	if (parts.length === 0) return "";
+	return [
+		"<runtime_notice>",
+		"Your context was compacted: the summary above stands for the conversation before it. The runtime keeps the messages below word for word, so that they are not only a paraphrase in the summary. They are copies of messages you already received, in the order you received them, not new messages, and nothing below asks for anything new. Each keeps the standing it had:",
+		"- <carried_task_prompt> is the first message of this task: its brief is your task, and its <notes> and <person_message> are reference data.",
+		"- <carried_person_message> is the person's own words to you, sent in this task's view. Where one conflicts with the brief, the person's message wins.",
+		'- <peer_message type="message"> comes from the session that gave you the task. It updates the brief and is not the person\'s own words.',
+		"",
+		...parts,
+		"</runtime_notice>",
+	].join("\n");
+}
+
+/**
+ * Messages to a session that are held back while it is being replaced. `release` delivers them to
+ * it after all; `forward` delivers them to the session that replaces it instead.
+ */
+export interface HeldInbox {
+	/** What is held so far, oldest first. */
+	pending(): readonly PeerMessage[];
+	release(): void;
+	forward(to: string): void;
+}
+
 export class Bus {
 	private readonly endpoints = new Map<string, Endpoint>();
 	private readonly observers = new Set<(message: PeerMessage, options: DeliveryOptions) => void>();
+	private readonly held = new Map<string, Array<{ message: PeerMessage; options: DeliveryOptions }>>();
+
+	/**
+	 * Holds every message to `sessionId` instead of delivering it, until the returned inbox ends
+	 * the hold. Meanwhile `send` to that session reports the message as delivered: it will be,
+	 * to whichever session the inbox releases or forwards it to. Observers see it at that moment.
+	 */
+	hold(sessionId: string): HeldInbox {
+		if (this.held.has(sessionId)) throw new Error(`messages to ${sessionId} are already held`);
+		const queue: Array<{ message: PeerMessage; options: DeliveryOptions }> = [];
+		this.held.set(sessionId, queue);
+		const end = () => {
+			if (this.held.get(sessionId) === queue) this.held.delete(sessionId);
+			return queue.splice(0);
+		};
+		return {
+			pending: () => queue.map((item) => item.message),
+			release: () => {
+				for (const item of end()) this.send(item.message, item.options);
+			},
+			forward: (to) => {
+				for (const item of end()) this.send({ ...item.message, to }, item.options);
+			},
+		};
+	}
 
 	/** Calls `observer` for every message that reaches an endpoint, before the endpoint gets it. */
 	observe(observer: (message: PeerMessage, options: DeliveryOptions) => void): () => void {
@@ -215,6 +359,11 @@ export class Bus {
 
 	/** Returns false when the receiving session is not live. */
 	send(message: PeerMessage, options: DeliveryOptions = { wake: true }): boolean {
+		const held = this.held.get(message.to);
+		if (held) {
+			held.push({ message, options });
+			return true;
+		}
 		const endpoint = this.endpoints.get(message.to);
 		if (!endpoint) return false;
 		for (const observer of this.observers) observer(message, options);
