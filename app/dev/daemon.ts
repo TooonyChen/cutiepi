@@ -22,7 +22,10 @@
 // - with --browser, a message containing 浏览器 is delegated to a background
 //   session that opens a local page in the real browser and then asks a question,
 //   so the browser stays in its hands until the question is answered;
-// - the handoff writer answers with a TITLE line and two points with pointers.
+// - the handoff writer answers with a TITLE line and two points with pointers;
+// - speech to text is set up with a scripted provider (test/support/fake-asr.ts, the Qwen
+//   style) that answers every recording with the same transcript, so the app's microphone
+//   works end to end; the log says the media type and size of each recording, nothing more.
 // Two triggers and a few notes are seeded at start.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -34,6 +37,7 @@ import { type Daemon, startDaemon } from "../../src/daemon.ts";
 import { FRONT_SYSTEM_PROMPT } from "../../src/front-prompt.ts";
 import { HANDOFF_WRITER_PROMPT } from "../../src/handoff.ts";
 import { type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf } from "../../test/support/fake-llm.ts";
+import { startFakeAsr } from "../../test/support/fake-asr.ts";
 import { channelToken, testConfig } from "../../test/support/harness.ts";
 
 function flag(name: string): string | undefined {
@@ -76,6 +80,18 @@ llm.setModelList({
 		{ id: "fake-small", max_input_tokens: 32_000, max_output_tokens: 4096, reasoning: false, reasoning_levels: [] },
 	],
 });
+// The speech to text provider: one fixed transcript for every recording.
+const ASR_KEY = "dev-asr-key";
+const asr = startFakeAsr();
+asr.requiredKey = ASR_KEY;
+asr.reply = { text: "明天下午三点开会，提醒我带电脑。", language: "zh" };
+let asrSeen = 0;
+setInterval(() => {
+	for (const request of asr.requests.slice(asrSeen)) {
+		console.log(`[asr] ${request.path}: ${request.audioType ?? "?"}, ${request.audio?.length ?? 0} bytes${request.problems.length ? `, problems: ${request.problems.join("; ")}` : ""}`);
+	}
+	asrSeen = asr.requests.length;
+}, 500);
 const dataDir = mkdtempSync(join(tmpdir(), "cutiepi-dev-"));
 let daemon: Daemon | undefined;
 
@@ -237,6 +253,7 @@ const config = {
 	port,
 	allowedOrigins: origins,
 	...(appDir ? { appDir: resolve(appDir) } : {}),
+	voice: { style: "qwen" as const, baseUrl: asr.url, apiKey: ASR_KEY, id: "qwen3-asr-flash" },
 	...(browser ? { browser } : {}),
 };
 
@@ -264,11 +281,13 @@ console.log(`token: ${token}`);
 console.log(`allowed origins: ${origins.join(", ")}`);
 console.log(`app: ${appDir ? `served at ${base}/ from ${resolve(appDir)}` : "not served (start with --app dir)"}`);
 console.log(`browser: ${browser ? `on, live view on port ${browser.viewPort}` : "off (start with --browser)"}`);
+console.log(`voice: a scripted provider at ${asr.url}`);
 console.log(`data: ${dataDir}`);
 
 async function shutdown() {
 	await daemon?.stop();
 	await llm.stop();
+	await asr.stop();
 	site.stop(true);
 	rmSync(dataDir, { recursive: true, force: true });
 	process.exit(0);
