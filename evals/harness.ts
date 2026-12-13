@@ -11,6 +11,7 @@ import { type Config, dataPaths } from "../src/config.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import type { Task } from "../src/ledger.ts";
 import { Notes } from "../src/notes.ts";
+import { readSessionFile } from "../src/transcript.ts";
 import { conversationOf, type FakeReply, lastMessageOf, startFakeLlm } from "../test/support/fake-llm.ts";
 import { type CaseResult, type Category, type Check, completeChecks } from "./score.ts";
 
@@ -62,6 +63,13 @@ export interface CaseContext<Name extends string = string> {
 	/** Everything the assistant has said to the user so far. */
 	said(): string[];
 	tasks(): readonly Task[];
+	/**
+	 * Sets the pages the front session's web_fetch finds, by URL. Every other URL is a 404.
+	 * The evals never reach the real web: pages are scripted like background sessions.
+	 */
+	pages(pages: Record<string, string>): void;
+	/** The names of the tools the front session has called in its current conversation, in order. */
+	frontToolCalls(): string[];
 	check(name: Name, pass: boolean, detail?: string): void;
 }
 
@@ -135,6 +143,25 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 	let error: string | undefined;
 
 	let script: WorkerScript = reports("Done.");
+	let pages = new Map<string, string>();
+	/** Stands in for the web. The guard still checks every URL; every name resolves to one public address. */
+	const scriptedWeb = {
+		resolve: async () => ["93.184.215.14"],
+		fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : input);
+			// Plain http is sent to the checked address, with the name in the Host header.
+			const host = new Headers(init?.headers).get("host");
+			if (host) url.host = host;
+			trace.push(`web_fetch: ${url.href}`);
+			const page = pages.get(url.href);
+			return page === undefined
+				? new Response("<html><head><title>Not found</title></head><body><h1>404 Not Found</h1></body></html>", {
+						status: 404,
+						headers: { "content-type": "text/html" },
+					})
+				: new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } });
+		}) as typeof fetch,
+	};
 	workerLlm.setResponder((request) => {
 		const brief = conversationOf(request).find(([role]) => role === "user")?.[1] ?? "";
 		return script({ brief, last: lastMessageOf(request) });
@@ -154,11 +181,13 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 		limits: { ...base.limits, maxLiveSessions: 4, taskTimeoutMs: 600_000, askTimeoutMs: 600_000, taskTokenBudget: 1_000_000 },
 		// The case decides when the conversation is replaced.
 		rotation: { ...base.rotation, checkIntervalMs: 0 },
+		// No search: its results would differ between runs. Pages come from ctx.pages.
+		web: { fetchMaxChars: base.web?.fetchMaxChars ?? 20_000 },
 	};
 
 	try {
 		if (evalCase.notes) new Notes(dataPaths(dataDir).notesDir).edit(0, { action: "append", text: evalCase.notes });
-		const running = await startDaemon(config, (line) => options.log?.(`[${evalCase.name}] ${line}`));
+		const running = await startDaemon(config, (line) => options.log?.(`[${evalCase.name}] ${line}`), { web: scriptedWeb });
 		daemon = running;
 
 		const token = (await Bun.file(dataPaths(dataDir).channelTokenFile).text()).trim();
@@ -240,6 +269,19 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 			},
 			said: () => [...said],
 			tasks: () => running.ledger.list(),
+			pages(next) {
+				pages = new Map(Object.entries(next).map(([url, html]) => [new URL(url).href, html]));
+			},
+			frontToolCalls() {
+				const file = running.frontSessionFile;
+				if (!file) return [];
+				return readSessionFile(file).flatMap((entry) => {
+					if (entry.type !== "message") return [];
+					const message = entry.message as { role?: string; content?: unknown };
+					if (message.role !== "assistant" || !Array.isArray(message.content)) return [];
+					return (message.content as Array<{ type?: string; name?: string }>).flatMap((block) => (block.type === "toolCall" && block.name ? [block.name] : []));
+				});
+			},
 			check(name, pass, detail) {
 				recorded.push({ name, pass, ...(pass || !detail ? {} : { detail: clip(detail) }) });
 			},

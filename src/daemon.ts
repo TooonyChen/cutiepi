@@ -24,7 +24,7 @@ import {
 	type UserChannel,
 } from "./channel.ts";
 import { type Config, dataPaths } from "./config.ts";
-import { FRONT_SYSTEM_PROMPT, FRONT_TOOLS } from "./front-prompt.ts";
+import { FRONT_SYSTEM_PROMPT, frontTools } from "./front-prompt.ts";
 import { type Handoff, HandoffStore, writeHandoff } from "./handoff.ts";
 import { Ledger, type Task } from "./ledger.ts";
 import { createZgIndex, type HistoryIndex } from "./history-index.ts";
@@ -50,6 +50,7 @@ import { SettingsStore } from "./settings-store.ts";
 import { TelegramLink } from "./telegram-lifecycle.ts";
 import { findTranscriptFile, loadTranscript, recentTurns, sessionEntryCount } from "./transcript.ts";
 import { createTriggerTools } from "./trigger-tools.ts";
+import { createWebTools, type WebToolsOptions } from "./web-tools.ts";
 import { describeVerdict, type GuardVerdict, RETRY_NOTICE, silenceVerdict, turnVerdict } from "./turn-guard.ts";
 import { type Trigger, TriggerRunner, TriggerStore } from "./triggers.ts";
 import { ensureChannelToken, startWsChannel } from "./ws-channel.ts";
@@ -185,7 +186,13 @@ function taskDetail(task: Task): TaskDetail {
 
 const messageView = (entry: TimelineEntry): MessageView => ({ id: entry.id, at: entry.at, role: entry.role, text: entry.text });
 
-export async function startDaemon(config: Config, log: (line: string) => void = () => {}): Promise<Daemon> {
+/** What tests and the evals replace. Nothing in normal use. */
+export interface DaemonOptions {
+	/** How the front session's web tools resolve, connect and fetch: a test reaches a local server, an eval serves scripted pages. */
+	web?: Pick<WebToolsOptions, "resolve" | "allow" | "fetch">;
+}
+
+export async function startDaemon(config: Config, log: (line: string) => void = () => {}, options: DaemonOptions = {}): Promise<Daemon> {
 	const paths = dataPaths(config.dataDir);
 	mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
 	mkdirSync(paths.piAgentDir, { recursive: true });
@@ -383,7 +390,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		const session = await createSession(await sessionDeps("main"), {
 			cwd: paths.frontCwd,
 			systemPrompt,
-			tools: FRONT_TOOLS,
+			tools: frontTools({ search: Boolean(config.web?.braveApiKey) }),
 			contextFiles: false,
 			// We rotate the front session ourselves, so Pi must not summarise it behind our back.
 			compaction: false,
@@ -392,6 +399,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				peer.extension,
 				createMemoryTools({ notes, index, sessionsDir: paths.sessionsDir, seededFromSession: latest?.session, log }),
 				createTriggerTools(() => triggers),
+				createWebTools({ ...(config.web ? { maxChars: config.web.fetchMaxChars, braveApiKey: config.web.braveApiKey } : {}), ...options.web }),
 				calls.extension,
 				noticeExtension,
 				...requestLog("front"),

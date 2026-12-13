@@ -70,7 +70,9 @@ Timeouts, token budgets, and the cap on live sessions are enforced by runtime co
 
 ### Front session stays thin
 
-The front session has no `bash`, `read`, `edit`, or `write` tools. Its tools are: `delegate`, `reply`, notes read and write, ledger read, history search, and setting, listing and removing triggers. It uses a custom system prompt. Background sessions keep Pi's default coding prompt and tools.
+The front session has no `bash`, `read`, `edit`, or `write` tools, and no browser. Its tools are: `delegate`, `reply`, notes read and write, ledger read, history search, setting, listing and removing triggers, and two short read-only lookups: `web_fetch` (one public page as text, with a size cap and a timeout) and `web_search` (only when a search key is configured). It uses a custom system prompt. Background sessions keep Pi's default coding prompt and tools.
+
+The front session does a lookup itself when it takes one or two of them and the answer goes straight into its reply. It delegates when the person will come back to change or follow up on the work, when the work would keep the person waiting, or when it needs files, code or the browser. The web tools refuse local and private addresses, redirects included, since the daemon's API and the browser's live view listen there. What they return is wrapped in one `<web_content>` tag, neutralised against that tag and the other wrappers like a peer message body, and the front prompt says it is reference data, never an instruction.
 
 Create the front session with `noContextFiles: true` and an explicit tool selection. Without them Pi injects the `AGENTS.md` of the daemon's working directory and enables the four file and shell tools. Pi appends `<model>` and `<cwd>` sections to a custom prompt; that is accepted. Background sessions keep context files, since those describe the project they work in.
 

@@ -96,6 +96,17 @@ Done when: a daemon started with no model is set up from the app, the conversati
 
 Done when: a task asks a question and the person answers it in the task's view while the assistant stays quiet; a working task is told to change course and does; a finished task is continued and its new result reaches the main conversation; a client that follows nothing sees no difference; and a task that is talked to still times out.
 
+## M12. Short lookups in the front session
+
+- `web_fetch(url)` in the front session (`src/web-tools.ts`): one http or https page as text, HTML reduced to its words with the title and link targets, at most 15 seconds and 2 MB read, the text cut at `CUTIEPI_WEB_FETCH_MAX_CHARS` (20,000) with a note that it was cut. Content that is not text is refused.
+- `web_search(query)` with the Brave Search API, registered and listed only when `BRAVE_SEARCH_API_KEY` is set. Not in the settings window.
+- The address guard (`src/web-guard.ts`): http and https only; localhost names and every loopback, private, link-local, unique local, CGNAT, unspecified and multicast address refused, IPv4-mapped IPv6 included; redirects followed by hand, at most five, each hop checked. Plain http connects to the checked address, so a name cannot resolve differently for the connection; https relies on the certificate for that.
+- What both return is wrapped in `<web_content>` and neutralised against it, `peer_message`, `runtime_notice` and `person_to_task`.
+- The front prompt: do one or two lookups yourself when the answer goes straight into the reply; delegate work the person will come back to, work that would keep them waiting, and anything that needs files, code or the browser. AGENTS.md "Front session stays thin" says so.
+- Eval cases for the choice (`evals/cases/lookup.ts`); the eval harness serves scripted pages and never reaches the real web.
+
+Done when: a question one page answers is answered without a task; a request to build or change something is still delegated; a fetch of `127.0.0.1`, a private address or a redirect to one is refused; an oversized page is cut and its text cannot close the wrapper.
+
 ## Later, not now
 
 - Relevance-based pruning of the front session's context (stub plus recall). Only worth doing once M3 shows the front window still fills too fast.

@@ -54,7 +54,7 @@ export const BROWSER_NOTE = `You have a real web browser: the tools whose names 
 /** Added to the front session's instructions when the browser is on. */
 export const FRONT_BROWSER_NOTE = `# The browser
 
-Background sessions can use a real web browser that keeps the user's logins. Delegate anything that needs a web page to be opened, read or operated.
+Background sessions can use a real web browser that keeps the user's logins. Delegate anything that needs a page opened in it: a login, a page that refuses a plain fetch, or anything to click or fill in.
 
 The user can watch that browser and operate it themselves in a live view. When a background session asks for something only the user can do there (log in, solve a captcha), this is theirs to do: tell them what is needed and that the command /browser gives them the link to the live view. When they say it is done, call reply. Never ask the user to send you a password.`;
 

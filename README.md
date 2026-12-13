@@ -6,7 +6,7 @@ Design rules are in [AGENTS.md](AGENTS.md), the build order is in [PLAN.md](PLAN
 
 ## Status
 
-M0 to M9 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools: it delegates work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over. You can open a background task, follow what it does, and talk to it directly.
+M0 to M9 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools and no browser: it looks up a page or searches the web itself when that answers the question at once, and delegates other work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over. You can open a background task, follow what it does, and talk to it directly.
 
 Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. This is a decision, the same as the default local backend of Hermes Agent, and no separate sandbox for background sessions is planned.
 
@@ -86,7 +86,7 @@ Schedules run on local time (set `TZ` to change it). Firings that fall in a time
 
 ## The browser
 
-With `CUTIEPI_BROWSER=1` background sessions get a real browser. The front session does not: page snapshots are large and belong in a context that ends with the task.
+With `CUTIEPI_BROWSER=1` background sessions get a real browser. The front session does not: page snapshots are large and belong in a context that ends with the task. It only reads single public pages as plain text (`web_fetch`), and searches with Brave Search when `BRAVE_SEARCH_API_KEY` is set (`web_search`).
 
 The browser is [Camoufox](https://github.com/daijro/camoufox), a Firefox build that presents a consistent device identity and hides the signs of automation. On the machine this was built on, stock headless Chromium driven by Playwright got a 403 and an empty page from `x.com/elonmusk`, and Camoufox got the profile with its posts. That run went through a datacenter address, so it says nothing about sites that judge the network you come from.
 

@@ -35,6 +35,14 @@ function neutralise(body: string, tag: string): string {
 	return body.replace(new RegExp(`<(/?${tag})`, "gi"), "&lt;$1");
 }
 
+/** The tags a body read by the front session must never open or close: every wrapper it is told about. */
+export const FRONT_WRAPPER_TAGS = ["peer_message", "runtime_notice", "person_to_task"] as const;
+
+/** Neutralises each of `tags` in `body`, the way envelope bodies are neutralised. For wrappers outside this module. */
+export function neutraliseTags(body: string, tags: readonly string[]): string {
+	return tags.reduce((text, tag) => neutralise(text, tag), body);
+}
+
 function attributes(values: Record<string, string>): string {
 	return Object.entries(values)
 		.map(([name, value]) => `${name}="${value.replace(/[^\w.:-]/g, "")}"`)
