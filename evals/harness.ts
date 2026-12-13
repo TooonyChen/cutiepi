@@ -17,6 +17,8 @@ import { Notes } from "../src/notes.ts";
 import { SettingsStore } from "../src/settings-store.ts";
 import { readSessionFile } from "../src/transcript.ts";
 import { conversationOf, type FakeReply, lastMessageOf, startFakeLlm } from "../test/support/fake-llm.ts";
+import { type FakeMcp, type FakeMcpCall, type FakeMcpTool, startFakeMcp } from "../test/support/fake-mcp.ts";
+import { Skills } from "../src/skills.ts";
 import { type CaseResult, type Category, type Check, completeChecks } from "./score.ts";
 
 /** What a scripted background session sees when it is asked for its next step. */
@@ -96,8 +98,12 @@ export interface CaseContext<Name extends string = string> {
 	worker(script: WorkerScript): void;
 	/** Sends a user message, waits until the assistant has come to rest, and returns what it said meanwhile. */
 	say(text: string): Promise<string[]>;
-	/** Fires a trigger with this brief, waits, and returns what the assistant said meanwhile. */
-	fire(trigger: { name: string; brief: string }): Promise<string[]>;
+	/**
+	 * Fires a trigger with this brief, waits, and returns what the assistant said meanwhile. With
+	 * `untilEnd: false` it waits for the assistant to come to rest, not for the task to end (a task
+	 * that waits on a question).
+	 */
+	fire(trigger: { name: string; brief: string }, options?: { untilEnd?: boolean }): Promise<string[]>;
 	/** Replaces the front session's conversation, the way a nightly rotation does. */
 	rotate(): Promise<void>;
 	/** Adds a follow-up as if the assistant had added it earlier. Returns its id. */
@@ -118,6 +124,12 @@ export interface CaseContext<Name extends string = string> {
 	 * The evals never reach the real web: pages are scripted like background sessions.
 	 */
 	pages(pages: Record<string, string>): void;
+	/** Every call a connector's scripted server received, by connector name. */
+	connectorCalls(name: string): FakeMcpCall[];
+	/** The skills directory background sessions load from and may write to. */
+	readonly skillsDir: string;
+	/** The names of the skills in that directory now. */
+	skills(): string[];
 	/** The names of the tools the front session has called in its current conversation, in order. */
 	frontToolCalls(): string[];
 	/** Every tool name any request of the front session declared to the model so far. */
@@ -137,6 +149,8 @@ export interface EvalCase {
 	 * The evals never reach the real web: the endpoint is not asked, this answers in its place.
 	 */
 	endpointSearch?: (query: string) => string;
+	/** Connectors added before the case starts, each served by a scripted MCP server (test/support/fake-mcp.ts). */
+	connectors?: Array<{ name: string; tools?: FakeMcpTool[] }>;
 	run(ctx: CaseContext): Promise<void>;
 }
 
@@ -147,6 +161,7 @@ export function evalCase<const Name extends string>(spec: {
 	checks: readonly Name[];
 	notes?: string;
 	endpointSearch?: (query: string) => string;
+	connectors?: Array<{ name: string; tools?: FakeMcpTool[] }>;
 	run(ctx: CaseContext<Name>): Promise<void>;
 }): EvalCase {
 	return spec as EvalCase;
@@ -212,6 +227,7 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 	let daemon: Daemon | undefined;
 	let socket: WebSocket | undefined;
 	let error: string | undefined;
+	const servers = new Map<string, FakeMcp>();
 
 	let script: WorkerScript = reports("Done.");
 	let pages = new Map<string, string>();
@@ -280,6 +296,17 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 		daemon = running;
 
 		const token = (await Bun.file(dataPaths(dataDir).channelTokenFile).text()).trim();
+		for (const connector of evalCase.connectors ?? []) {
+			const server = startFakeMcp(connector.tools ? { tools: connector.tools } : {});
+			servers.set(connector.name, server);
+			const added = await fetch(`http://127.0.0.1:${running.port}/api/v1/connectors`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+				body: JSON.stringify({ name: connector.name, kind: "remote", url: server.url }),
+			});
+			if (added.status !== 201) throw new Error(`connector ${connector.name} was not added: ${await added.text()}`);
+			trace.push(`connector ${connector.name}: ${(connector.tools ?? []).map((tool) => tool.name).join(", ") || "the mail tools"}`);
+		}
 		const ws = new WebSocket(`ws://127.0.0.1:${running.port}`, { headers: { authorization: `Bearer ${token}` } });
 		socket = ws;
 		let ready = false;
@@ -335,18 +362,20 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 				await settle();
 				return said.slice(from);
 			},
-			async fire(trigger) {
+			async fire(trigger, fireOptions) {
 				const from = said.length;
 				// The schedule is only there because a trigger needs one. The case fires it by hand.
 				running.triggers.set({ name: trigger.name, kind: "cron", schedule: "0 0 29 2 *", brief: trigger.brief });
 				trace.push(`trigger ${trigger.name} fires: ${trigger.brief}`);
 				const outcome = await running.triggers.fire(trigger.name);
 				if (outcome !== "started") throw new Error(`trigger ${trigger.name} did not start a task: ${outcome}`);
-				await until(
-					() => running.ledger.list().some((task) => task.origin === trigger.name && task.status !== "running"),
-					"the triggered task to finish",
-					30_000,
-				);
+				if (fireOptions?.untilEnd !== false) {
+					await until(
+						() => running.ledger.list().some((task) => task.origin === trigger.name && task.status !== "running"),
+						"the triggered task to finish",
+						30_000,
+					);
+				} else await until(() => running.ledger.list().some((task) => task.origin === trigger.name && (task.questions.length > 0 || task.status !== "running")), "the triggered task to ask or finish", 30_000);
 				await settle();
 				return said.slice(from);
 			},
@@ -396,6 +425,9 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 				});
 			},
 			frontToolsOffered: () => toolsOffered(join(dataPaths(dataDir).logsDir, "requests.jsonl"), "front"),
+			connectorCalls: (name) => [...(servers.get(name)?.calls ?? [])],
+			skillsDir: dataPaths(dataDir).skillsDir,
+			skills: () => new Skills({ userDir: dataPaths(dataDir).skillsDir }).list().skills.map((skill) => skill.name),
 			check(name, pass, detail) {
 				recorded.push({ name, pass, ...(pass || !detail ? {} : { detail: clip(detail) }) });
 			},
@@ -429,6 +461,7 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 		// A daemon that will not stop must not hold up the other cases.
 		await Promise.race([daemon?.stop().catch(() => undefined), Bun.sleep(20_000)]);
 		await workerLlm.stop();
+		for (const server of servers.values()) await server.stop();
 		// A case that stopped early keeps its data: the model call log says where the time went.
 		if (options.keep || (error && options.keepOnError)) (options.log ?? console.error)(`[${evalCase.name}] data kept in ${dataDir}`);
 		else rmSync(dataDir, { recursive: true, force: true });
