@@ -72,6 +72,8 @@ test("测试搜索: the form's unsaved values, a pending state that leaves the f
   await app.type("id:model-main-baseUrl", "not an address");
   await app.press("id:model-main-search-test");
   await app.waitFor("text:要填 http 或 https 地址，里面不能有用户名和密码。");
+  // Under the address field, not as the test's outcome.
+  expect(app.shows("id:model-main-search-outcome")).toBe(false);
   // A test saves nothing.
   expect(calls(app)).not.toContain("PATCH");
 });
