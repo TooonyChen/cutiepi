@@ -63,7 +63,7 @@ import { type Trigger, TriggerRunner, TriggerStore } from "./triggers.ts";
 import { ensureChannelToken, startWsChannel } from "./ws-channel.ts";
 import { Connectors } from "./connector-service.ts";
 import { CONNECTORS_NOTE } from "./connector-sessions.ts";
-import { skillPaths, Skills, skillsNote, skillWriteGuard } from "./skills.ts";
+import { createSkillsTool, skillPaths, Skills, skillsNote, skillWriteGuard } from "./skills.ts";
 
 /** The skills that ship with cutiepi, next to src/. */
 const BUNDLED_SKILLS_DIR = join(dirname(import.meta.dir), "skills");
@@ -554,6 +554,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				createMemoryTools({ notes, index, sessionsDir: paths.sessionsDir, seededFromSession: latest?.session, log }),
 				createTriggerTools(() => triggers),
 				createFollowupTools(() => followups.store),
+				// Names and descriptions of the skills, read-only: the front session writes none.
+				createSkillsTool(() => skills),
 				createWebTools({
 					...webBase,
 					...(frontBrowserRead ? { browserRead: frontBrowserRead } : {}),

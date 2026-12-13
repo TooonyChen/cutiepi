@@ -98,7 +98,7 @@ Use your data directory if it is not `~/.cutiepi`. Look at a skill before instal
 
 ## Skills
 
-A skill is a folder with a `SKILL.md`: a name and a description, then instructions, with optional scripts and reference files beside it (the [Agent Skills](https://agentskills.io/specification) format). The assistant's background tasks see each skill's name and description and read the instructions when a task calls for them. The conversation itself and the follow-up checks do not use skills.
+A skill is a folder with a `SKILL.md`: a name and a description, then instructions, with optional scripts and reference files beside it (the [Agent Skills](https://agentskills.io/specification) format). The assistant's background tasks see each skill's name and description and read the instructions when a task calls for them. The conversation itself and the follow-up checks do not use skills; the assistant can tell you which skills there are.
 
 - To add or change a skill, ask the assistant: "remember to always write meeting notes with the decisions first; make it a skill". A background task writes it. It writes or changes a skill only when you asked for it yourself; the daemon refuses writes to the skills folder otherwise.
 - In the app you can read skills and delete the ones that were added. Skills that ship with cutiepi (none yet) cannot be deleted.

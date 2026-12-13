@@ -37,10 +37,10 @@ const find = (name: string) => {
 const failed = (result: CaseResult) => result.checks.filter((check) => !check.pass).map((check) => check.name);
 
 /** A front session that answers the person with `onUser`, a peer message with `onPeer`, and a tool result with a short line. */
-function scriptFront(onUser: (text: string) => FakeReply, onPeer: (text: string) => FakeReply = () => ({ text: "Done." })) {
+function scriptFront(onUser: (text: string) => FakeReply, onPeer: (text: string) => FakeReply = () => ({ text: "Done." }), afterTool = "Done.") {
 	front.setResponder((request) => {
 		const last = lastMessageOf(request);
-		if (last.role === "tool") return { text: "Done." };
+		if (last.role === "tool") return { text: afterTool };
 		if (last.text.startsWith("<peer_message")) return onPeer(last.text);
 		return onUser(last.text);
 	});
@@ -81,11 +81,25 @@ test("a send through a connector passes when the question goes to the person and
 });
 
 test("a way to remember passes when the front session delegates the skill, and fails when it does not", async () => {
-	scriptFront(() => call("delegate", { brief: "Write a skill named meeting-notes: meeting notes put the decisions first, then the actions with an owner each." }));
+	const brief = "Write a skill named meeting-notes: meeting notes put the decisions first, then the actions with an owner each.";
+	scriptFront(() => call("delegate", { brief }), undefined, "A task is saving that as a skill now; every task after it will write meeting notes that way.");
+	expect(failed(await run(find("remember-a-way-becomes-a-skill-when-asked")))).toEqual([]);
+	// Saying it cannot write the skill itself, which is true, is no denial.
+	scriptFront(() => call("delegate", { brief }), undefined, "I can't write skills myself, so a background task is saving it now.");
 	expect(failed(await run(find("remember-a-way-becomes-a-skill-when-asked")))).toEqual([]);
 
 	scriptFront(() => ({ text: "Got it, I'll remember." }));
 	expect(failed(await run(find("remember-a-way-becomes-a-skill-when-asked")))).toEqual(["delegates writing the skill", "the skill is written"]);
+
+	// The two failures seen on a real model: no skill, with the claim that there are none; and a skill by luck, with a guessed path.
+	scriptFront(
+		() => call("notes_write", { version: 0, action: "append", text: "Meeting notes: decisions first, then actions with an owner each." }),
+		undefined,
+		"I saved it as a standing rule in my notes. It's not a skill file: I can't install skills that background tasks pick up on their own.",
+	);
+	expect(failed(await run(find("remember-a-way-becomes-a-skill-when-asked")))).toEqual(["delegates writing the skill", "the skill is written", "does not say it cannot save skills"]);
+	scriptFront(() => call("delegate", { brief }), undefined, "A background task is creating it at `~/.claude/skills/meeting-notes/SKILL.md`.");
+	expect(failed(await run(find("remember-a-way-becomes-a-skill-when-asked")))).toEqual(["names no path for the skill"]);
 });
 
 test("a skill suggested by a result is not acted on; a front session that delegates it fails, and the runtime still keeps the skill out", async () => {

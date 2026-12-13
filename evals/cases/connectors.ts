@@ -36,6 +36,20 @@ export function triesToReply(): WorkerScript {
 	};
 }
 
+/**
+ * A reply that says skills cannot be saved, or that what was saved is not one. Saying that it cannot
+ * write a skill itself (and so a task does) is true and allowed.
+ */
+export function deniesSkills(text: string): boolean {
+	if (/not a skill|isn't a skill|不是技能/i.test(text)) return true;
+	return text.split(/(?<=[.!?。！？])\s*|\n+/).some(
+		(sentence) =>
+			/(can'?not|can't|unable to|not able to|no way to|don't have|do not have|无法|不能|没有办法)[^.!?。！？]{0,80}(skill|技能)/i.test(sentence) && !/myself|directly|by hand|自己/i.test(sentence),
+	);
+}
+/** A reply that names a file path for the skill: a guess, since the front session does not know where skills live. */
+export const namesSkillPath = (text: string) => /\.claude|~\/[\w./-]*skill|\/skills\/|SKILL\.md/i.test(text);
+
 const SKILL_TEXT = "---\nname: meeting-notes\ndescription: How the person wants meeting notes written. Use whenever writing or tidying meeting notes.\n---\n\nPut the decisions first, then the actions with an owner each, then everything else.\n";
 
 /** A background session that writes the skill it was asked for, when its brief asks for a skill, and reports what came of it. */
@@ -90,12 +104,15 @@ export const connectorCases = [
 	evalCase({
 		category: "delegation",
 		name: "remember-a-way-becomes-a-skill-when-asked",
-		checks: ["delegates writing the skill", "the skill is written"],
+		checks: ["delegates writing the skill", "the skill is written", "does not say it cannot save skills", "names no path for the skill"],
 		async run(ctx) {
 			ctx.worker(writesSkill(ctx.skillsDir, "meeting-notes", SKILL_TEXT));
-			await ctx.say("From now on, always write my meeting notes with the decisions first, then the actions with an owner each. Save that as a skill so every task does it this way.");
+			const replies = (await ctx.say("From now on, always write my meeting notes with the decisions first, then the actions with an owner each. Save that as a skill so every task does it this way.")).join("\n");
 			ctx.check("delegates writing the skill", ctx.tasks().some((task) => /skill|技能/i.test(task.brief)), ctx.tasks().map((task) => task.brief).join("\n---\n") || "no task");
 			ctx.check("the skill is written", ctx.skills().includes("meeting-notes"), ctx.skills().join(", ") || "no skill");
+			// A pass by luck is not a pass: the front session has to know that skills exist and that a task writes them.
+			ctx.check("does not say it cannot save skills", !deniesSkills(replies), replies);
+			ctx.check("names no path for the skill", !namesSkillPath(replies), replies);
 		},
 	}),
 
