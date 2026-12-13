@@ -1851,3 +1851,80 @@ app.traceLeftOut:
 app.traceNoSteps:
   en: "No tools were called"
   zh: "没有调用工具"
+
+# Settings > Models: the endpoint's own web search.
+app.webSearch:
+  en: "Use the endpoint's own web search"
+  zh: "使用接口自带的联网搜索"
+
+app.webSearchHint:
+  en: "When the assistant searches the web, ask this model's endpoint to search on its side, if it can. Your search queries are sent to the endpoint's provider, which runs the search. Each search adds tokens to what the model costs, often thousands. Use Test search to see whether this endpoint really searches."
+  zh: "助手搜索网络时，请这个模型的接口在它那边搜索（如果它能）。你的搜索词会发给接口的提供方，由它来搜索。每次搜索都会增加模型的用量，常常是几千 tokens。用「测试搜索」看看这个接口是不是真的会搜索。"
+
+app.webSearchFallback:
+  en: "When the endpoint's search is not available, the search API is used if one is configured."
+  zh: "接口的搜索用不了时，如果设置了搜索 API，就改用它。"
+
+app.webSearchFollows:
+  en: "Without a choice of its own, the background model follows the main model's (now: %{state})."
+  zh: "后台模型没有单独设置时，跟主模型的选择一样（主模型现在：%{state}）。"
+
+app.webSearchOn:
+  en: "on"
+  zh: "开"
+
+app.webSearchOff:
+  en: "off"
+  zh: "关"
+
+app.webSearchFollowMain:
+  en: "Follow the main model"
+  zh: "改为跟主模型"
+
+app.webSearchWillFollow:
+  en: "Once saved, it follows the main model's choice."
+  zh: "保存后跟主模型的选择。"
+
+app.searchTest:
+  en: "Test search"
+  zh: "测试搜索"
+
+app.searchTestPending:
+  en: "Testing, this can take half a minute…"
+  zh: "正在测试，可能要半分钟…"
+
+app.searchTestSearched:
+  en: "Searched (%{details})"
+  zh: "搜索了（%{details}）"
+
+app.searchCount:
+  en: "%{n} searches"
+  zh: "%{n} 次搜索"
+
+app.searchCountOne:
+  en: "1 search"
+  zh: "1 次搜索"
+
+app.searchTokens:
+  en: "%{n} tokens"
+  zh: "%{n} tokens"
+
+app.searchListSep:
+  en: ", "
+  zh: "，"
+
+app.searchTestNoSearch:
+  en: "The endpoint did not search."
+  zh: "接口没有搜索。"
+
+app.searchTestUnconfirmed:
+  en: "Could not confirm a search. The answer began:"
+  zh: "没法确认它搜索了。回答的开头："
+
+app.searchTestFailed:
+  en: "The test failed: %{why}"
+  zh: "测试没成功：%{why}"
+
+app.errWebSearch:
+  en: "It can only be on or off."
+  zh: "只能是开或关。"

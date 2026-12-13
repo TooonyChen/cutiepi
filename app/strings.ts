@@ -1217,6 +1217,51 @@ export const s = {
   followupDeleteRefusedFor: (code: string | undefined, reason: string): string =>
     code === "unknown_followup" ? t("app.followupRefusedUnknown") : t("app.followupDeleteRefusedOther", { reason }),
 
+  // Settings > Models: the endpoint's own web search.
+  get webSearch() {
+    return t("app.webSearch");
+  },
+  get webSearchHint() {
+    return t("app.webSearchHint");
+  },
+  get webSearchFallback() {
+    return t("app.webSearchFallback");
+  },
+  get webSearchOn() {
+    return t("app.webSearchOn");
+  },
+  get webSearchOff() {
+    return t("app.webSearchOff");
+  },
+  get webSearchFollowMain() {
+    return t("app.webSearchFollowMain");
+  },
+  get webSearchWillFollow() {
+    return t("app.webSearchWillFollow");
+  },
+  get searchTest() {
+    return t("app.searchTest");
+  },
+  get searchTestPending() {
+    return t("app.searchTestPending");
+  },
+  get searchTestNoSearch() {
+    return t("app.searchTestNoSearch");
+  },
+  get searchTestUnconfirmed() {
+    return t("app.searchTestUnconfirmed");
+  },
+  webSearchFollows: (state: string) => t("app.webSearchFollows", { state }),
+  searchTestFailed: (why: string) => t("app.searchTestFailed", { why }),
+  /** "搜索了（1 次搜索，7,172 tokens，6.4 秒）": what is known of a search, in that order. */
+  searchTestSearchedFor: (searches: number | null, tokens: number | null, seconds: number): string => {
+    const parts: string[] = [];
+    if (searches !== null) parts.push(searches === 1 ? t("app.searchCountOne") : t("app.searchCount", { n: searches }));
+    if (tokens !== null) parts.push(t("app.searchTokens", { n: tokens.toLocaleString("en-US") }));
+    parts.push(t("app.seconds", { n: seconds }));
+    return t("app.searchTestSearched", { details: parts.join(t("app.searchListSep")) });
+  },
+
   // Built from more than one entry.
   monthDay: (m: number, d: number) => t("app.monthDay", { d, month: monthName(m) }),
   yearMonthDay: (y: number, m: number, d: number) => t("app.yearMonthDay", { y, d, month: monthName(m) }),
@@ -1256,6 +1301,8 @@ export const s = {
         return t("app.errVoiceLanguage");
       case "style":
         return t("app.errVoiceStyle");
+      case "webSearch":
+        return t("app.errWebSearch");
       default:
         return fallback;
     }

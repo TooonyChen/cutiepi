@@ -265,7 +265,15 @@ export interface ModelView {
   effort?: string | null;
   /** The efforts the endpoint said this model has, in its order; [] when it has none; null when not known. */
   efforts?: string[] | null;
+  /**
+   * Whether web searches on this model use the endpoint's own search. On the background model it
+   * is the one in effect: its own, or the main model's when it has none. Absent from a daemon from
+   * before endpoint search.
+   */
+  webSearch?: WebSearchMode;
 }
+
+export type WebSearchMode = "endpoint" | "off";
 
 export type TelegramState = "off" | "starting" | "running" | "error";
 
@@ -351,6 +359,8 @@ export interface ModelPatch {
   effort?: string | null;
   /** What the endpoint said about the model's efforts; null: not known. */
   efforts?: string[] | null;
+  /** On the background model null follows the main model; on the main model it is "off". */
+  webSearch?: WebSearchMode | null;
 }
 
 export interface SettingsPatch {
@@ -360,6 +370,19 @@ export interface SettingsPatch {
   quietHours?: string;
   voice?: VoicePatch;
 }
+
+/** What POST /api/v1/settings/models/search-test answers. `answer` is the endpoint's text: literal, never markup. */
+export type SearchTestResult =
+  | {
+      ok: true;
+      /** true: the endpoint's own count says it searched; false: that count is 0; null: it gave no count. */
+      searched: boolean | null;
+      searches: number | null;
+      answer: string;
+      tokens: { input: number; output: number; total: number } | null;
+      ms: number;
+    }
+  | { ok: false; error: string };
 
 /** What POST /api/v1/settings/models/test answers. */
 export type ModelTestResult = { ok: true; ms: number } | { ok: false; error: string };

@@ -11,6 +11,7 @@ import type {
   ModelCheckFields,
   ModelListResult,
   ModelTestResult,
+  SearchTestResult,
   Notes,
   RawMessage,
   SearchHit,
@@ -157,6 +158,8 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
     settings: () => call<SettingsView>("GET", "/settings"),
     patchSettings: (patch: SettingsPatch) => call<SettingsView>("PATCH", "/settings", patch),
     testModel: (body: { which: "main" | "background" } & ModelCheckFields) => call<ModelTestResult>("POST", "/settings/models/test", body),
+    /** One question only a search can answer, to the endpoint's own web search, with these fields or the saved ones (up to 45 seconds). */
+    searchTest: (body: { which: "main" | "background" } & ModelCheckFields) => call<SearchTestResult>("POST", "/settings/models/search-test", body),
     listModels: (body: { which: "main" | "background"; baseUrl?: string; apiKey?: string }) =>
       call<ModelListResult>("POST", "/settings/models/list", body),
     /** A short tone made by the daemon, sent to the voice provider with these fields or the saved ones. */

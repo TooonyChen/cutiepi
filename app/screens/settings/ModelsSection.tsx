@@ -5,6 +5,12 @@
 // endpoint's models with what is typed, and the name becomes a choice from that list; 手动填写
 // goes back to typing it. Choosing a listed model takes its efforts and limits from the
 // endpoint. A daemon too old to list models or know efforts shows neither.
+// 使用接口自带的联网搜索 is a switch saved with the model's other fields, with what it means and
+// the fallback under it; 测试搜索 asks the endpoint's own search one question with what is typed
+// and says what came of it under the button (the answer's first line as literal text). On the
+// background model the switch shows the choice in effect, which is the main model's unless it
+// has its own, and 改为跟主模型 makes it follow the main model again. A daemon without endpoint
+// search (no `webSearch`) shows neither.
 
 import type { JSX } from "nsh";
 import { Text, View, effect, signal, untracked } from "nsh";
@@ -12,9 +18,10 @@ import { Button } from "../../components/Button";
 import { FieldDescription, FieldError } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "../../components/ui/select";
+import { Switch } from "../../components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs";
-import type { DaemonSettings } from "../../data/daemonSettings";
-import type { ListedModel, ModelView, SettingsPatch, SettingsView } from "../../data/types";
+import type { DaemonSettings, SearchTestOutcome } from "../../data/daemonSettings";
+import type { ListedModel, ModelView, SettingsPatch, SettingsView, WebSearchMode } from "../../data/types";
 import { s } from "../../strings";
 import { Actions, DaemonGate, Group, notify, pendingMark, Row, fieldStyle } from "./common";
 import { PerLanguage } from "./GeneralSection";
@@ -185,6 +192,109 @@ function EffortRow(props: { which: Which; group: string; draft: ModelDraft; comp
   );
 }
 
+/** What 测试搜索 came to, in the app's words; an unconfirmed search keeps the answer's first line, shown as text. */
+function searchOutcome(result: SearchTestOutcome): { tone: "ok" | "bad" | "quiet"; text: string; answer?: string } | null {
+  if (result.ok) {
+    if (result.searched === true) return { tone: "ok", text: s.searchTestSearchedFor(result.searches, result.tokens?.total ?? null, Math.round(result.ms / 100) / 10) };
+    if (result.searched === false) return { tone: "quiet", text: s.searchTestNoSearch };
+    return { tone: "quiet", text: s.searchTestUnconfirmed, answer: result.answer.split("\n")[0] ?? "" };
+  }
+  if ("unsupported" in result) return null;
+  if ("field" in result) return { tone: "bad", text: s.settingError(result.field, result.message) };
+  return { tone: "bad", text: s.searchTestFailed(result.error) };
+}
+
+/**
+ * 使用接口自带的联网搜索: a switch, what it means and the fallback, and 测试搜索 with the form's
+ * unsaved endpoint, key and name. The test can take half a minute; only its own button waits.
+ */
+function WebSearchRow(props: {
+  which: Which;
+  group: string;
+  draft: ModelDraft;
+  saved: ModelView | null;
+  /** The main model's saved choice, which the background model follows unless it has its own. */
+  mainChoice: WebSearchMode;
+  settings: DaemonSettings;
+  compact?: boolean;
+}) {
+  const testing = signal(false);
+  const outcome = signal<ReturnType<typeof searchOutcome>>(null);
+  const background = () => props.which === "background";
+  const on = () => (props.draft.webSearch() ?? props.mainChoice) === "endpoint";
+  const description = () =>
+    [s.webSearchHint, s.webSearchFallback, ...(background() ? [s.webSearchFollows(props.mainChoice === "endpoint" ? s.webSearchOn : s.webSearchOff)] : [])].join("\n");
+  const test = async () => {
+    outcome.set(null);
+    props.draft.clearErrors();
+    testing.set(true);
+    const result = await props.settings.searchTest({ which: props.which, ...props.draft.testFields(props.saved) });
+    testing.set(false);
+    // A value the daemon refused is shown under its own field, as for a save or a connection test.
+    if (!result.ok && "field" in result && props.draft.refuse(result.field, s.settingError(result.field, result.message))) return;
+    outcome.set(searchOutcome(result));
+  };
+  return (
+    <Row
+      title={s.webSearch}
+      description={description()}
+      stacked={props.compact}
+      error={props.draft.errors().webSearch}
+      testID={`settings-row-${props.which}-webSearch`}
+    >
+      <View class="gap-2" style={fieldStyle(props.compact)}>
+        <View class="flex-row flex-wrap items-center gap-2">
+          <Switch
+            checked={on()}
+            onCheckedChange={(next) => props.draft.setWebSearch(next ? "endpoint" : "off")}
+            accessibilityLabel={s.fieldOf(props.group, s.webSearch)}
+            testID={`model-${props.which}-webSearch`}
+          />
+          <If when={background() && props.draft.webSearch() !== null}>
+            <Button size="sm" variant="quiet" label={s.webSearchFollowMain} onPress={() => props.draft.setWebSearch(null)} testID="model-background-webSearch-follow" />
+          </If>
+        </View>
+        <If when={background() && props.draft.webSearch() === null && props.draft.dirty()}>
+          <FieldDescription testID="model-background-webSearch-will-follow">{s.webSearchWillFollow}</FieldDescription>
+        </If>
+        <View class="flex-row flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            label={s.searchTest}
+            leading={pendingMark(testing())}
+            disabled={testing()}
+            onPress={() => void test()}
+            testID={`model-${props.which}-search-test`}
+          />
+        </View>
+        <If when={testing()}>
+          <FieldDescription testID={`model-${props.which}-search-pending`}>{s.searchTestPending}</FieldDescription>
+        </If>
+        <If when={testing() ? null : outcome()}>
+          {(result) => (
+            <If
+              when={result().tone === "bad"}
+              else={
+                <View class="gap-1" testID={`model-${props.which}-search-outcome`}>
+                  <FieldDescription>{result().text}</FieldDescription>
+                  <If when={result().answer !== undefined}>
+                    <Text class="select-text font-mono text-[12px] leading-[18px] text-ink-2" testID={`model-${props.which}-search-answer`}>
+                      {result().answer ?? ""}
+                    </Text>
+                  </If>
+                </View>
+              }
+            >
+              <FieldError testID={`model-${props.which}-search-outcome`} errors={[{ message: result().text }]} />
+            </If>
+          )}
+        </If>
+      </View>
+    </Row>
+  );
+}
+
 /** The rows of one model. */
 function ModelFields(props: {
   which: Which;
@@ -196,6 +306,8 @@ function ModelFields(props: {
   knowsEfforts: boolean;
   /** The background model: an empty endpoint or key is the main model's. */
   inherits?: boolean;
+  /** The daemon has the endpoint's own web search: the main model's saved choice; undefined when it has not. */
+  mainWebSearch?: WebSearchMode;
   compact?: boolean;
 }) {
   const placeholder = (field: ModelField): string => {
@@ -245,6 +357,11 @@ function ModelFields(props: {
       </If>
       {row("contextWindow")}
       {row("maxTokens")}
+      <If when={props.mainWebSearch}>
+        {(main) => (
+          <WebSearchRow which={props.which} group={props.group} draft={props.draft} saved={props.saved} mainChoice={main()} settings={props.settings} compact={props.compact} />
+        )}
+      </If>
     </View>
   );
 }
@@ -264,6 +381,8 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
   const knowsEfforts = () => fallback() !== undefined;
   /** The daemon stores what the endpoint said about each model. */
   const storesEfforts = () => props.view().models.fallbackEfforts !== undefined;
+  /** The daemon has the endpoint's own web search (the main model's view carries the field). */
+  const knowsWebSearch = () => props.view().models.main.webSearch !== undefined;
 
   // Filled from the daemon, and again whenever it changes (here or elsewhere), unless typed in.
   effect(() => {
@@ -289,7 +408,7 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
     if (background() && !own()) {
       change = props.view().models.background === null ? null : { models: { background: null } };
     } else {
-      const built = draft.patch(saved(), knowsEfforts(), storesEfforts());
+      const built = draft.patch(saved(), knowsEfforts(), storesEfforts(), knowsWebSearch());
       if (!built.ok) return;
       change = Object.keys(built.patch).length > 0 || (background() && saved() === null)
         ? { models: background() ? { background: built.patch } : { main: built.patch } }
@@ -357,6 +476,7 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
           settings={props.settings}
           knowsEfforts={knowsEfforts()}
           inherits={background()}
+          {...(props.view().models.main.webSearch ? { mainWebSearch: props.view().models.main.webSearch } : {})}
           compact={props.compact}
         />
       </If>

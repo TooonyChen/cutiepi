@@ -4,10 +4,11 @@
 // not typed: "" is the default (none asked for). The choices are the model's own efforts, as
 // the endpoint listed them, or the daemon's fallback list for a model it said nothing about.
 // Choosing a model from the endpoint's list also fills its context window and output limit,
-// unless they were typed by hand since.
+// unless they were typed by hand since. The endpoint's own web search is a switch; on the
+// background model null follows the main model's choice.
 
 import { signal } from "nsh";
-import type { ListedModel, ModelCheckFields, ModelPatch, ModelView } from "../../data/types";
+import type { ListedModel, ModelCheckFields, ModelPatch, ModelView, WebSearchMode } from "../../data/types";
 import { s } from "../../strings";
 
 export type ModelField = "baseUrl" | "id" | "apiKey" | "contextWindow" | "maxTokens";
@@ -36,9 +37,14 @@ export function createModelDraft(fallback: () => readonly string[] = () => []) {
   /** Limits filled from the endpoint's list, and limits typed by hand (which a choice does not overwrite). */
   const fromEndpoint = signal<Partial<Record<Limit, boolean>>>({});
   const typedLimits = new Set<Limit>();
+  /**
+   * The endpoint's own web search: as the daemon showed it (on the background model, the choice in
+   * effect, which may be the main model's), or as switched here; null follows the main model.
+   */
+  const webSearch = signal<WebSearchMode | null>(null);
   /** Something was typed since the draft was last filled from the daemon. */
   const dirty = signal(false);
-  const errors = signal<Partial<Record<ModelField | "effort", string>>>({});
+  const errors = signal<Partial<Record<ModelField | "effort" | "webSearch", string>>>({});
 
   /** Fills the draft from what the daemon says. The key field stays empty. */
   function load(view: ModelView | null, fallback?: ModelView) {
@@ -50,6 +56,7 @@ export function createModelDraft(fallback: () => readonly string[] = () => []) {
     values.maxTokens.set(source ? String(source.maxTokens) : "");
     effort.set(source?.effort ?? "");
     efforts.set(view?.efforts ?? null);
+    webSearch.set(view?.webSearch ?? null);
     fromEndpoint.set({});
     typedLimits.clear();
     dirty.set(false);
@@ -82,6 +89,12 @@ export function createModelDraft(fallback: () => readonly string[] = () => []) {
       delete next.id;
       errors.set(next);
     }
+  }
+
+  /** Switches the endpoint's search, or (null) makes the background model follow the main model again. */
+  function setWebSearch(value: WebSearchMode | null) {
+    webSearch.set(value);
+    dirty.set(true);
   }
 
   function setEffort(value: string) {
@@ -118,8 +131,9 @@ export function createModelDraft(fallback: () => readonly string[] = () => []) {
    * clears it (no fallback to the environment), an empty key keeps the saved one. A number
    * that is not a whole number is refused here, by field, before anything is sent.
    */
-  function patch(saved: ModelView | null, withEffort = false, withEfforts = false): { ok: true; patch: ModelPatch } | { ok: false } {
+  function patch(saved: ModelView | null, withEffort = false, withEfforts = false, withWebSearch = false): { ok: true; patch: ModelPatch } | { ok: false } {
     const out: ModelPatch = withEffort ? effortChange(saved) : {};
+    if (withWebSearch && webSearch() !== (saved?.webSearch ?? null)) out.webSearch = webSearch();
     if (withEfforts && JSON.stringify(efforts()) !== JSON.stringify(saved?.efforts ?? null)) out.efforts = efforts();
     const local: Partial<Record<ModelField, string>> = {};
     for (const field of ["baseUrl", "id"] as const) {
@@ -171,8 +185,8 @@ export function createModelDraft(fallback: () => readonly string[] = () => []) {
 
   /** Shows the daemon's refusal next to the field it named; false when the field is not one of these. */
   function refuse(field: string, message: string): boolean {
-    const last = field.split(".").pop() as ModelField | "effort";
-    if (last !== "effort" && !MODEL_FIELDS.includes(last)) return false;
+    const last = field.split(".").pop() as ModelField | "effort" | "webSearch";
+    if (last !== "effort" && last !== "webSearch" && !MODEL_FIELDS.includes(last)) return false;
     errors.set({ [last]: message });
     return true;
   }
@@ -181,6 +195,8 @@ export function createModelDraft(fallback: () => readonly string[] = () => []) {
     values,
     effort,
     efforts,
+    webSearch,
+    setWebSearch,
     fromEndpoint,
     dirty,
     errors,

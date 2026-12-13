@@ -307,10 +307,14 @@ export function createFakeDaemon() {
     refuseTask?: string;
     /** A daemon from before speech to text: no `voice` in the settings and no voice routes. */
     noVoice?: boolean;
+    /** How long the search test takes, in milliseconds. */
+    searchTestMs?: number;
     /** A refusal code POST /voice/transcriptions answers with. */
     refuseVoice?: string;
     /** What the transcription says ("" for nothing heard). */
     transcript?: string;
+    /** A daemon from before endpoint search: no `webSearch` on the models and no search test. */
+    noWebSearch?: boolean;
     /** A daemon from before follow-ups: 404 on their routes, and no follow-up events. */
     noFollowups?: boolean;
     /** A refusal code POST /followups/:id/check answers with (404 for unknown_followup, else 409). */
@@ -345,6 +349,8 @@ export function createFakeDaemon() {
     ...Array.from({ length: 40 }, (_, i) => ({ id: `example-extra-${String(i + 1).padStart(2, "0")}` })),
   ];
   const fallbackEfforts = ["minimal", "low", "medium", "high", "xhigh", "max"];
+  /** The background model's own web search choice; null follows the main model's. */
+  let backgroundWebSearch: "endpoint" | "off" | null = null;
   const isEffort = (v: unknown) => typeof v === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(v);
   // The daemon's settings, as docs/api.md describes them. The keys are kept here only, as the
   // daemon keeps them: GET says whether one is set. Made-up values, never a real key.
@@ -356,7 +362,7 @@ export function createFakeDaemon() {
   };
   const settings: SettingsView = {
     models: {
-      main: { baseUrl: "https://llm.example.test/v1", id: "example-large", apiKeySet: true, contextWindow: 128000, maxTokens: 8192, effort: null, efforts: null },
+      main: { baseUrl: "https://llm.example.test/v1", id: "example-large", apiKeySet: true, contextWindow: 128000, maxTokens: 8192, effort: null, efforts: null, webSearch: "off" },
       background: null,
       ready: true,
       fallbackEfforts: [...fallbackEfforts],
@@ -500,7 +506,8 @@ export function createFakeDaemon() {
   /** The daemon's checks of one model's fields (src/settings.ts), on a copy. */
   const checkModel = (raw: unknown, path: string): Refusal | null => {
     if (!isObject(raw)) return { error: `${path} must be an object`, field: path };
-    const bad = only(raw, state.noModelList ? ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens"] : ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens", "effort", "efforts"], path);
+    const keys = state.noModelList ? ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens"] : ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens", "effort", "efforts"];
+    const bad = only(raw, state.noWebSearch ? keys : [...keys, "webSearch"], path);
     if (bad) return bad;
     const at = (f: string) => (path ? `${path}.${f}` : f);
     if ("baseUrl" in raw && raw.baseUrl !== null) {
@@ -513,6 +520,7 @@ export function createFakeDaemon() {
     if ("maxTokens" in raw && (typeof raw.maxTokens !== "number" || raw.maxTokens < 16)) return { error: `${at("maxTokens")} must be a whole number of at least 16`, field: at("maxTokens") };
     if ("effort" in raw && raw.effort !== null && !isEffort(raw.effort)) return { error: `${at("effort")} must be one word, or null`, field: at("effort") };
     if ("efforts" in raw && raw.efforts !== null && !(Array.isArray(raw.efforts) && raw.efforts.every(isEffort))) return { error: `${at("efforts")} must be a list of efforts, or null`, field: at("efforts") };
+    if ("webSearch" in raw && raw.webSearch !== null && raw.webSearch !== "endpoint" && raw.webSearch !== "off") return { error: `${at("webSearch")} must be "endpoint", "off" or null`, field: at("webSearch") };
     return null;
   };
   const applyModel = (target: ModelView, raw: Record<string, unknown>, which: "main" | "background") => {
@@ -524,6 +532,11 @@ export function createFakeDaemon() {
     if ("effort" in raw) target.effort = raw.effort as string | null;
     if ("efforts" in raw) target.efforts = raw.efforts as string[] | null;
     else if ("id" in raw) target.efforts = null;
+    if ("webSearch" in raw) {
+      const mode = raw.webSearch as "endpoint" | "off" | null;
+      if (which === "main") target.webSearch = mode ?? "off";
+      else backgroundWebSearch = mode;
+    }
     // A model without thinking levels is never given an effort.
     if (target.efforts?.length === 0) target.effort = null;
   };
@@ -569,6 +582,7 @@ export function createFakeDaemon() {
       if (models.background === null) {
         settings.models.background = null;
         secrets.background = null;
+        backgroundWebSearch = null;
       } else if (isObject(models.background)) {
         const main = settings.models.main;
         const own = settings.models.background ?? { baseUrl: null, id: null, apiKeySet: false, contextWindow: main.contextWindow, maxTokens: main.maxTokens, effort: null, efforts: null };
@@ -636,6 +650,41 @@ export function createFakeDaemon() {
     const baseUrl = (fields.baseUrl as string | undefined) ?? saved.baseUrl;
     if (baseUrl?.includes("down")) return [200, { ok: false, error: "could not reach the endpoint: Unable to connect" }];
     return [200, { ok: true, models: endpointModels }];
+  };
+
+  /**
+   * The view as GET and PATCH give it: the background model's web search is the one in effect (its
+   * own, or the main model's); a daemon from before endpoint search has none.
+   */
+  const present = (view: SettingsView): SettingsView => {
+    const main = view.models.main;
+    const background = view.models.background;
+    if (state.noWebSearch) {
+      const strip = (model: ModelView): ModelView => {
+        const { webSearch: _w, ...rest } = model;
+        return rest;
+      };
+      return { ...view, models: { ...view.models, main: strip(main), background: background ? strip(background) : null } };
+    }
+    return { ...view, models: { ...view.models, background: background ? { ...background, webSearch: backgroundWebSearch ?? main.webSearch ?? "off" } : null } };
+  };
+
+  /** POST /settings/models/search-test: by the model's name, a search, none, or no count; an endpoint with "down" in it fails. */
+  const searchTest = async (body: unknown): Promise<[number, unknown]> => {
+    if (!isObject(body)) return [400, { error: "send a JSON object", field: "" }];
+    if (body.which !== "main" && body.which !== "background") return [400, { error: 'which must be "main" or "background"', field: "which" }];
+    const { which: _w, ...fields } = body;
+    const bad = only(fields, ["baseUrl", "id", "apiKey"], "") ?? checkModel(fields, "");
+    if (bad) return [400, { error: bad.error.replace(/^\./, ""), field: bad.field.replace(/^\./, "") }];
+    const saved = body.which === "background" ? (settings.models.background ?? settings.models.main) : settings.models.main;
+    const id = (fields.id as string | undefined) ?? saved.id;
+    const baseUrl = (fields.baseUrl as string | undefined) ?? saved.baseUrl;
+    // The real test takes 15 to 30 seconds; this one long enough to see it wait.
+    await new Promise((done) => setTimeout(done, state.searchTestMs ?? 400));
+    if (baseUrl?.includes("down")) return [200, { ok: false, error: "the endpoint answered with an error (HTTP 400): Unrecognized request argument supplied: web_search_options" }];
+    if (id === "searching-model") return [200, { ok: true, searched: true, searches: 1, answer: "13 December 2026: three headlines", tokens: { input: 7012, output: 160, total: 7172 }, ms: 6400 }];
+    if (id === "unsure-model") return [200, { ok: true, searched: null, searches: null, answer: '<b>Today</b> [the news](javascript:alert(1)) **bold**\nsecond line', tokens: null, ms: 2100 }];
+    return [200, { ok: true, searched: false, searches: 0, answer: "I cannot browse.", tokens: { input: 40, output: 12, total: 52 }, ms: 900 }];
   };
 
   /** The view as a daemon from before efforts shows it. */
@@ -791,11 +840,16 @@ export function createFakeDaemon() {
       if (size === 0) return refuse("empty", "The request held no audio.");
       return json(200, { text: state.transcript ?? "明天下午三点开会", language: "zh" });
     }
+    if (path === "/settings/models/search-test") {
+      if (state.noSettings || state.noWebSearch) return json(404, { error: `no route ${path}` });
+      calls[calls.length - 1] = `POST ${path} ${redact(bodyText ?? "")}`;
+      return json(...(await searchTest(bodyText ? JSON.parse(bodyText) : undefined)));
+    }
     if (path === "/settings" || path === "/settings/models/test" || path === "/settings/models/list") {
       if (state.noSettings) return json(404, { error: `no route ${path}` });
       if ((state.noModelList || state.listGone) && path === "/settings/models/list") return json(404, { error: `no route ${path}` });
       if (path === "/settings" && request.method === "GET") {
-        const shown = state.noModelList ? withoutEfforts(settings) : settings;
+        const shown = present(state.noModelList ? withoutEfforts(settings) : settings);
         if (state.noVoice) {
           const { voice: _v, ...rest } = shown;
           return json(200, rest);
@@ -809,7 +863,7 @@ export function createFakeDaemon() {
       const refused = patchSettings(body);
       if (refused) return json(400, refused);
       setTimeout(() => push({ type: "settings" }), 0);
-      return json(200, state.noModelList ? withoutEfforts(settings) : settings);
+      return json(200, present(state.noModelList ? withoutEfforts(settings) : settings));
     }
     if (path === "/session/new") {
       if (state.refuseNewSession) return json(409, { started: false, code: state.refuseNewSession, reason: "A task is still running." });
