@@ -1251,6 +1251,9 @@ export const s = {
   get searchTestUnconfirmed() {
     return t("app.searchTestUnconfirmed");
   },
+  get searchTestUnconfirmedEmpty() {
+    return t("app.searchTestUnconfirmedEmpty");
+  },
   webSearchFollows: (state: string) => t("app.webSearchFollows", { state }),
   searchTestFailed: (why: string) => t("app.searchTestFailed", { why }),
   /** "搜索了（1 次搜索，7,172 tokens，6.4 秒）": what is known of a search, in that order. */

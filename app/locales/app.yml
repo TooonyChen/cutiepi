@@ -1921,6 +1921,10 @@ app.searchTestUnconfirmed:
   en: "Could not confirm a search. The answer began:"
   zh: "没法确认它搜索了。回答的开头："
 
+app.searchTestUnconfirmedEmpty:
+  en: "Could not confirm a search, and the answer was empty."
+  zh: "没法确认它搜索了，回答是空的。"
+
 app.searchTestFailed:
   en: "The test failed: %{why}"
   zh: "测试没成功：%{why}"

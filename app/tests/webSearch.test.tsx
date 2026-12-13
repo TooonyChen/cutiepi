@@ -57,6 +57,12 @@ test("测试搜索: the form's unsaved values, a pending state that leaves the f
   expect(app.texts()).toContain("<b>Today</b> [the news](javascript:alert(1)) **bold**");
   expect(has(app, "second line")).toBe(false);
   expect(app.shows("label:the news")).toBe(false);
+  // No count and no text: said so, with no empty line.
+  await app.clear("id:model-main-id");
+  await app.type("id:model-main-id", "empty-model");
+  await app.press("id:model-main-search-test");
+  await app.waitFor("text:没法确认它搜索了，回答是空的。");
+  expect(app.shows("id:model-main-search-answer")).toBe(false);
   // A count of 0: the endpoint did not search.
   await app.clear("id:model-main-id");
   await app.type("id:model-main-id", "example-large");

@@ -683,6 +683,7 @@ export function createFakeDaemon() {
     await new Promise((done) => setTimeout(done, state.searchTestMs ?? 400));
     if (baseUrl?.includes("down")) return [200, { ok: false, error: "the endpoint answered with an error (HTTP 400): Unrecognized request argument supplied: web_search_options" }];
     if (id === "searching-model") return [200, { ok: true, searched: true, searches: 1, answer: "13 December 2026: three headlines", tokens: { input: 7012, output: 160, total: 7172 }, ms: 6400 }];
+    if (id === "empty-model") return [200, { ok: true, searched: null, searches: null, answer: "", tokens: { input: 10, output: 5, total: 15 }, ms: 1500 }];
     if (id === "unsure-model") return [200, { ok: true, searched: null, searches: null, answer: '<b>Today</b> [the news](javascript:alert(1)) **bold**\nsecond line', tokens: null, ms: 2100 }];
     return [200, { ok: true, searched: false, searches: 0, answer: "I cannot browse.", tokens: { input: 40, output: 12, total: 52 }, ms: 900 }];
   };

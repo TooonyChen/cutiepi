@@ -197,7 +197,9 @@ function searchOutcome(result: SearchTestOutcome): { tone: "ok" | "bad" | "quiet
   if (result.ok) {
     if (result.searched === true) return { tone: "ok", text: s.searchTestSearchedFor(result.searches, result.tokens?.total ?? null, Math.round(result.ms / 100) / 10) };
     if (result.searched === false) return { tone: "quiet", text: s.searchTestNoSearch };
-    return { tone: "quiet", text: s.searchTestUnconfirmed, answer: result.answer.split("\n")[0] ?? "" };
+    const first = result.answer.split("\n")[0]?.trim() ?? "";
+    // An empty answer has no first line to judge it by: say so rather than show nothing.
+    return first ? { tone: "quiet", text: s.searchTestUnconfirmed, answer: first } : { tone: "quiet", text: s.searchTestUnconfirmedEmpty };
   }
   if ("unsupported" in result) return null;
   if ("field" in result) return { tone: "bad", text: s.settingError(result.field, result.message) };
