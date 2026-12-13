@@ -176,7 +176,7 @@ Only a client that follows a task gets these three. The main channel's events ar
 | `steered` | The task is working | The text reaches the session as the person's own message. It is read as soon as the step running now has finished (a running command is not interrupted), before the session's next model call. If the session is about to report, it reads the message first |
 | `reopened` | The task has finished: done, failed, cancelled or timed out | The task's session is resumed from its file, with everything it did before, and is told the task was reopened. The task is `running` again with the same id, and when it reports again its result reaches the assistant as the first did |
 
-Messages to one task are handled one after the other, in the order they came: two that reach a finished task together reopen it once, and the second steers the reopened session. The assistant's own messages to a task (its `message` tool, since M10) go through the same queue, so a task the person and the assistant write to at once is reopened once too. A message that would reopen a task while the conversation is being handed over to a new front session waits for the handover, so the result reaches the new session; a handover asked for while such a message is being handled is refused with `tasks_running`.
+Messages to one task are handled one after the other, in the order they came: two that reach a finished task together reopen it once, and the second steers the reopened session. The assistant's own messages to a task (its `message` tool, since M10) go through the same queue, so a task the person and the assistant write to at once is reopened once too. A message that would reopen a task while the conversation is being handed over to a new front session waits for the handover, so the result reaches the new session; a handover asked for while such a message is being handled is refused with `task_starting`. Tasks that are running when the conversation is handed over go with it: from then on their results and questions reach the new front session.
 
 The answer is 202 with `{"delivered": true, "outcome": "steered"}` (and `questionId` for `answered`). A message that could not be delivered is 409 with `{"delivered": false, "code", "reason"}`, or 404 with `code` `unknown_task`. `reason` is English text for a person; `code` is stable:
 
@@ -248,12 +248,12 @@ The user sees one conversation that never ends. Underneath, the assistant's cont
 
 ### Conversation
 
-- `POST /api/v1/session/new` replaces the assistant's conversation with a fresh one that starts from the notes and a handoff. It answers `{"started": true, "previous": "<title of the handoff>"}`, or 409 with `{"started": false, "code", "reason"}`. `reason` is English text for a person; `code` is stable and says why:
+- `POST /api/v1/session/new` replaces the assistant's conversation with a fresh one that starts from the notes and a handoff. Tasks still running go with the conversation (since M14): their results and questions reach the new one. It answers `{"started": true, "previous": "<title of the handoff>"}`, or 409 with `{"started": false, "code", "reason"}`. `reason` is English text for a person; `code` is stable and says why:
 
   | `code` | Cause |
   |---|---|
   | `turn_in_progress` | The assistant is in the middle of a reply. |
-  | `tasks_running` | A task started from this conversation is still running or waiting for an answer, or a trigger is starting one. |
+  | `task_starting` | A trigger is creating a task, or a message to a task is being handled, at this moment. Try again in a moment. Before M14 this was `tasks_running`, sent while any task of the conversation was running; running tasks no longer refuse. |
   | `rotation_in_progress` | A new conversation is already being started. |
   | `nothing_to_hand_off` | Nothing has been said in this conversation yet. |
 

@@ -441,6 +441,37 @@ export class Supervisor implements PeerOps {
 		});
 	}
 
+	// ---------- a rotation of the front session ----------
+
+	/**
+	 * Gives every running task of `from` to `to`, in the ledger, so that what it sends from now on
+	 * reaches `to`. Used when the front session is replaced. Returns the tasks moved, each with the
+	 * questions it is waiting on; their ask timeouts keep running as before.
+	 */
+	handOver(from: string, to: string): Array<{ task: Task; waitingOn: string[] }> {
+		const { ledger } = this.deps;
+		const moved: Array<{ task: Task; waitingOn: string[] }> = [];
+		for (const task of ledger.list()) {
+			if (task.status !== "running" || task.requester !== from) continue;
+			if (!ledger.handOver(task.id, to, this.anchorOf(task))) continue;
+			const waitingOn = [...this.pending.entries()].filter(([, waiting]) => waiting.taskId === task.id).map(([questionId]) => questionId);
+			moved.push({ task, waitingOn });
+		}
+		return moved;
+	}
+
+	/**
+	 * Sends a question that is still waiting to its task's requester again, as the same question.
+	 * The new front session gets the open questions the old one was asked this way. Returns false
+	 * when the question no longer waits or the requester is not live.
+	 */
+	resendQuestion(questionId: string, wake: boolean): boolean {
+		const found = this.deps.ledger.findQuestion(questionId);
+		if (!found || !this.pending.has(questionId)) return false;
+		const { task, question } = found;
+		return this.deps.bus.send({ type: "question", taskId: task.id, questionId, from: task.assignee, to: task.requester, text: question.text }, { wake });
+	}
+
 	describeTasks(callerId: string): string {
 		const { ledger, bus } = this.deps;
 		const own = ledger.requestedBy(callerId);

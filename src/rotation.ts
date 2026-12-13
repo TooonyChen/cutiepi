@@ -5,9 +5,14 @@ import { type Handoff, handoffIndex } from "./handoff.ts";
 import { renderMessages, type TranscriptMessage } from "./transcript.ts";
 
 export interface RotationPolicy {
-	/** Rotate once the front session's context holds this many tokens. */
+	/** Rotate once the front session's context holds this many tokens, at a quiet moment. */
 	atTokens: number;
-	/** Nothing is rotated until the conversation has been quiet for this long. */
+	/**
+	 * The hard ceiling, close to the context window: from this many tokens on, rotate as soon as the
+	 * front session's turn has ended, without waiting for a quiet moment.
+	 */
+	hardAtTokens: number;
+	/** Nothing is rotated until the conversation has been quiet for this long (the hard ceiling excepted). */
 	quietMs: number;
 	/** Rotate after this much time without any activity. */
 	idleMs: number;
@@ -21,19 +26,25 @@ export interface RotationInputs {
 	contextTokens: number | null;
 	/** The front session is in the middle of a turn. */
 	frontBusy: boolean;
-	/** Tasks the front session delegated that are still running. Their results are addressed to it. */
-	runningTasks: number;
 	lastActivityAt: Date;
 	sessionStartedAt: Date;
 	/** User messages this session has received. A session nobody talked to has nothing to hand off. */
 	userTurns: number;
 }
 
-export type RotationReason = "tokens" | "idle" | "nightly";
+/** `ceiling`: the hard ceiling was reached. */
+export type RotationReason = "tokens" | "ceiling" | "idle" | "nightly";
 
-/** Decides whether to rotate now. Never in the middle of an exchange with the user. */
+/**
+ * Decides whether to rotate now. Never in the middle of a turn, and never for a session nobody
+ * talked to. Running tasks do not hold rotation back: they are handed to the new front session.
+ * Below the hard ceiling it also waits until the conversation has been quiet for a while, so
+ * that an exchange with the user is not cut between two messages.
+ */
 export function rotationReason(policy: RotationPolicy, inputs: RotationInputs): RotationReason | undefined {
-	if (inputs.frontBusy || inputs.runningTasks > 0 || inputs.userTurns === 0) return undefined;
+	if (inputs.frontBusy || inputs.userTurns === 0) return undefined;
+	// The next request could fail for being too long, so the quiet period is not waited for.
+	if (inputs.contextTokens !== null && inputs.contextTokens >= policy.hardAtTokens) return "ceiling";
 	const quietFor = inputs.now.getTime() - inputs.lastActivityAt.getTime();
 	if (quietFor < policy.quietMs) return undefined;
 

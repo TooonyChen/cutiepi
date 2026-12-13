@@ -19,7 +19,7 @@ export interface Question {
 }
 
 /**
- * Something that happened to a task outside its session: it was closed, or reopened.
+ * Something that happened to a task outside its session: it was closed, reopened, or handed over.
  * `anchor` is the number of entries its session file held at that moment, so a view of
  * the task's conversation can put the event at its place among them.
  */
@@ -33,7 +33,9 @@ export type TaskEvent =
 			by?: "person" | "requester";
 			/** Set when the result now goes to another session, because the old requester is gone. */
 			requester?: string;
-	  };
+	  }
+	/** The running task was given to a new requester: the front session that replaced the old one at a rotation. */
+	| { kind: "handed_over"; at: string; from: string; to: string; anchor?: number };
 
 /** A progress note longer than this is cut. */
 export const MAX_PROGRESS_CHARS = 200;
@@ -240,6 +242,20 @@ export class Ledger {
 		delete task.failure;
 		delete task.finishedAt;
 		delete task.progress;
+		this.touch(task);
+		return true;
+	}
+
+	/**
+	 * Gives a running task a new requester, so that its result and its questions reach that session
+	 * from now on. The event keeps who it was before. Returns false when the task is not running
+	 * or already has that requester.
+	 */
+	handOver(taskId: string, requester: string, anchor?: number): boolean {
+		const task = this.mustGet(taskId);
+		if (task.status !== "running" || task.requester === requester) return false;
+		(task.events ??= []).push({ kind: "handed_over", at: this.now().toISOString(), from: task.requester, to: requester, ...(anchor !== undefined ? { anchor } : {}) });
+		task.requester = requester;
 		this.touch(task);
 		return true;
 	}
