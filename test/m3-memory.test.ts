@@ -277,10 +277,15 @@ test("a message sent while the session is being replaced is answered by the new 
 	expect(await reply).toBe("FRONT: new session");
 });
 
-test("a failed handoff leaves the old session in place, and running tasks block rotation", async () => {
+test("a failed handoff leaves the old session in place, and a result that arrived meanwhile reaches it", async () => {
+	let writerCalls = 0;
 	llm.setResponder((request) => {
-		if (isWriter(request)) return { text: "" };
-		if (!isFront(request)) return { hang: true };
+		if (isWriter(request)) {
+			writerCalls++;
+			return { text: "", delayMs: writerCalls === 1 ? 0 : 500 };
+		}
+		// The background task reports while the second handoff is being written.
+		if (!isFront(request)) return writerCalls >= 2 ? call("report", { summary: "RESULT-WHILE-WRITING" }) : call("bash", { command: "sleep 0.1" });
 		const last = lastMessageOf(request);
 		if (last.role === "user" && last.text === "delegate") return call("delegate", { brief: "something slow" });
 		return { text: "FRONT: ok." };
@@ -295,12 +300,17 @@ test("a failed handoff leaves the old session in place, and running tasks block 
 	expect(daemon.handoffs.list()).toHaveLength(0);
 	expect(await client.say("still here?")).toBe("FRONT: ok.");
 
-	// A running task reports to this session. Rotating now would strand its result.
+	// A running task does not stop a rotation. When the rotation fails, what the task sent while
+	// the handoff was being written was held, and goes to the session that stayed in place.
 	await client.say("delegate");
-	await waitFor(() => daemon.supervisor.liveSessions === 1, "the background session");
-	const writerCalls = llm.requests.filter(isWriter).length;
-	expect(await daemon.rotate("forced")).toBeUndefined();
-	expect(llm.requests.filter(isWriter)).toHaveLength(writerCalls);
+	await waitFor(() => daemon.supervisor.liveSessions === 1 && !daemon.frontBusy, "the background session");
+	const prompt = systemPromptOf(lastFrontRequest());
+	expect(daemon.rotate("forced")).rejects.toThrow("the handoff writer returned nothing");
+	await waitFor(() => daemon.ledger.get("t1")?.status === "done", "the task to report");
+	await waitFor(() => llm.requests.some((r) => isFront(r) && lastMessageOf(r).text.includes("RESULT-WHILE-WRITING")), "the result at the front session");
+	expect(daemon.frontSessionId).toBe(session);
+	expect(systemPromptOf(llm.requests.find((r) => isFront(r) && lastMessageOf(r).text.includes("RESULT-WHILE-WRITING")) as RecordedRequest)).toBe(prompt);
+	expect(daemon.ledger.get("t1")?.requester).toBe(session);
 });
 
 test("/new from the user channel starts a new session and says so, or says why not", async () => {

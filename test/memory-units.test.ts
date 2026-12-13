@@ -278,14 +278,13 @@ test("a session nobody talked to produces no handoff", async () => {
 
 // ---------- rotation policy ----------
 
-const policy: RotationPolicy = { atTokens: 1000, quietMs: 60_000, idleMs: 3_600_000, nightlyHour: 4 };
+const policy: RotationPolicy = { atTokens: 1000, hardAtTokens: 9000, quietMs: 60_000, idleMs: 3_600_000, nightlyHour: 4 };
 const at = (iso: string) => new Date(iso);
 function inputs(overrides: Partial<RotationInputs>): RotationInputs {
 	return {
 		now: at("2026-12-12T12:00:00"),
 		contextTokens: 100,
 		frontBusy: false,
-		runningTasks: 0,
 		lastActivityAt: at("2026-12-12T11:50:00"),
 		sessionStartedAt: at("2026-12-12T09:00:00"),
 		userTurns: 3,
@@ -293,13 +292,18 @@ function inputs(overrides: Partial<RotationInputs>): RotationInputs {
 	};
 }
 
-test("rotation waits for a quiet moment and never cuts off a turn or a running task", () => {
+test("rotation waits for a quiet moment and never cuts off a turn; the hard ceiling waits only for the turn", () => {
 	const full = { contextTokens: 5000 };
 	expect(rotationReason(policy, inputs(full))).toBe("tokens");
 	expect(rotationReason(policy, inputs({ ...full, lastActivityAt: at("2026-12-12T11:59:30") }))).toBeUndefined();
 	expect(rotationReason(policy, inputs({ ...full, frontBusy: true }))).toBeUndefined();
-	expect(rotationReason(policy, inputs({ ...full, runningTasks: 1 }))).toBeUndefined();
 	expect(rotationReason(policy, inputs({ ...full, userTurns: 0 }))).toBeUndefined();
+
+	// At the ceiling the quiet period is not waited for, a turn and an empty session still are.
+	const brimming = { contextTokens: 9000, lastActivityAt: at("2026-12-12T11:59:59") };
+	expect(rotationReason(policy, inputs(brimming))).toBe("ceiling");
+	expect(rotationReason(policy, inputs({ ...brimming, frontBusy: true }))).toBeUndefined();
+	expect(rotationReason(policy, inputs({ ...brimming, userTurns: 0 }))).toBeUndefined();
 });
 
 test("rotation also fires on idle time and on the nightly fallback", () => {

@@ -23,7 +23,7 @@ export function testConfig(
 		allowedOrigins: [],
 		limits: { maxLiveSessions: 4, taskTimeoutMs: 30_000, askTimeoutMs: 30_000, taskTokenBudget: 1_000_000, modelSilenceMs: 0, frontTurnTimeoutMs: 0, ...limits },
 		// Automatic rotation is off in tests unless a test turns it on.
-		rotation: { atTokens: 60_000, quietMs: 0, idleMs: 3_600_000, nightlyHour: -1, checkIntervalMs: 0, recentTurns: 12, ...rotation },
+		rotation: { atTokens: 60_000, hardAtTokens: 108_800, quietMs: 0, idleMs: 3_600_000, nightlyHour: -1, checkIntervalMs: 0, recentTurns: 12, ...rotation },
 	};
 }
 

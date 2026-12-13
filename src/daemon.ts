@@ -8,7 +8,7 @@ import { type AgentSession, createMcpExtension, type ExtensionFactory } from "@e
 import { API_VERSION, createApi, type NewSessionRefusal } from "./api.ts";
 import { createAppFiles, openAppDir } from "./app-files.ts";
 import { BROWSER_NOTE, type Browser, BrowserLease, FRONT_BROWSER_HOLDER, FRONT_BROWSER_NOTE, frontPageReader, liveViewOrigin, startBrowser } from "./browser.ts";
-import { Bus, renderTaskTalkRecord, type TaskTalkRecord } from "./bus.ts";
+import { Bus, renderHandoverNotice, renderTaskTalkRecord, type TaskTalkRecord } from "./bus.ts";
 import {
 	type BrowserView,
 	type ClientMessage,
@@ -37,7 +37,8 @@ import { createPeerTools, PEER_PROTOCOL_NOTE } from "./peer-tools.ts";
 import { createModelLog, type ModelLog } from "./model-log.ts";
 import { requestLogExtension } from "./request-log.ts";
 import { buildFrontPrompt, rotationReason } from "./rotation.ts";
-import { createSession, type SessionFactoryDeps } from "./session-factory.ts";
+import { keepAcrossCompaction } from "./compaction-keep.ts";
+import { type CompactionTuning, createSession, type SessionFactoryDeps } from "./session-factory.ts";
 import { loadState, saveState } from "./state.ts";
 import { Timeline, type TimelineEntry } from "./timeline.ts";
 import { Supervisor } from "./supervisor.ts";
@@ -87,8 +88,8 @@ interface Front {
 	calls: ModelLog;
 	/** Starts a turn with a message from the runtime itself. */
 	notify: (text: string) => void;
-	/** Leaves a message from the runtime in the conversation without starting a turn. */
-	record: (text: string) => void;
+	/** Leaves a message from the runtime in the conversation without starting a turn: a record of a direct exchange with a task, or a notice. */
+	record: (text: string, customType?: "task.talk" | "runtime.notice") => void;
 	startedAt: Date;
 	/** User messages this session has received. */
 	userTurns: number;
@@ -142,6 +143,8 @@ export const NO_MODEL_ANSWER = "No model is configured yet, so there is nobody t
 
 /** After a failed rotation, wait this long before trying again. */
 const ROTATION_RETRY_MS = 10 * 60 * 1000;
+/** The same at the hard ceiling, where waiting long means the next request may be too long. */
+const CEILING_RETRY_MS = 60 * 1000;
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -192,6 +195,8 @@ const FRONT_BROWSER_WAIT_MS = 3000;
 export interface DaemonOptions {
 	/** How the front session's web tools resolve, connect and fetch: a test reaches a local server, an eval serves scripted pages. */
 	web?: Pick<WebToolsOptions, "resolve" | "allow" | "fetch">;
+	/** Pi's compaction budgets for background sessions: a test makes a short task compact. Pi's defaults otherwise. */
+	backgroundCompaction?: CompactionTuning;
 }
 
 export async function startDaemon(config: Config, log: (line: string) => void = () => {}, options: DaemonOptions = {}): Promise<Daemon> {
@@ -328,10 +333,13 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				cwd: config.workspaceDir,
 				appendSystemPrompt: [PEER_PROTOCOL_NOTE, TASK_CONVERSATION_NOTE, HISTORY_TOOLS_NOTE, ...(browser ? [BROWSER_NOTE] : [])].join("\n\n"),
 				contextFiles: true,
+				// Pi compacts a long task. What the task must keep word for word is carried past it.
+				...(options.backgroundCompaction ? { compaction: options.backgroundCompaction } : {}),
 				...(resumeFile ? { resumeFile } : {}),
 				// History can be searched and read, not the notes written: the notes come in the task prompt.
 				extensions: [
 					peer.extension,
+					keepAcrossCompaction,
 					createHistoryTools({ index, sessionsDir: paths.sessionsDir }),
 					calls.extension,
 					...browserTools(taskId),
@@ -411,11 +419,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		const peer = createPeerTools(supervisor);
 		const calls = modelLog("front");
 		let sendNotice: ((text: string) => void) | undefined;
-		let sendRecord: ((text: string) => void) | undefined;
+		let sendRecord: ((text: string, customType: string) => void) | undefined;
 		const noticeExtension: ExtensionFactory = (pi) => {
 			sendNotice = (text) => pi.sendMessage({ customType: "runtime.notice", content: text, display: false }, { deliverAs: "followUp", triggerTurn: true });
 			// Written to the transcript at once when idle, after the turn when not. Never starts a turn.
-			sendRecord = (text) => pi.sendMessage({ customType: "task.talk", content: text, display: false }, { triggerTurn: false });
+			sendRecord = (text, customType) => pi.sendMessage({ customType, content: text, display: false }, { triggerTurn: false });
 		};
 		const session = await createSession(await sessionDeps("main"), {
 			cwd: paths.frontCwd,
@@ -460,7 +468,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			session,
 			calls,
 			notify: (text) => sendNotice?.(text),
-			record: (text) => sendRecord?.(text),
+			record: (text, customType = "task.talk") => sendRecord?.(text, customType),
 			startedAt: resumed?.startedAt ? new Date(resumed.startedAt) : new Date(),
 			userTurns: resumed?.messages.filter((m) => m.role === "user").length ?? 0,
 			detachFromBus: supervisor.attach({ session, sendMessage: peer.sendMessage }),
@@ -501,6 +509,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				lastActivityAt = new Date();
 				// A model chosen during the turn takes over now, before the next one.
 				setTimeout(syncFrontModel, 0);
+				// At the hard ceiling the conversation is replaced as soon as the turn has ended.
+				setTimeout(checkRotation, 0);
 				// A turn the guard stopped may be started again. What started it still holds then.
 				if (guarding) return;
 				retriedAfterSilence = false;
@@ -563,6 +573,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	/** Records of direct exchanges with tasks that arrived meanwhile. */
 	const heldRecords: string[] = [];
 	let rotating = false;
+	/** No automatic rotation before these times, after one failed: below the hard ceiling and at it. */
+	let nextAutomaticAttempt = 0;
+	let nextCeilingAttempt = 0;
 	/** Messages to tasks being handled right now. Each may reopen a task that reports to the front session. */
 	let talksInFlight = 0;
 
@@ -717,7 +730,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 							type: "notice",
 							text: handoff
 								? `Started a new session. The last one is saved as: ${handoff.title}`
-								: "No new session: this one is busy, has running tasks, or has nothing to save yet.",
+								: "No new session: the assistant is replying, a task is just starting, or there is nothing to save yet.",
 						}),
 					(error: unknown) => respond({ type: "error", message: `Could not start a new session: ${errorText(error)}` }),
 				);
@@ -975,9 +988,6 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		}
 	}
 
-	const runningFrontTasks = () =>
-		ledger.requestedBy(front.session.sessionId).filter((task) => task.status === "running").length;
-
 	async function rotate(reason: string): Promise<Handoff | undefined> {
 		const outcome = await tryRotate(reason);
 		return "handoff" in outcome ? outcome.handoff : undefined;
@@ -986,15 +996,25 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	/** Why the front session cannot be replaced right now, or undefined when it can. */
 	function rotationRefusal(): NewSessionRefusal | undefined {
 		if (rotating) return "rotation_in_progress";
-		// A turn in flight belongs to an exchange with the user, and results of running
-		// tasks are addressed to this session. Neither may be cut off.
+		// A turn in flight belongs to an exchange with the user and may not be cut off.
 		if (front.session.isStreaming) return "turn_in_progress";
-		if (runningFrontTasks() > 0 || startingTriggerTasks > 0 || talksInFlight > 0) return "tasks_running";
+		// Running tasks are handed over. A task being created right now is not in the ledger yet,
+		// and a message being handled may be reopening one, so those few moments are waited out.
+		if (startingTriggerTasks > 0 || talksInFlight > 0) return "task_starting";
 		const file = front.session.sessionFile;
 		if (!file || !existsSync(file)) return "nothing_to_hand_off";
 		return undefined;
 	}
 
+	/**
+	 * Replaces the front session. Tasks still running go with the conversation: at the moment the
+	 * new session takes over, each running task of the old one gets it as requester, and the new
+	 * one is told which tasks it took over and is given their open questions again. From the start
+	 * of the handover, what the tasks send to the old session (a result, a question) is held, and
+	 * goes to the new session once it has taken over, or back to the old one when the handover
+	 * fails. The old session is never woken while it is being replaced, and nothing is lost between
+	 * its going and the new one's coming: both happen in one step, with the held messages after it.
+	 */
 	async function tryRotate(reason: string): Promise<{ handoff: Handoff } | { refused: NewSessionRefusal }> {
 		const refused = rotationRefusal();
 		if (refused) return { refused };
@@ -1002,6 +1022,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		const oldFile = old.session.sessionFile as string;
 
 		rotating = true;
+		const inbox = bus.hold(old.session.sessionId);
+		let tookOver = false;
 		try {
 			// Always from the raw transcript of this period, never from an earlier handoff.
 			const handoff = await writeHandoff(loadTranscript(oldFile), complete);
@@ -1010,15 +1032,34 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			refreshIndex();
 
 			const next = await createFront(undefined, oldFile);
+			// From here to the end of the block nothing awaits, so no message can fall in between.
+			const moved = supervisor.handOver(old.session.sessionId, next.session.sessionId);
 			old.unbindFromChannel();
 			old.detachFromBus();
 			front = next;
+			tookOver = true;
 			bindToChannel(front, userChannel);
 			persistFront(oldFile);
+			if (moved.length > 0) {
+				// What the new session takes over, written before anything can start a turn in it.
+				front.record(
+					renderHandoverNotice(moved.map(({ task, waitingOn }) => ({ id: task.id, brief: task.brief, ...(task.progress ? { progress: task.progress.text } : {}), waitingOn }))),
+					"runtime.notice",
+				);
+				// Questions the old session was asked and did not answer, for the new one to answer with reply.
+				// It is not woken for them: the old session already dealt with each when it came.
+				const heldQuestions = new Set(inbox.pending().flatMap((message) => (message.type === "question" ? [message.questionId] : [])));
+				for (const { waitingOn } of moved) {
+					for (const questionId of waitingOn) if (!heldQuestions.has(questionId)) supervisor.resendQuestion(questionId, false);
+				}
+			}
+			inbox.forward(front.session.sessionId);
 			old.session.dispose();
-			log(`front session rotated (${reason}): ${old.session.sessionId} -> ${next.session.sessionId}`);
+			log(`front session rotated (${reason}): ${old.session.sessionId} -> ${next.session.sessionId}${moved.length > 0 ? `, handing over ${moved.map(({ task }) => task.id).join(", ")}` : ""}`);
 			return { handoff };
 		} finally {
+			// When the handover failed, the old session is still the front and gets what was held.
+			if (!tookOver) inbox.release();
 			rotating = false;
 			// Whichever session is the front now gets what the user said in the meantime.
 			for (const text of heldRecords.splice(0)) front.record(text);
@@ -1092,29 +1133,32 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	}, guardCheckMs);
 	guardTimer.unref();
 
-	let nextAutomaticAttempt = 0;
-	const rotationTimer =
-		config.rotation.checkIntervalMs > 0
-			? setInterval(() => {
-					// Without a model no handoff can be written.
-					if (rotating || !models.ready || Date.now() < nextAutomaticAttempt) return;
-					const reason = rotationReason(config.rotation, {
-						now: new Date(),
-						contextTokens: front.session.getContextUsage()?.tokens ?? null,
-						frontBusy: front.session.isStreaming,
-						runningTasks: runningFrontTasks() + talksInFlight,
-						lastActivityAt,
-						sessionStartedAt: front.startedAt,
-						userTurns: front.userTurns,
-					});
-					if (!reason) return;
-					rotate(reason).catch((error: unknown) => {
-						// The old session stays in place. Do not hammer a failing model.
-						nextAutomaticAttempt = Date.now() + ROTATION_RETRY_MS;
-						log(`rotation failed (${reason}): ${errorText(error)}`);
-					});
-				}, config.rotation.checkIntervalMs)
-			: undefined;
+	/**
+	 * Rotates the front session when the policy says so. Run on a timer, and at the end of each of
+	 * its turns, so that the hard ceiling rotates at the first moment the turn has ended.
+	 */
+	function checkRotation(): void {
+		// Automatic rotation is off, and without a model no handoff can be written.
+		if (config.rotation.checkIntervalMs <= 0 || rotating || !models.ready) return;
+		const reason = rotationReason(config.rotation, {
+			now: new Date(),
+			contextTokens: front.session.getContextUsage()?.tokens ?? null,
+			frontBusy: front.session.isStreaming,
+			lastActivityAt,
+			sessionStartedAt: front.startedAt,
+			userTurns: front.userTurns,
+		});
+		if (!reason) return;
+		const ceiling = reason === "ceiling";
+		if (Date.now() < (ceiling ? nextCeilingAttempt : nextAutomaticAttempt)) return;
+		rotate(reason).catch((error: unknown) => {
+			// The old session stays in place. Do not hammer a failing model; at the ceiling, try again sooner.
+			if (ceiling) nextCeilingAttempt = Date.now() + CEILING_RETRY_MS;
+			else nextAutomaticAttempt = Date.now() + ROTATION_RETRY_MS;
+			log(`rotation failed (${reason}): ${errorText(error)}`);
+		});
+	}
+	const rotationTimer = config.rotation.checkIntervalMs > 0 ? setInterval(checkRotation, config.rotation.checkIntervalMs) : undefined;
 
 	return {
 		port: userChannel.port,

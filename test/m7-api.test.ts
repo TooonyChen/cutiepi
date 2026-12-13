@@ -74,6 +74,7 @@ const echo = () =>
 const delegating = (worker: (last: { role: string; text: string }) => FakeReply) =>
 	llm.setResponder((request) => {
 		const last = lastMessageOf(request);
+		if (systemPromptOf(request).startsWith(HANDOFF_WRITER_PROMPT)) return { text: "TITLE: Work\n\n## Decisions\n- Delegated [m1-m2]" };
 		if (!isFront(request)) return worker(last);
 		if (last.role === "tool") return { text: "Started." };
 		if (last.text.includes('type="question"')) return { text: "The task has a question." };
@@ -537,14 +538,15 @@ test("a refused new conversation says why with a stable code", async () => {
 	expect(turning.body).toMatchObject({ started: false, code: "turn_in_progress" });
 	await answer;
 
-	// A task reports to this conversation and has not finished.
+	// A task that reports to this conversation and has not finished does not stop it: it is handed over.
 	delegating(() => ({ hang: true }));
 	await client.say("Do something endless.");
 	await waitFor(() => running.ledger.get("t1")?.status === "running", "the task");
 	await waitFor(() => client.said().includes("Started."), "the front turn to end");
-	const busy = await api("/api/v1/session/new", { method: "POST" });
-	expect(busy.status).toBe(409);
-	expect(busy.body).toMatchObject({ started: false, code: "tasks_running" });
+	const handed = await api("/api/v1/session/new", { method: "POST" });
+	expect(handed.status).toBe(200);
+	expect(handed.body).toMatchObject({ started: true });
+	expect(running.ledger.get("t1")?.requester).toBe(running.frontSessionId);
 	client.close();
 });
 

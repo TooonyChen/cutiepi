@@ -93,7 +93,11 @@ Create the front session with `noContextFiles: true` and an explicit tool select
 
 ### Context rotation
 
-Trigger on token threshold or idle time, with a nightly run as fallback. Never rotate in the middle of a user exchange. A new front session starts with: durable notes, the latest handoff, and the last dozen raw turns of the previous session.
+Trigger on token threshold or idle time, with a nightly run as fallback. Never rotate in the middle of a user exchange: never during a turn, and below the hard ceiling only once the conversation has been quiet for a while. A new front session starts with: durable notes, the latest handoff, and the last dozen raw turns of the previous session.
+
+Running tasks do not hold rotation back. At the handover every running task whose requester is the old front session gets the new one as requester (a ledger event records it), the new session is told in one runtime notice which tasks it took over, without a turn, and gets their open questions again, which it answers with `reply`; their ask timeouts keep running. From the start of the handover the bus holds what is sent to the old session and forwards it to the new one once it has taken over (or releases it to the old one when the handover fails), so the old session is never woken while it is replaced and nothing sent in between is lost. A hard ceiling close to the window (85% by default) rotates at the first moment the front session's turn has ended, without waiting for the quiet period.
+
+Background sessions are compacted by Pi, not rotated. After a compaction every request carries, right after Pi's summary, the task's first prompt, the person's direct messages and the requester's `<peer_message type="message">` word for word, in one `<runtime_notice>` built by the bus module that says they are copies of messages already received, each with the standing it had. It is capped in length and says when something was cut.
 
 ### Recall
 

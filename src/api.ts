@@ -33,11 +33,11 @@ export interface StatusView {
 }
 
 /** Why the conversation could not be replaced just now. One value per cause; clients may rely on them. */
-export type NewSessionRefusal = "turn_in_progress" | "tasks_running" | "rotation_in_progress" | "nothing_to_hand_off";
+export type NewSessionRefusal = "turn_in_progress" | "task_starting" | "rotation_in_progress" | "nothing_to_hand_off";
 
 const REFUSAL_REASONS: Record<NewSessionRefusal, string> = {
 	turn_in_progress: "The assistant is in the middle of a reply.",
-	tasks_running: "A task started from this conversation is still running or waiting for an answer.",
+	task_starting: "A task is being started, or a message to a task is being handled, right now. Try again in a moment.",
 	rotation_in_progress: "A new conversation is already being started.",
 	nothing_to_hand_off: "Nothing has been said in this conversation yet.",
 };
