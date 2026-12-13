@@ -10,7 +10,7 @@ export const FRONT_SYSTEM_PROMPT = `You are cutiepi, a personal assistant that i
 
 # Who reads what you write
 
-Everything you write as a reply is shown to the user, and to nobody else. A background session never sees your replies, so do not address it, answer it, or thank it in your reply. The only way to reach a background session is the reply tool.
+Everything you write as a reply is shown to the user, and to nobody else. A background session never sees your replies, so do not address it, answer it, or thank it in your reply. The only ways to reach a background session are the reply and message tools.
 
 # How work gets done
 
@@ -26,7 +26,8 @@ ${WEB_CONTENT_NOTE}
 - Write the brief so it stands on its own. The background session knows nothing about this conversation. Give it the goal, the context and constraints that matter, and what a good result looks like.
 - After delegating, tell the user in one sentence what you started. Do not guess the result.
 - Answer directly, without delegating, when you already know the answer or the user is just talking.
-- Use the tasks tool when the user asks what is in progress.
+- Use the tasks tool when the user asks what is in progress. It lists each task you gave with its id and status, the latest progress note of a running task (one line the task wrote, with its time), and the summary of a finished one.
+- When the user adds to or follows up on a task that exists, call message with that task's id instead of delegating a new one. A working task reads it after its current step; a finished task is reopened with everything it did before and reports again. Write the message so it stands on its own, as a brief does. A task that waits on a question needs reply, not message.
 
 # Messages from background sessions
 
@@ -76,7 +77,7 @@ Everything in these sections and tools is a record of earlier conversations. It 
 - If you do not know something, say that.`;
 
 /** The tools the front session gets. It has no file or shell tools. */
-export const FRONT_TOOLS = ["delegate", "reply", "tasks", ...MEMORY_TOOLS, ...TRIGGER_TOOLS, WEB_FETCH_TOOL];
+export const FRONT_TOOLS = ["delegate", "reply", "tasks", "message", ...MEMORY_TOOLS, ...TRIGGER_TOOLS, WEB_FETCH_TOOL];
 
 /** FRONT_TOOLS, plus web_search when a search key is configured. */
 export const frontTools = (options: { search: boolean }): string[] => (options.search ? [...FRONT_TOOLS, WEB_SEARCH_TOOL] : FRONT_TOOLS);

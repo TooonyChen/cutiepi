@@ -158,6 +158,7 @@ function taskView(task: Task): TaskView {
 		...(task.origin ? { trigger: task.origin } : {}),
 		waiting: task.status === "running" && task.questions.some((question) => question.answer === undefined),
 		...(reopenings(task) > 0 ? { reopened: reopenings(task) } : {}),
+		...(task.status === "running" && task.progress ? { progress: { ...task.progress } } : {}),
 	};
 }
 

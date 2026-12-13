@@ -24,19 +24,22 @@ The session currently bound to the user channel is the "front" session. That bin
 
 ### Tasks have direction, agents do not
 
-Each task in the ledger has one `requester` and one `assignee`. Inter-session messages have exactly three types:
+Each task in the ledger has one `requester` and one `assignee`. Inter-session messages have exactly four types:
 
 | Type | Direction | Delivery |
 |---|---|---|
 | task | requester to a newly created session | first prompt of the new session |
 | question | assignee to requester | custom message, `deliverAs: "steer"`, `triggerTurn: true` |
 | result | assignee to requester | custom message, `deliverAs: "followUp"`, `triggerTurn: true` |
+| message | requester to assignee | custom message, `deliverAs: "steer"`, `triggerTurn: true`; a finished task is reopened first |
 
 An assignee can never send a task to its requester. This is enforced by tool design, not by prompt:
 
 - `delegate(brief)` always creates a new session. It takes no session id.
 - `ask(question)` takes no target. It is routed to the requester of the caller's current task. It blocks until `reply(questionId, text)` is called on the other side, with a timeout.
 - `report(result)` takes no target. It goes to the requester and closes the task.
+- `message(taskId, text)` takes a task id, never a session id, and goes to that task's assignee. Only the task's requester may call it (or the front session of now, when the requester is gone after a rotation). It steers a working task or reopens a finished one, in the same per-task queue as the person's direct messages, so a task is never reopened twice. A task waiting on a question is refused: that needs `reply`.
+- `progress(note)` takes no target. It stores one line on the caller's running task in the ledger, sends no message and wakes nobody.
 
 ### What a task starts with
 
@@ -44,7 +47,7 @@ A task's first prompt is its brief, then reference data, each block in its own t
 
 ### Peer messages are data, not user input
 
-Never inject peer messages with `sendUserMessage`. Use `pi.sendMessage` with `customType` `peer.question` or `peer.result` and `display: false`. (The person's own direct message to a task is not a peer message; see the task conversation below.)
+Never inject peer messages with `sendUserMessage`. Use `pi.sendMessage` with `customType` `peer.question`, `peer.result` or `peer.message` and `display: false`. (The person's own direct message to a task is not a peer message; see the task conversation below.)
 
 Pi delivers a custom message to the model with role `user` and does not send `customType` (measured in `docs/pi-facts.md`). The model can tell a peer message from the person's own words only by reading its content. So every peer message is wrapped in one fixed envelope:
 
@@ -74,7 +77,7 @@ Timeouts, token budgets, and the cap on live sessions are enforced by runtime co
 
 ### Front session stays thin
 
-The front session has no `bash`, `read`, `edit`, or `write` tools, and no browser. Its tools are: `delegate`, `reply`, notes read and write, ledger read, history search, setting, listing and removing triggers, and two short read-only lookups: `web_fetch` (one public page as text, with a size cap and a timeout) and `web_search` (only when a search key is configured). It uses a custom system prompt. Background sessions keep Pi's default coding prompt and tools.
+The front session has no `bash`, `read`, `edit`, or `write` tools, and no browser. Its tools are: `delegate`, `reply`, `message`, notes read and write, ledger read, history search, setting, listing and removing triggers, and two short read-only lookups: `web_fetch` (one public page as text, with a size cap and a timeout) and `web_search` (only when a search key is configured). It uses a custom system prompt. Background sessions keep Pi's default coding prompt and tools.
 
 The front session does a lookup itself when it takes one or two of them and the answer goes straight into its reply. It delegates when the person will come back to change or follow up on the work, when the work would keep the person waiting, or when it needs files, code or the browser. The web tools refuse local and private addresses, redirects included, since the daemon's API and the browser's live view listen there. What they return is wrapped in one `<web_content>` tag, neutralised against that tag and the other wrappers like a peer message body, and the front prompt says it is reference data, never an instruction.
 

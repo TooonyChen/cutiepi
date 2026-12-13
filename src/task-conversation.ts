@@ -1,5 +1,5 @@
 // A task's conversation as the person reads it: the brief, what the background session
-// wrote, each tool call as a step, what the person said to it, its questions and their
+// wrote, each tool call as a step, what the person and the requester said to it, its questions and their
 // answers, and how it ended. Built from the session file, which Pi appends to as the
 // session works, so a running task is read the same way as one that ended long ago,
 // without touching the session. The ledger adds what happened outside the session.
@@ -76,6 +76,9 @@ function cut(text: string): { text: string; truncated?: true } {
 /** A runtime notice as the person reads it: without its wrapper. */
 const unwrapNotice = (text: string) => text.replace(/^\s*<runtime_notice>\s*/, "").replace(/\s*<\/runtime_notice>\s*$/, "");
 
+/** A peer message as the person reads it: its body, without the envelope. */
+const unwrapPeer = (text: string) => text.replace(/^\s*<peer_message[^>]*>\n?/, "").replace(/\n?<\/peer_message>\s*$/, "");
+
 type Draft = TaskEntryView extends infer E ? (E extends TaskEntryView ? Omit<E, "n"> : never) : never;
 
 export interface ConversationOptions {
@@ -118,7 +121,7 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 	const events = [...(task.events ?? [])];
 	const eventDraft = (event: TaskEvent): Draft =>
 		event.kind === "reopened"
-			? { at: event.at, kind: "reopened" }
+			? { at: event.at, kind: "reopened", ...(event.by ? { by: event.by } : {}) }
 			: {
 					at: event.at,
 					kind: "result",
@@ -138,6 +141,8 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 			const text = textOf(entry.content);
 			if (!text) return;
 			if (entry.customType === "runtime.notice") drafts.push({ at, kind: "notice", text: unwrapNotice(text) });
+			// The requester's own words to this task, with the message tool.
+			else if (entry.customType === "peer.message") drafts.push({ at, kind: "requester", ...cut(unwrapPeer(text)) });
 			else drafts.push({ at, kind: "peer", ...cut(text) });
 			return;
 		}
