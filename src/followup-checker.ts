@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { EVIDENCE_MAX_ITEMS, type Verdict } from "./followups.ts";
+import { EVIDENCE_MAX_ITEMS, type HandedVerdict } from "./followups.ts";
 import type { SessionSpec } from "./session-factory.ts";
 import { WEB_CONTENT_NOTE, WEB_FETCH_TOOL, WEB_SEARCH_TOOL } from "./web-tools.ts";
 
@@ -57,13 +57,7 @@ export function checkerTools(options: { search: boolean }): string[] {
 	return [...CHECKER_FILE_TOOLS, WEB_FETCH_TOOL, ...(options.search ? [WEB_SEARCH_TOOL] : []), VERDICT_TOOL];
 }
 
-/** One verdict as the checker handed it in. */
-export interface HandedVerdict {
-	verdict: Verdict;
-	observation: string;
-	note?: string;
-	evidence?: string[];
-}
+export type { HandedVerdict };
 
 /** Where a check's verdicts are collected, by item id. Only the runtime reads it. */
 export class VerdictCollector {

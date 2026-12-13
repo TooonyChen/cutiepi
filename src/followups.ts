@@ -27,6 +27,14 @@ export interface FollowupCheck {
 
 export type CheckReason = "due" | "idle" | "now";
 
+/** One verdict as the checker handed it in, before the runtime records it. */
+export interface HandedVerdict {
+	verdict: Verdict;
+	observation: string;
+	note?: string;
+	evidence?: string[];
+}
+
 export interface Followup {
 	id: string;
 	/** A few words that name it for the person. */

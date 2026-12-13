@@ -5,8 +5,7 @@
 // verdict and tells the front session what is worth its attention. No Pi imports here.
 
 import type { FollowupReport, FollowupToCheck } from "./bus.ts";
-import type { HandedVerdict } from "./followup-checker.ts";
-import { type CheckReason, type Followup, type FollowupStore, localDay } from "./followups.ts";
+import { type CheckReason, type Followup, type FollowupStore, type HandedVerdict, localDay } from "./followups.ts";
 import { localTime } from "./triggers.ts";
 
 export interface FollowupLimits {
