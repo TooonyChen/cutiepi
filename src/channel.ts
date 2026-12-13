@@ -174,6 +174,10 @@ export type ServerMessage =
 	| { type: "error"; message: string; id?: number; at?: string }
 	/** The settings changed, or the Telegram bot's state did. Clients fetch GET /api/v1/settings again. */
 	| { type: "settings" }
+	/** A connector was added, changed or removed, its state or tools changed, or a sign-in started or ended. Clients fetch GET /api/v1/connectors again. */
+	| { type: "connectors" }
+	/** The skills on disk changed. Clients fetch GET /api/v1/skills again. */
+	| { type: "skills" }
 	/** Answer to follow_task. Entries up to `lastEntry` are fetched over HTTP; later ones arrive as task_entry. */
 	| { type: "task_following"; taskId: string; lastEntry: number }
 	/** A new entry of a followed task's conversation, or a changed one (same `n`). Only to clients that follow the task. */

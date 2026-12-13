@@ -44,6 +44,8 @@ export interface FollowupServiceDeps {
 	front: () => { sessionId: string; busy: boolean };
 	lastPersonAt: () => Date | undefined;
 	ready: () => boolean;
+	/** The connector tools a check gets, read when it starts: only those their server annotates as read-only. */
+	connectors?: () => { tools: string[]; extensions: ExtensionFactory[]; note: string } | undefined;
 	/** Replaces the daemon's secrets in what a check's record keeps, as in a task's conversation. */
 	redact: (text: string) => string;
 	log: (line: string) => void;
@@ -73,6 +75,7 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 			spawn: async (charge) => {
 				// The same web_search name as before: the checker's tool list and guard know it already.
 				const search = deps.search ? deps.search({ charge, calls }) : undefined;
+				const connectors = deps.connectors?.();
 				const session = await createSession(
 					await deps.sessionDeps(),
 					checkerSessionSpec({
@@ -81,6 +84,7 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 						search: deps.search ? search !== undefined : Boolean(deps.web.braveApiKey),
 						collector,
 						observers: [calls.extension, ...deps.requestLog(label)],
+						...(connectors ? { connectors } : {}),
 					}),
 				);
 				calls.attach(session);

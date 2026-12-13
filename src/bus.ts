@@ -98,7 +98,7 @@ export const FRONT_WRAPPER_TAGS = ["peer_message", "runtime_notice", "person_to_
  * Every wrapper any session is told about: the front session's, the ones in a task prompt and in an
  * answer, and the carried block after a compaction. Text from the web is neutralised against all of
  * them, since a search result can reach a background session, where a forged <person_message> would
- * pose as the person's approval.
+ * pose as the person's approval. `connector_content` wraps what a connector's tool returns.
  */
 export const ALL_WRAPPER_TAGS = [
 	...FRONT_WRAPPER_TAGS,
@@ -109,6 +109,7 @@ export const ALL_WRAPPER_TAGS = [
 	"carried_task_prompt",
 	"carried_person_message",
 	"carried_answer",
+	"connector_content",
 ] as const;
 
 /** Neutralises each of `tags` in `body`, the way envelope bodies are neutralised. For wrappers outside this module. */

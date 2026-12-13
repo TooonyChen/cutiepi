@@ -34,6 +34,11 @@ export interface SessionSpec {
 	 */
 	compaction?: false | CompactionTuning;
 	extensions?: ExtensionFactory[];
+	/**
+	 * Skill directories the session loads, and only these. Absent: no skills. Pi's default places
+	 * (`~/.agents/skills`, a project's `.agents/skills`, ...) are never read.
+	 */
+	skills?: string[];
 }
 
 export interface CompactionTuning {
@@ -57,6 +62,7 @@ export async function createSession(deps: SessionFactoryDeps, spec: SessionSpec)
 		agentDir: deps.piAgentDir,
 		noContextFiles: !spec.contextFiles,
 		noSkills: true,
+		...(spec.skills && spec.skills.length > 0 ? { additionalSkillPaths: spec.skills } : {}),
 		noPromptTemplates: true,
 		noThemes: true,
 		extensionFactories: spec.extensions ?? [],

@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type AgentSession, createMcpExtension, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import type { AgentSession, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { API_VERSION, createApi, type NewSessionRefusal } from "./api.ts";
 import { createAppFiles, openAppDir } from "./app-files.ts";
 import { BROWSER_NOTE, type Browser, BrowserLease, FRONT_BROWSER_HOLDER, FRONT_BROWSER_NOTE, frontPageReader, liveViewOrigin, startBrowser } from "./browser.ts";
@@ -61,6 +61,8 @@ import { createFollowupTools } from "./followup-tools.ts";
 import { describeVerdict, type GuardVerdict, RETRY_NOTICE, silenceVerdict, turnVerdict } from "./turn-guard.ts";
 import { type Trigger, TriggerRunner, TriggerStore } from "./triggers.ts";
 import { ensureChannelToken, startWsChannel } from "./ws-channel.ts";
+import { Connectors } from "./connector-service.ts";
+import { CONNECTORS_NOTE } from "./connector-sessions.ts";
 
 export interface Daemon {
 	readonly port: number;
@@ -326,11 +328,34 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			log("browser: the takeover was ended because it lasted too long");
 			tell({ type: "notice", text: "You had the browser for a long time, so it went back to the assistant. Send /takeover to continue." });
 		});
-	/** Gives a background session the browser tools, declared like built-in tools, one task at a time. */
-	const browserTools = (taskId: string): ExtensionFactory[] =>
-		browser
+	// ---------- connectors ----------
+
+	const oauthRedirectUrl = (() => {
+		if (!config.oauthRedirectUrl) return undefined;
+		try {
+			if (new URL(config.oauthRedirectUrl).pathname === "/oauth/callback") return config.oauthRedirectUrl;
+		} catch {
+			// Reported below.
+		}
+		log("connectors: CUTIEPI_OAUTH_REDIRECT_URL must be a URL whose path is /oauth/callback, so sign-ins use a loopback callback instead");
+		return undefined;
+	})();
+	/** MCP servers the person connected, their sign-ins, and which sessions get their tools. */
+	const connectors = new Connectors({
+		dataDir: config.dataDir,
+		logsDir: paths.logsDir,
+		workspaceDir: config.workspaceDir,
+		...(oauthRedirectUrl ? { redirectUrl: oauthRedirectUrl } : {}),
+		...(config.gh ? { gh: config.gh } : {}),
+		changed: () => channel?.send({ type: "connectors" }),
+		log,
+	});
+
+	/** Gives a background session the browser tools, declared like built-in tools, one task at a time, and the connectors' tools. */
+	const browserTools = (taskId: string): ExtensionFactory[] => [
+		...(browser
 			? [
-					(pi) => {
+					((pi) => {
 						pi.on("tool_call", async (event) => {
 							if (!event.toolName.startsWith("mcp__browser__")) return undefined;
 							if (await browserLease.acquire(taskId, browserWaitMs)) return undefined;
@@ -339,22 +364,15 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 								reason: `The browser is in use by task ${browserLease.holder() ?? "another task"} and did not become free within ${Math.round(browserWaitMs / 1000)} seconds. Do what you can without it, or report that the browser was busy.`,
 							};
 						});
-					},
-					createMcpExtension({
-						loadConfig: () => ({
-							servers: [
-								{
-									name: "browser",
-									source: "cutiepi",
-									config: { url: browser.mcpUrl, exposure: "direct", description: "A web browser: open pages, read them, click and type." },
-								},
-							],
-							errors: [],
-							autoEnableCodemode: false,
-						}),
-					}),
+					}) satisfies ExtensionFactory,
 				]
-			: [];
+			: []),
+		// One MCP client per session for the browser and the connectors alike.
+		...connectors.sessions.backgroundExtensions(
+			taskId,
+			browser ? [{ name: "browser", source: "cutiepi", config: { url: browser.mcpUrl, exposure: "direct", description: "A web browser: open pages, read them, click and type." } }] : [],
+		),
+	];
 
 	const bus = new Bus();
 	/** The model call records of background sessions, by task. */
@@ -389,6 +407,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 					HISTORY_TOOLS_NOTE,
 					...(browser ? [BROWSER_NOTE] : []),
 					...(search ? [WEB_SEARCH_NOTE] : []),
+					// Always: a connector added while the task runs reaches it too.
+					CONNECTORS_NOTE,
 				].join("\n\n"),
 				contextFiles: true,
 				// Pi compacts a long task. What the task must keep word for word is carried past it.
@@ -442,6 +462,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			effective.voice.apiKey,
 			viewToken,
 			...triggers.list().map((trigger) => trigger.secret),
+			// Header and environment values, client secrets and tokens of the connectors.
+			...connectors.secrets(),
 		];
 	};
 	const redact = redactor(daemonSecrets);
@@ -468,6 +490,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		front: () => ({ sessionId: front.session.sessionId, busy: front.session.isStreaming || rotating }),
 		lastPersonAt: () => lastPersonAt,
 		ready: () => models.ready,
+		// Read-only connector tools of the connectors assigned to the checker, read when a check starts.
+		connectors: () => connectors.sessions.checker(),
 		redact,
 		log,
 	});
@@ -999,6 +1023,20 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			testSearch: (body) => settings.testSearch(body),
 		},
 		voice: { transcribe: (audio, contentType) => voice.transcribe(audio, contentType, "app"), test: (body) => voice.test(body) },
+		connectors: {
+			list: () => connectors.list(),
+			get: (name) => connectors.get(name),
+			add: (body) => connectors.add(body),
+			change: (name, body) => connectors.change(name, body),
+			remove: (name) => connectors.remove(name),
+			reconnect: (name) => connectors.reconnect(name),
+			startSignIn: (name) => connectors.startSignIn(name),
+			completeSignIn: (name, url) => connectors.completeSignIn(name, url),
+			cancelSignIn: (name) => connectors.signIn.cancel(name),
+			signOut: (name) => connectors.signOut(name),
+			oauthCallback: (query) => connectors.signIn.callback(query),
+			github: () => connectors.github(),
+		},
 	});
 
 	const userChannel = startWsChannel(
@@ -1314,6 +1352,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const rotationTimer = config.rotation.checkIntervalMs > 0 ? setInterval(checkRotation, config.rotation.checkIntervalMs) : undefined;
 	// Everything a check asks about exists from here on.
 	followups.runner.start();
+	connectors.start();
 
 	return {
 		port: userChannel.port,
@@ -1341,6 +1380,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			if (rotationTimer) clearInterval(rotationTimer);
 			clearInterval(outboxTimer);
 			clearInterval(guardTimer);
+			connectors.stop();
 			feed.stop();
 			triggers.stop();
 			followups.runner.stop();
