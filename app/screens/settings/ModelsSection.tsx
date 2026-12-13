@@ -115,7 +115,7 @@ function ModelNameRow(props: {
               {s.fetchModels}
             </Button>
             <If when={listed() !== null}>
-              <Button size="sm" variant="ghost" onPress={() => manual.set(!manual())} testID={`model-${props.which}-manual`}>
+              <Button size="sm" variant="outline" onPress={() => manual.set(!manual())} testID={`model-${props.which}-manual`}>
                 {manual() ? s.pickModelFromList : s.typeModelByHand}
               </Button>
             </If>
