@@ -306,6 +306,28 @@ test("a server that annotates nothing gives the checker nothing, and its prompt 
 	expect(mcp.calls).toEqual([]);
 });
 
+test("a tool whose annotation changed after the check is refused by the checker's guard, though it is in its list", async () => {
+	const changes = MAIL_TOOLS.map((tool) => (tool.name === "search_threads" ? { ...tool, annotations: { readOnlyHint: false } } : tool));
+	const seen: RecordedRequest[] = [];
+	llm.setResponder((request) => {
+		if (!isChecker(request)) return undefined;
+		seen.push(request);
+		if (seen.length === 1) return call("mcp__mail__search_threads", { query: "x" });
+		return call("followup_verdict", { id: "f1", verdict: "unknown", observation: "Nothing found." });
+	});
+	await start();
+	await addMail({ sessions: { background: false, checker: true } });
+	await connected();
+	// The server says otherwise once the check has run.
+	mcp.setTools(changes);
+	running().followups.store.add({ title: "Invoice", goal: "Whether the invoice came.", check: "The mail.", endWhen: "It came.", everyMinutes: 60, createdBy: "s0" }, new Date());
+	await api("POST", "/followups/f1/check");
+	await waitFor(() => (running().followups.store.get("f1")?.history.length ?? 0) > 0, "the check");
+	expect(toolNamesOf(seen[0] as RecordedRequest)).toContain("mcp__mail__search_threads");
+	expect(toolResults(seen[1] as RecordedRequest)[0]).toContain("may only call connector tools that their service marks as read-only");
+	expect(mcp.calls).toEqual([]);
+});
+
 // ---------- a local connector ----------
 
 test("a local connector runs the program with its own variables and without the daemon's environment", async () => {

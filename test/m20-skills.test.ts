@@ -115,7 +115,8 @@ test("the API lists, reads and deletes skills; a bundled skill, an unknown one a
 	expect((await api("DELETE", `/skills/${encodeURIComponent("added:pdf-tools")}`)).json).toEqual({ removed: true });
 	expect(existsSync(join(userDir(), "pdf-tools"))).toBe(false);
 	expect(existsSync(join(bundled, "house-style", "SKILL.md"))).toBe(true);
-	await waitFor(() => client.received.some((message) => message.type === "skills"), "a skills event");
+	// At once, not at the next look at the directory (every 30 seconds).
+	await waitFor(() => client.received.some((message) => message.type === "skills"), "a skills event", 3000);
 	client.close();
 	rmSync(outside, { recursive: true, force: true });
 });
