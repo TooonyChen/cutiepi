@@ -1,5 +1,6 @@
 // What a background session keeps word for word when Pi compacts its context: the task's first
-// prompt, the person's direct messages and the requester's messages. Pi's compaction replaces
+// prompt, the person's direct messages, the requester's messages and the answers that hold the
+// person's own words. Pi's compaction replaces
 // everything before a cut point with a summary (measured in docs/pi-facts.md, M14), so these
 // would otherwise survive only as a paraphrase. After a compaction, every request carries them
 // again right after the summary, in one runtime notice built by the bus module.
@@ -19,7 +20,8 @@ const textOf = (content: unknown): string => {
  * the messages before the latest compaction's first kept entry. Undefined when the session was
  * never compacted. The first user message is the task prompt; every later user message is the
  * person's own words (nothing else enters a background session as a plain user message, except
- * the reminder of sessions from before M9); a `peer.message` is the requester's.
+ * the reminder of sessions from before M9); a `peer.message` is the requester's; an answer to a
+ * question of the session's is carried when the runtime attached the person's words to it.
  */
 export function carriedContext(entries: readonly SessionEntry[]): CarriedContext | undefined {
 	let compaction = -1;
@@ -39,6 +41,14 @@ export function carriedContext(entries: readonly SessionEntry[]): CarriedContext
 		const summarised = index < end;
 		if (entry.type === "custom_message") {
 			if (summarised && entry.customType === "peer.message") messages.push({ by: "requester", text: textOf(entry.content) });
+			continue;
+		}
+		// An answer to one of the session's questions that holds the person's own words: the tag is
+		// built by the bus module alone and neutralised in every answer text, so its presence means
+		// the runtime attached the words (M15). Such an answer may be the approval of an outward step.
+		if (entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === "ask") {
+			const answer = textOf(entry.message.content);
+			if (summarised && answer.includes("<person_message>")) messages.push({ by: "answer", text: answer });
 			continue;
 		}
 		if (entry.type !== "message" || entry.message.role !== "user") continue;

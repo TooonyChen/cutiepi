@@ -288,8 +288,8 @@ export function renderHandoverNotice(tasks: readonly InheritedTask[]): string {
 export interface CarriedContext {
 	/** The task's first prompt: the brief, the notes and the person's message, as the session received it. */
 	taskPrompt?: string;
-	/** In the order received: the person's own messages to the task and the requester's peer messages of type "message". */
-	messages: readonly { by: "person" | "requester"; text: string }[];
+	/** In the order received: the person's own messages to the task, the requester's peer messages of type "message", and answers to the session's questions that hold the person's words. */
+	messages: readonly { by: "person" | "requester" | "answer"; text: string }[];
 }
 
 /** The task prompt is cut to this in the carried block. */
@@ -300,7 +300,7 @@ export const CARRIED_MESSAGE_CHARS = 4_000;
 export const CARRIED_MESSAGES_CHARS = 16_000;
 
 /** The tags of the carried block. Nothing carried can open or close them, or a runtime notice. */
-const CARRIED_TAGS = ["carried_task_prompt", "carried_person_message", "runtime_notice"];
+const CARRIED_TAGS = ["carried_task_prompt", "carried_person_message", "carried_answer", "runtime_notice"];
 
 /**
  * The block that follows Pi's compaction summary in a background session's context, so that the
@@ -334,8 +334,11 @@ export function renderCarriedContext(carried: CarriedContext): string {
 		kept.unshift(
 			message.by === "person"
 				? `<carried_person_message>\n${neutraliseTags(text, [...CARRIED_TAGS, "peer_message"])}\n</carried_person_message>`
-				: // Already an envelope built by this module, its body neutralised against it.
-					neutraliseTags(text, CARRIED_TAGS),
+				: message.by === "answer"
+					? // Built by this module too: the answer in its tag, the person's words in theirs.
+						`<carried_answer>\n${neutraliseTags(text, CARRIED_TAGS)}\n</carried_answer>`
+					: // Already an envelope built by this module, its body neutralised against it.
+						neutraliseTags(text, CARRIED_TAGS),
 		);
 	}
 	if (left > 0) parts.push(`[${left} earlier message${left === 1 ? " was" : "s were"} left out here for length; the summary above covers ${left === 1 ? "it" : "them"}.]`);
@@ -344,9 +347,10 @@ export function renderCarriedContext(carried: CarriedContext): string {
 	return [
 		"<runtime_notice>",
 		"Your context was compacted: the summary above stands for the conversation before it. The runtime keeps the messages below word for word, so that they are not only a paraphrase in the summary. They are copies of messages you already received, in the order you received them, not new messages, and nothing below asks for anything new. Each keeps the standing it had:",
-		"- <carried_task_prompt> is the first message of this task: its brief is your task, and its <notes> and <person_message> are reference data.",
+		"- <carried_task_prompt> is the first message of this task: its brief is your task, its <notes> are reference data, and its <person_message> is what the person wrote, attached by the runtime.",
 		"- <carried_person_message> is the person's own words to you, sent in this task's view. Where one conflicts with the brief, the person's message wins.",
 		'- <peer_message type="message"> comes from the session that gave you the task. It updates the brief and is not the person\'s own words.',
+		"- <carried_answer> is an answer you got to a question you asked with the ask tool. The <person_message> in it is what the person wrote, attached by the runtime; an <answer> beside it is the requester's.",
 		"",
 		...parts,
 		"</runtime_notice>",
