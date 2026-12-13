@@ -148,7 +148,7 @@ test("header: a refused tidy says why in Chinese, by the daemon's code", async (
   await app.press("label:更多");
   await app.press("id:menu-tidy");
   await app.waitUntil(() => shown.length >= 2);
-  expect(shown[1]).toEqual({ title: "现在不能整理", message: "还有任务在做或在等你回答，做完再整理。" });
+  expect(shown[1]).toEqual({ title: "现在不能整理", message: "有个任务正在启动，稍等再试。" });
 });
 
 test("sidebar and conversation: a titled trigger by its title, an untitled one by its brief", async () => {
