@@ -279,7 +279,8 @@ test("old daemons: without the checker two rows; without `inherited` a slot is i
   const plain = await open("./fixtures/AppModelsNoInherited.fixture.tsx", wide);
   await plain.waitUntil(() => plain.texts().includes("example-small"));
   // Nothing says what it follows: its values are shown as its own.
-  expect(plain.texts()).not.toContain("默认 · 跟前台对话一样");
+  await plain.waitUntil(() => plain.texts().includes("high"));
+  expect(plain.texts()).not.toContain("high · 跟前台对话一样");
   const asked: string[] = [];
   plain.onDialog((dialog) => {
     asked.push(dialog.title ?? "");
