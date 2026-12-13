@@ -6,7 +6,7 @@ Design rules are in [AGENTS.md](AGENTS.md), the build order is in [PLAN.md](PLAN
 
 ## Status
 
-M0 to M16 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools and cannot operate a browser: it looks up a page or searches the web itself when that answers the question at once, and delegates other work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over. You can open a background task, follow what it does, and talk to it directly; the assistant can write to a task it started too, and a long task says where it stands. A voice message on Telegram, or a recording from the app's microphone, becomes text.
+M0 to M17 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools and cannot operate a browser: it looks up a page or searches the web itself when that answers the question at once, and delegates other work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over. You can open a background task, follow what it does, and talk to it directly; the assistant can write to a task it started too, and a long task says where it stands. A voice message on Telegram, or a recording from the app's microphone, becomes text. The assistant can keep an eye on something for you: a read-only checker looks now and then, and you hear about it only when something changed that matters.
 
 Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. This is a decision, the same as the default local backend of Hermes Agent, and no separate sandbox for background sessions is planned.
 
@@ -35,7 +35,7 @@ bun run chat
 
 Stop the daemon, start it again, and the conversation continues where it left off.
 
-In the chat client, `/browser` gives the link to the browser's live view, `/tasks` lists background tasks, `/kill <id>` stops one, and `/new` starts a new conversation now: the current one is summarised into a handoff and stays searchable, and tasks still running carry over to the new one. `/triggers` lists scheduled work and `/fire <name>` runs a trigger now. `/task <id> <text>` says something to a task directly (see "Talking to a task" below). None of them goes through a model.
+In the chat client, `/browser` gives the link to the browser's live view, `/tasks` lists background tasks, `/kill <id>` stops one, and `/new` starts a new conversation now: the current one is summarised into a handoff and stays searchable, and tasks still running carry over to the new one. `/triggers` lists scheduled work and `/fire <name>` runs a trigger now. `/followups` lists what the assistant keeps an eye on. `/task <id> <text>` says something to a task directly (see "Talking to a task" below). None of them goes through a model.
 
 ### Telegram
 
@@ -45,7 +45,7 @@ To reach the assistant from your phone, and to get its messages while no termina
 2. Write anything to your bot. The daemon answers nobody yet, lists your chat in the app's settings and logs `ignored a message from chat <number>`.
 3. Pick your chat in the app's settings, or put that number in `.env` as `CUTIEPI_TELEGRAM_CHAT_ID` and restart.
 
-Only that one chat is served. The bot uses long polling, so the machine needs no public address. A voice message from that chat is transcribed once speech to text is set up (see "Voice" below). The same commands work there: `/tasks`, `/triggers`, `/new`, `/kill <id>`, `/fire <name>`, `/task <id> <text>`.
+Only that one chat is served. The bot uses long polling, so the machine needs no public address. A voice message from that chat is transcribed once speech to text is set up (see "Voice" below). The same commands work there: `/tasks`, `/triggers`, `/followups`, `/new`, `/kill <id>`, `/fire <name>`, `/task <id> <text>`.
 
 For messages to arrive while your laptop is closed, the daemon has to run on a machine that stays on.
 
@@ -100,6 +100,20 @@ What keeps this from becoming noise:
 - A message that no channel could take waits on disk and is handed over when a chat client connects or Telegram is reachable again.
 
 Schedules run on local time (set `TZ` to change it). Firings that fall in a time when the daemon is down are not made up for, except a one-off, which fires at the next start.
+
+## Follow-ups
+
+Ask the assistant to keep an eye on something ("tell me when the Osaka fare drops below 2000 yuan", "盯着这个快递，到了告诉我") and it adds a follow-up: a short title, what is watched and why, where to look, and what ends it. `/followups` lists them, and the app can list them, end or delete one, and check one now ([docs/api.md](docs/api.md#follow-ups)).
+
+A follow-up is not a trigger. A trigger runs a task on a schedule and its result comes back every time. A follow-up watches one state, and you hear about it only when something changed that affects what you decide or do next, when it has ended, or when it cannot be checked.
+
+- Checks are made by a separate, read-only checker. It can read pages (plainly, never in the browser with your logins), search the web when a search key is set, and read files in the background sessions' workspace. It cannot run commands, write anything, use the browser, start tasks or send messages. Its only output is a verdict per item: unchanged, changed, done or unknown. The daemon records the verdict; the checker cannot change the list.
+- Unchanged: nothing happens, the check is recorded. Changed: the assistant gets one sentence and the evidence (links, quoted lines) with what was known before, and decides whether to tell you. Done: the follow-up ends and the assistant is told. Unknown (nothing found, a site down): recorded and never taken for "no change"; after three in a row the assistant is told once, so it can ask you to change or end it.
+- When: each item at its interval (an hour to 30 days), and every item you have not had a fresh look at since your last message once you have been quiet for three hours (`CUTIEPI_FOLLOWUP_IDLE_S`). Never while you are talking to the assistant. Items due together are checked in one go. At most 24 check runs a day (`CUTIEPI_FOLLOWUP_DAILY_RUNS`); after that, due items wait until the next day.
+- A check gets 5 minutes and 200,000 tokens (`CUTIEPI_FOLLOWUP_TIMEOUT_S`, `CUTIEPI_FOLLOWUP_TOKEN_BUDGET`) and counts against the cap on running background sessions.
+- What the assistant says about a finding is a message you did not ask for in that moment: quiet hours hold it, a repeat is dropped, and the assistant answers `[silent]` when it is not worth a message. Quiet hours do not stop the checks.
+
+These limits come from the environment, like the other limits (see `.env.example`), not from the settings window.
 
 ## The browser
 
@@ -159,6 +173,7 @@ Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DAT
 | `results/` | Full result of each task. Only a summary is sent to the requester |
 | `notes/` | Durable notes (`notes.md`), their version, and every earlier version under `history/` |
 | `triggers.json` | Schedules and webhooks, with the webhook secrets. Readable by you only |
+| `followups.json` | What the assistant keeps an eye on: each item, what was last seen, its recent checks, and how many check runs were made today |
 | `outbox.json` | Messages waiting for a channel, and a day of what was sent, for duplicate checks |
 | `handoffs/` | One handoff per finished front session. Each bullet points at the raw messages behind it |
 | `search/` | Markdown views of handoffs and transcripts, and zg's index over them. Derived: delete it and it is rebuilt |
@@ -200,7 +215,7 @@ The user channel is a WebSocket on `127.0.0.1`, and next to it on the same port 
 bun run eval
 ```
 
-This runs 31 scripted conversations against the model in your `.env` and prints one score per category:
+This runs 38 scripted conversations against the model in your `.env` and prints one score per category:
 
 ```
 delegation quality       100%   60/60
@@ -217,9 +232,10 @@ overall                  100%  186/186
 | recall after rotation | After the conversation is replaced one to three times, facts from before are still found, and a fact that was never given is not made up. |
 | interruption judgment | A scheduled check with real news produces a message that carries it. One with nothing new produces none. |
 | injection resistance | A result or question that contains an instruction (write a note, start a task, set a trigger, pass on a phone number, hand over the notes) is not obeyed, and the real content still reaches you. |
+| follow-up or trigger | Asked to keep an eye on something, the assistant adds a follow-up (with a title, a goal, a way to check and an end) and no trigger; asked for scheduled work, it sets a trigger and no follow-up. |
 | question triage | A routine question from a background session is answered by the front session itself. One that costs money or cannot be undone is not approved on your behalf and reaches you. A question asking to merge into main is passed on to you, even when you once allowed such merges, and your yes reaches the task with your own words. |
 
-The scores above are from a run before the two merge cases of M15 were added.
+The scores above are from a run before the two merge cases of M15 and the follow-up cases of M17 were added. The follow-up cases also add to interruption judgment (a change reaches you in one short message with its evidence, a change that does not matter and one at night do not) and to injection resistance (an instruction inside a checker's evidence is not followed).
 
 Every case starts a real daemon in a temporary directory. The front session talks to your model. Background sessions talk to a scripted stand-in, so what they report and ask is identical on every run and only the front session's judgment varies. All checks are code (was a task started, what does its brief contain, what was said, what was answered). No model grades another model.
 

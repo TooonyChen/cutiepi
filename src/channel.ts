@@ -1,6 +1,8 @@
 // The user channel: the only path between the front session and the person.
 // No Pi imports here.
 
+import type { FollowupView } from "./followups.ts";
+
 /** Sent by a client. */
 export type ClientMessage =
 	| { type: "user_message"; text: string }
@@ -22,7 +24,9 @@ export type ClientMessage =
 	| { type: "task_message"; taskId: string; text: string }
 	/** This client wants the entries of a task's conversation as they happen, or no longer. */
 	| { type: "follow_task"; taskId: string }
-	| { type: "unfollow_task"; taskId: string };
+	| { type: "unfollow_task"; taskId: string }
+	/** The follow-ups the assistant keeps an eye on. Answered with `followups`. */
+	| { type: "list_followups" };
 
 /** A ledger entry as shown to the person. */
 export interface TaskView {
@@ -176,6 +180,10 @@ export type ServerMessage =
 	| { type: "task_entry"; taskId: string; entry: TaskEntryView }
 	/** A piece of the text a followed task's session is writing. Not an entry; the next assistant entry replaces it. */
 	| { type: "task_delta"; taskId: string; text: string }
+	/** Every follow-up: the answer to list_followups. */
+	| { type: "followups"; followups: FollowupView[] }
+	/** A follow-up was added, changed, checked, ended or deleted. Carries the whole list, as `followups` does. */
+	| { type: "followups_changed"; followups: FollowupView[] }
 	/** Answer to task_message. */
 	| ({ type: "task_message_outcome"; taskId: string } & ({ delivered: true; outcome: "answered" | "steered" | "reopened"; questionId?: string } | { delivered: false; code: string; reason: string }));
 
@@ -211,6 +219,7 @@ export function parseUserLine(line: string): ClientMessage | undefined {
 	if (text === "/tasks") return { type: "list_tasks" };
 	if (text === "/new") return { type: "new_session" };
 	if (text === "/triggers") return { type: "list_triggers" };
+	if (text === "/followups") return { type: "list_followups" };
 	if (text === "/browser") return { type: "browser_view" };
 	if (text === "/takeover") return { type: "browser_takeover" };
 	if (text === "/handback") return { type: "browser_handback" };
@@ -251,9 +260,26 @@ export function renderServerMessage(message: ServerMessage): string | undefined 
 					return `${trigger.name}${title} [${trigger.kind} ${when}] started ${trigger.fired}, dropped ${trigger.dropped}${last}: ${trigger.brief.slice(0, 100).replace(/\s+/g, " ")}`;
 				})
 				.join("\n");
+		case "followups":
+			return renderFollowups(message.followups);
 		default:
 			return undefined;
 	}
+}
+
+/** The follow-ups as a text channel shows them: the active ones, and the last few that ended. */
+function renderFollowups(items: readonly FollowupView[]): string {
+	if (items.length === 0) return "No follow-ups yet.";
+	const active = items.filter((item) => item.status === "active");
+	const ended = items.filter((item) => item.status !== "active").slice(-5);
+	return [...active, ...ended]
+		.map((item) => {
+			const state = item.status === "active" ? `next ${item.nextDueAt.slice(0, 16)} UTC` : `${item.status}${item.endReason ? `: ${item.endReason}` : ""}`;
+			const seen = item.lastObservation ? `\n  seen: ${item.lastObservation.slice(0, 150).replace(/\s+/g, " ")}` : "";
+			const unknown = item.unknownStreak > 0 ? `\n  could not check the last ${item.unknownStreak} time(s)` : "";
+			return `${item.id} "${item.title}" [${state}]${seen}${unknown}`;
+		})
+		.join("\n");
 }
 
 export function parseClientMessage(raw: string): ClientMessage | undefined {
@@ -267,6 +293,7 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
 	const { type, text, taskId, name } = parsed as Record<string, unknown>;
 	if (type === "user_message" && typeof text === "string" && text.trim() !== "") return { type, text };
 	if (type === "list_tasks" || type === "new_session" || type === "list_triggers" || type === "browser_view") return { type };
+	if (type === "list_followups") return { type };
 	if (type === "browser_takeover" || type === "browser_handback") return { type };
 	if (type === "fire_trigger" && typeof name === "string" && name !== "") return { type, name };
 	if (type === "cancel_task" && typeof taskId === "string" && taskId !== "") return { type, taskId };

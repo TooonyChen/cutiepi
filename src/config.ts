@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { BrowserConfig } from "./browser.ts";
 import type { Effort } from "./effort.ts";
+import { DEFAULT_FOLLOWUP_LIMITS, type FollowupLimits } from "./followup-runner.ts";
 import { parseQuietHours } from "./outbox.ts";
 import type { VoiceStyle } from "./voice-formats.ts";
 import type { VoiceDraft } from "./voice-settings.ts";
@@ -80,6 +81,8 @@ export interface Config {
 	};
 	/** The web build of the app, served at the daemon's address. Absent when no app is served. */
 	appDir?: string;
+	/** When follow-ups are checked and what a check may spend. Absent: DEFAULT_FOLLOWUP_LIMITS. */
+	followups?: FollowupLimits;
 	limits: {
 		/** Background sessions that may run at the same time. */
 		maxLiveSessions: number;
@@ -239,6 +242,20 @@ function voice(env: Record<string, string | undefined>): Pick<Config, "voice"> {
 	return Object.keys(draft).length > 0 ? { voice: draft } : {};
 }
 
+/** When follow-ups are checked, and the limits of one check. Like the task limits, from the environment only. */
+function followupLimits(env: Record<string, string | undefined>): FollowupLimits {
+	const d = DEFAULT_FOLLOWUP_LIMITS;
+	return {
+		idleMs: integer(env, "CUTIEPI_FOLLOWUP_IDLE_S", d.idleMs / 1000, 60) * 1000,
+		recentMs: integer(env, "CUTIEPI_FOLLOWUP_RECENT_S", d.recentMs / 1000) * 1000,
+		dailyRuns: integer(env, "CUTIEPI_FOLLOWUP_DAILY_RUNS", d.dailyRuns),
+		unknownLimit: integer(env, "CUTIEPI_FOLLOWUP_UNKNOWN_LIMIT", d.unknownLimit, 1),
+		timeoutMs: integer(env, "CUTIEPI_FOLLOWUP_TIMEOUT_S", d.timeoutMs / 1000, 10) * 1000,
+		tokenBudget: integer(env, "CUTIEPI_FOLLOWUP_TOKEN_BUDGET", d.tokenBudget, 1000),
+		checkIntervalMs: integer(env, "CUTIEPI_FOLLOWUP_CHECK_S", d.checkIntervalMs / 1000) * 1000,
+	};
+}
+
 const optional = <K extends string>(key: K, value: string | undefined) => (value ? ({ [key]: value } as Record<K, string>) : {});
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -279,6 +296,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 			...optional("braveApiKey", text(env, "BRAVE_SEARCH_API_KEY")),
 		},
 		...(appDir ? { appDir: resolve(appDir) } : {}),
+		followups: followupLimits(env),
 		rotation: {
 			atTokens: integer(env, "CUTIEPI_ROTATE_AT_TOKENS", Math.round(contextWindow * 0.6)),
 			hardAtTokens: integer(env, "CUTIEPI_ROTATE_HARD_AT_TOKENS", Math.round(contextWindow * 0.85)),

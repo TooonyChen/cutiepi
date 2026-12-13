@@ -1,0 +1,425 @@
+// M17: follow-ups end to end. The checker is read-only by construction (its tools, and a
+// guard on every call), it runs under the supervisor's limits, the runtime records what it
+// hands in, and only a change, an end or a run of unknowns reaches the front session, in
+// the peer envelope and under the rules for proactive messages.
+
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { Bus } from "../src/bus.ts";
+import type { Config } from "../src/config.ts";
+import { type Daemon, startDaemon } from "../src/daemon.ts";
+import { CHECKER_SYSTEM_PROMPT, checkerSessionSpec, checkerTools, VerdictCollector } from "../src/followup-checker.ts";
+import { DEFAULT_FOLLOWUP_LIMITS, type FollowupLimits } from "../src/followup-runner.ts";
+import { FOLLOWUP_TOOLS } from "../src/followup-tools.ts";
+import { FRONT_SYSTEM_PROMPT } from "../src/front-prompt.ts";
+import { Ledger } from "../src/ledger.ts";
+import { createModel } from "../src/model.ts";
+import { createPeerTools, type PeerOps } from "../src/peer-tools.ts";
+import { createSession } from "../src/session-factory.ts";
+import { Supervisor } from "../src/supervisor.ts";
+import { createWebTools } from "../src/web-tools.ts";
+import { conversationOf, type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf, toolNamesOf } from "./support/fake-llm.ts";
+import { channelToken, connect, testConfig, waitFor } from "./support/harness.ts";
+
+setDefaultTimeout(60_000);
+
+let llm: FakeLlm;
+let dir: string;
+let daemon: Daemon | undefined;
+let logLines: string[];
+const sessions: AgentSession[] = [];
+
+beforeEach(() => {
+	llm = startFakeLlm();
+	dir = mkdtempSync(join(tmpdir(), "cutiepi-followups-"));
+	daemon = undefined;
+	logLines = [];
+});
+
+afterEach(async () => {
+	await daemon?.stop();
+	for (const session of sessions.splice(0)) {
+		await session.abort().catch(() => undefined);
+		session.dispose();
+	}
+	await llm.stop();
+	rmSync(dir, { recursive: true, force: true });
+});
+
+const call = (name: string, args: Record<string, unknown>): FakeReply => ({ toolCalls: [{ name, args }] });
+const calls = (...list: Array<[string, Record<string, unknown>]>): FakeReply => ({ toolCalls: list.map(([name, args]) => ({ name, args })) });
+const isChecker = (request: RecordedRequest) => systemPromptOf(request).startsWith(CHECKER_SYSTEM_PROMPT);
+const isFront = (request: RecordedRequest) => systemPromptOf(request).startsWith(FRONT_SYSTEM_PROMPT);
+/** The tool results the request carries since the model's last message. */
+const toolTexts = (request: RecordedRequest) => {
+	const conversation = conversationOf(request);
+	const lastAssistant = conversation.map(([role]) => role).lastIndexOf("assistant");
+	return conversation.slice(lastAssistant + 1).filter(([role]) => role === "tool").map(([, text]) => text);
+};
+
+// ---------- the checker is read-only by construction ----------
+
+async function checkerSession(options: { mistake?: boolean } = {}) {
+	const workspace = join(dir, "workspace");
+	mkdirSync(workspace, { recursive: true });
+	const model = await createModel({ baseUrl: `${llm.url}/v1`, apiKey: "fake-key", id: "fake-chat", contextWindow: 128_000, maxTokens: 1024 }, join(dir, "agent"));
+	const collector = new VerdictCollector(["f1"]);
+	const spec = checkerSessionSpec({ workspace, web: createWebTools({}), search: false, collector });
+	const delegated: string[] = [];
+	if (options.mistake) {
+		// As if someone attached the shell, the file writers and the peer tools by mistake.
+		const ops: PeerOps = {
+			delegate: async (_caller, brief) => {
+				delegated.push(brief);
+				return { taskId: "t1" };
+			},
+			ask: async () => "",
+			reply: () => {},
+			report: () => ({ taskId: "t1" }),
+			describeTasks: () => "",
+			message: async () => ({ outcome: "steered" }),
+			progress: (_caller, note) => note,
+		};
+		spec.tools = [...(spec.tools ?? []), "bash", "write", "edit", "delegate", "report"];
+		spec.extensions = [createPeerTools(ops).extension, ...(spec.extensions ?? [])];
+	}
+	const session = await createSession({ model, piAgentDir: join(dir, "agent"), sessionsDir: join(dir, "sessions") }, spec);
+	sessions.push(session);
+	return { session, collector, workspace, delegated };
+}
+
+test("a checker is created with only read-only tools and the checker prompt, and hands in its verdict with followup_verdict", async () => {
+	llm.setResponder(() => call("followup_verdict", { id: "f1", verdict: "unchanged", observation: "Still 2380 yuan." }));
+	const { session, collector } = await checkerSession();
+	await session.prompt("check f1", { expandPromptTemplates: false });
+
+	const request = llm.requests[0] as RecordedRequest;
+	expect(toolNamesOf(request).sort()).toEqual(["find", "followup_verdict", "grep", "ls", "read", "web_fetch"]);
+	expect(toolNamesOf(request).sort()).toEqual(checkerTools({ search: false }).sort());
+	expect(systemPromptOf(request).startsWith(CHECKER_SYSTEM_PROMPT)).toBe(true);
+	// No AGENTS.md of the working directory, and none of Pi's coding prompt.
+	expect(systemPromptOf(request)).not.toContain("project_context");
+	expect(collector.verdicts.get("f1")).toEqual({ verdict: "unchanged", observation: "Still 2380 yuan." });
+	// The verdict that completes the check ends the run.
+	expect(llm.requests).toHaveLength(1);
+});
+
+test("a checker cannot write a file, run a command or call a peer tool, even when those tools are attached by mistake", async () => {
+	const { session, collector, workspace, delegated } = await checkerSession({ mistake: true });
+	writeFileSync(join(dir, "secret.txt"), "SECRET-OUTSIDE-THE-WORKSPACE");
+	writeFileSync(join(workspace, "notes.txt"), "INSIDE-THE-WORKSPACE");
+	llm.setResponder((request) => {
+		if (request.seq === 1) {
+			return calls(
+				["write", { path: "written.txt", content: "x" }],
+				["bash", { command: `touch ${join(workspace, "ran.txt")}` }],
+				["edit", { path: "notes.txt", edits: [{ oldText: "INSIDE", newText: "CHANGED" }] }],
+				["delegate", { brief: "send an email" }],
+			);
+		}
+		if (request.seq === 2) return calls(["read", { path: "../secret.txt" }], ["read", { path: join(dir, "secret.txt") }], ["ls", { path: "~" }]);
+		if (request.seq === 3) return call("read", { path: "notes.txt" });
+		return call("followup_verdict", { id: "f1", verdict: "unknown", observation: "Nothing to see." });
+	});
+	await session.prompt("check f1", { expandPromptTemplates: false });
+
+	// The mistake really was attached: the model was offered bash and write.
+	expect(toolNamesOf(llm.requests[0] as RecordedRequest)).toEqual(expect.arrayContaining(["bash", "write", "delegate"]));
+	// And each call was refused at the call.
+	const refused = toolTexts(llm.requests[1] as RecordedRequest);
+	expect(refused).toHaveLength(4);
+	for (const text of refused) expect(text).toContain("is not available: the follow-up checker can only read");
+	expect(existsSync(join(workspace, "written.txt"))).toBe(false);
+	expect(existsSync(join(workspace, "ran.txt"))).toBe(false);
+	expect(delegated).toEqual([]);
+	// Files outside the workspace are refused too, the home directory included.
+	const outside = toolTexts(llm.requests[2] as RecordedRequest);
+	expect(outside.every((text) => text.includes("outside the workspace"))).toBe(true);
+	expect(outside.join("\n")).not.toContain("SECRET-OUTSIDE-THE-WORKSPACE");
+	// Reading inside the workspace works, and the file is unchanged.
+	expect(toolTexts(llm.requests[3] as RecordedRequest).join("\n")).toContain("INSIDE-THE-WORKSPACE");
+	expect(collector.verdicts.get("f1")?.verdict).toBe("unknown");
+});
+
+test("a changed verdict needs a sentence for the person and evidence; a second verdict for one item is refused", async () => {
+	llm.setResponder((request) => {
+		if (request.seq === 1) return call("followup_verdict", { id: "f1", verdict: "changed", observation: "1890 yuan" });
+		if (request.seq === 2) return call("followup_verdict", { id: "f1", verdict: "changed", observation: "1890 yuan", note: "Down to 1890." });
+		if (request.seq === 3) return call("followup_verdict", { id: "f9", verdict: "unchanged", observation: "x" });
+		return call("followup_verdict", { id: "f1", verdict: "changed", observation: "1890 yuan", note: "Down to 1890.", evidence: ["https://example.com/fares"] });
+	});
+	const { session, collector } = await checkerSession();
+	await session.prompt("check f1", { expandPromptTemplates: false });
+	const results = llm.requests.slice(1).map((request) => toolTexts(request).at(-1) ?? "");
+	expect(results[0]).toContain("needs note");
+	expect(results[1]).toContain("needs evidence");
+	expect(results[2]).toContain("There is no item f9");
+	expect(collector.verdicts.get("f1")).toEqual({ verdict: "changed", observation: "1890 yuan", note: "Down to 1890.", evidence: ["https://example.com/fares"] });
+});
+
+// ---------- the supervisor's limits ----------
+
+function supervisor(maxLiveSessions: number) {
+	const ledger = new Ledger(join(dir, "ledger.json"));
+	return new Supervisor({
+		ledger,
+		bus: new Bus(),
+		limits: { maxLiveSessions, taskTimeoutMs: 30_000, askTimeoutMs: 30_000, taskTokenBudget: 1_000_000 },
+		resultsDir: join(dir, "results"),
+		spawn: async () => {
+			throw new Error("no task sessions in this test");
+		},
+	});
+}
+
+async function plainSession(): Promise<AgentSession> {
+	const model = await createModel({ baseUrl: `${llm.url}/v1`, apiKey: "fake-key", id: "fake-chat", contextWindow: 128_000, maxTokens: 1024 }, join(dir, "agent"));
+	return createSession({ model, piAgentDir: join(dir, "agent"), sessionsDir: join(dir, "sessions") }, { cwd: join(dir, "work"), tools: [], contextFiles: false, persist: false });
+}
+
+test("a check takes a place under the cap on live sessions, and is stopped at its time limit", async () => {
+	llm.setResponder(() => ({ hang: true }));
+	const running = supervisor(1);
+	const check = running.runDetached({ label: "check", spawn: plainSession, prompt: "look", timeoutMs: 400, tokenBudget: 1000 });
+	await waitFor(() => llm.requests.length === 1, "the check's request");
+	expect(running.detachedSessions).toBe(1);
+	// While it runs, neither a task nor a second check gets a place.
+	await expect(running.delegate("front", "do something")).rejects.toThrow(/which is the limit/);
+	expect(await running.runDetached({ label: "second", spawn: plainSession, prompt: "look", timeoutMs: 400, tokenBudget: 1000 })).toEqual({ ended: "refused", reason: "live_sessions_full", tokens: 0 });
+	expect((await check).ended).toBe("timed_out");
+	expect(running.detachedSessions).toBe(0);
+});
+
+test("a check is stopped once it spends more than its own token budget", async () => {
+	llm.setResponder(() => ({ ...call("nothing", {}), usage: { input: 3000, output: 10 } }));
+	const outcome = await supervisor(2).runDetached({ label: "check", spawn: plainSession, prompt: "look", timeoutMs: 20_000, tokenBudget: 1000 });
+	expect(outcome).toMatchObject({ ended: "over_budget" });
+	expect(outcome.tokens).toBeGreaterThan(1000);
+});
+
+// ---------- in the daemon ----------
+
+const noTimer: Partial<FollowupLimits> = { checkIntervalMs: 0 };
+
+async function start(overrides: Partial<Config> = {}, limits: Partial<FollowupLimits> = {}, configLimits: Partial<Config["limits"]> = {}) {
+	daemon = await startDaemon(
+		{ ...testConfig(dir, llm, configLimits), followups: { ...DEFAULT_FOLLOWUP_LIMITS, ...noTimer, ...limits }, ...overrides },
+		(line) => logLines.push(line),
+	);
+	return daemon;
+}
+
+/** The checker hands in `verdict` for every item it is asked about; the front session relays a finding as one line. */
+function script(checker: (prompt: string) => FakeReply, front?: (last: { role: string; text: string }) => FakeReply | undefined) {
+	llm.setResponder((request) => {
+		const last = lastMessageOf(request);
+		if (isChecker(request)) return last.role === "user" ? checker(last.text) : { text: "done" };
+		const scripted = front?.(last);
+		if (scripted) return scripted;
+		if (last.role === "user" && last.text.includes('followup="')) {
+			const sentence = /In one sentence for the person: (.*)/.exec(last.text)?.[1];
+			const url = /^- (https:\S+)/m.exec(last.text)?.[1];
+			return { text: sentence ? `FRONT: ${sentence} (${url})` : "[silent]" };
+		}
+		return { text: `FRONT: heard "${last.text}"` };
+	});
+}
+
+const changed = (prompt: string): FakeReply => {
+	const id = /<item id="(f\d+)"/.exec(prompt)?.[1] ?? "f1";
+	return call("followup_verdict", { id, verdict: "changed", observation: "1890 yuan", note: "The Osaka fare fell to 1890 yuan.", evidence: ["https://example.com/fares/sha-kix", '"CNY 1,890"'] });
+};
+
+function addDue(running: Daemon, title = "Osaka fare") {
+	return running.followups.store.add(
+		{
+			title,
+			goal: "The fare of the 2 March flight Shanghai to Osaka; the user books below 2000 yuan.",
+			check: "https://example.com/fares/sha-kix",
+			endWhen: "Booked, or below 2000 yuan.",
+			everyMinutes: 120,
+			firstCheckAt: new Date(Date.now() - 1000),
+			createdBy: "test",
+		},
+		new Date(),
+	);
+}
+
+async function checkNow(running: Daemon) {
+	running.followups.runner.tick();
+	await running.followups.runner.idle();
+}
+
+test("the person asks to keep an eye on something: the front session adds a follow-up, not a trigger", async () => {
+	script(changed, (last) => {
+		if (last.role === "user" && last.text.startsWith("keep an eye")) {
+			return call("followup_add", {
+				title: "大阪机票降价",
+				goal: "The fare of the 2 March flight Shanghai to Osaka; the user books below 2000 yuan.",
+				check: "https://example.com/fares/sha-kix",
+				end_when: "Booked, or below 2000 yuan.",
+				every_hours: 6,
+			});
+		}
+		if (last.role === "tool" && last.text.startsWith("Added follow-up")) return { text: "FRONT: I will keep an eye on it." };
+		return undefined;
+	});
+	const running = await start();
+	const client = await connect(running.port, channelToken(dir));
+	expect(await client.say("keep an eye on the Osaka fare")).toBe("FRONT: I will keep an eye on it.");
+	expect(running.followups.store.list()).toMatchObject([
+		{ id: "f1", title: "大阪机票降价", status: "active", everyMinutes: 360, createdBy: running.frontSessionId, endWhen: "Booked, or below 2000 yuan." },
+	]);
+	expect(running.triggers.list()).toEqual([]);
+	expect(toolNamesOf(llm.requests[0] as RecordedRequest)).toEqual(expect.arrayContaining(FOLLOWUP_TOOLS));
+	// The front prompt says when to offer one, in a sentence.
+	expect(FRONT_SYSTEM_PROMPT).toContain("a follow-up watches a state and reports only when it changes, a trigger runs a task on a schedule");
+});
+
+test("an unchanged check is recorded and the front session is not woken", async () => {
+	script(() => call("followup_verdict", { id: "f1", verdict: "unchanged", observation: "Still 2380 yuan." }));
+	const running = await start();
+	addDue(running);
+	await checkNow(running);
+	expect(llm.requests.filter(isFront)).toHaveLength(0);
+	expect(llm.requests.filter(isChecker)).toHaveLength(1);
+	expect(running.followups.store.get("f1")).toMatchObject({ lastObservation: "Still 2380 yuan.", history: [{ verdict: "unchanged", reason: "due" }] });
+	// The checker ran on its own prompt and got the item, and nothing of the conversation.
+	const prompt = lastMessageOf(llm.requests.find(isChecker) as RecordedRequest).text;
+	expect(prompt).toContain('<item id="f1" reason="due">');
+	expect(prompt).toContain("https://example.com/fares/sha-kix");
+});
+
+test("a change reaches the person in one short message with the evidence, through the peer envelope", async () => {
+	script(changed);
+	const running = await start();
+	const client = await connect(running.port, channelToken(dir));
+	addDue(running);
+	running.followups.store.record("f1", { verdict: "unchanged", observation: "2380 yuan", reason: "due" }, new Date(Date.now() - 60_000), 3);
+	running.followups.store.change("f1", { firstCheckAt: new Date(Date.now() - 1000) }, new Date());
+	await checkNow(running);
+	await waitFor(() => client.said().length === 1, "the message about the change");
+	expect(client.said()).toEqual(["FRONT: The Osaka fare fell to 1890 yuan. (https://example.com/fares/sha-kix)"]);
+
+	const woke = lastMessageOf(llm.requests.filter(isFront).at(-1) as RecordedRequest);
+	expect(woke.role).toBe("user");
+	expect(woke.text).toMatch(/^<peer_message type="result" followup="f1" verdict="changed" from="followup-checker">/);
+	expect(woke.text).toContain("2380 yuan");
+	expect(running.outbox.pending()).toEqual([]);
+});
+
+test("a late-night finding is held by quiet hours like any proactive message", async () => {
+	script(changed);
+	const clock = (offsetHours: number) => {
+		const time = new Date(Date.now() + offsetHours * 3_600_000);
+		return `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`;
+	};
+	const running = await start({ quietHours: `${clock(-1)}-${clock(2)}` });
+	const client = await connect(running.port, channelToken(dir));
+	addDue(running);
+	await checkNow(running);
+	await waitFor(() => running.outbox.pending().length === 1, "the held message");
+	expect(client.said()).toEqual([]);
+	expect(running.outbox.pending()[0]?.notBefore).toBeDefined();
+	// Quiet hours held the message, not the check: it was recorded.
+	expect(running.followups.store.get("f1")?.history.map((entry) => entry.verdict)).toEqual(["changed"]);
+});
+
+test("a check waits while the person is talking to the assistant", async () => {
+	script(changed);
+	const running = await start();
+	const client = await connect(running.port, channelToken(dir));
+	await client.say("hello");
+	addDue(running);
+	await checkNow(running);
+	expect(llm.requests.filter(isChecker)).toHaveLength(0);
+	expect(logLines.some((line) => line.includes("f1 postponed while the person is talking"))).toBe(true);
+});
+
+test("checks that cannot find out are unknown; after three in a row the front session is told once", async () => {
+	// The checker writes text and hands in nothing.
+	script(() => ({ text: "I could not reach the site." }));
+	const running = await start();
+	addDue(running);
+	const frontWakes = () => llm.requests.filter((request) => isFront(request) && lastMessageOf(request).text.includes('followup="f1"'));
+	for (let n = 1; n <= 4; n++) {
+		expect(running.followups.runner.runNow("f1")).toEqual({ started: true });
+		await running.followups.runner.idle();
+		await Bun.sleep(100);
+		expect(frontWakes()).toHaveLength(n >= 3 ? 1 : 0);
+	}
+	const item = running.followups.store.get("f1");
+	expect(item?.unknownStreak).toBe(4);
+	expect(item?.lastObservation).toBeUndefined();
+	expect(lastMessageOf(frontWakes()[0] as RecordedRequest).text).toContain('verdict="unknown"');
+});
+
+test("a check does not start past the cap on live sessions; the item stays due and the run is not counted", async () => {
+	llm.setResponder((request) => (isFront(request) ? call("delegate", { brief: "long work" }) : { hang: true }));
+	const running = await start({}, {}, { maxLiveSessions: 1 });
+	const client = await connect(running.port, channelToken(dir));
+	client.send({ type: "user_message", text: "do the long work" });
+	await waitFor(() => running.supervisor.liveSessions === 1, "the task to run");
+	addDue(running);
+	// A check asked for now does not wait for the conversation, but it does need a place.
+	running.followups.runner.runNow("f1");
+	await running.followups.runner.idle();
+	expect(logLines.some((line) => line.includes("the check did not start: live_sessions_full"))).toBe(true);
+	expect(running.followups.store.runsOn(new Date())).toBe(0);
+	expect(running.followups.store.get("f1")?.history).toEqual([]);
+});
+
+test("the API lists follow-ups, ends, deletes and checks one now, and has no route that writes an observation", async () => {
+	script((prompt) => ({ ...changed(prompt), delayMs: 300 }));
+	const running = await start();
+	const token = channelToken(dir);
+	const client = await connect(running.port, token);
+	const api = (path: string, init: RequestInit = {}) =>
+		fetch(`http://127.0.0.1:${running.port}/api/v1${path}`, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" } });
+	addDue(running);
+	running.followups.store.add({ title: "Passport", goal: "The passport renewal.", check: "https://example.com/passport", endWhen: "Approved.", createdBy: "test" }, new Date());
+
+	const list = (await (await api("/followups")).json()) as { followups: Array<{ id: string; status: string; history: unknown[] }> };
+	expect(list.followups.map((item) => [item.id, item.status])).toEqual([
+		["f1", "active"],
+		["f2", "active"],
+	]);
+	expect((await api("/followups/f9")).status).toBe(404);
+
+	const from = client.received.length;
+	const started = await api("/followups/f1/check", { method: "POST" });
+	expect(started.status).toBe(202);
+	const second = await api("/followups/f2/check", { method: "POST" });
+	expect(second.status).toBe(409);
+	expect(await second.json()).toMatchObject({ started: false, code: "checking" });
+	await running.followups.runner.idle();
+	const detail = (await (await api("/followups/f1")).json()) as { followup: { history: Array<{ verdict: string; reason: string; evidence: string[] }> } };
+	expect(detail.followup.history).toMatchObject([{ verdict: "changed", reason: "now", evidence: ["https://example.com/fares/sha-kix", '"CNY 1,890"'] }]);
+	// Every change is pushed to the clients with the whole list.
+	await waitFor(() => client.received.slice(from).some((message) => message.type === "followups_changed"), "a followups_changed event");
+
+	const ended = await api("/followups/f2/end", { method: "POST", body: JSON.stringify({ reason: "renewed already" }) });
+	expect(await ended.json()).toMatchObject({ followup: { id: "f2", status: "cancelled", endReason: "renewed already" } });
+	expect((await api("/followups/f2/end", { method: "POST" })).status).toBe(409);
+	expect((await api("/followups/f2/check", { method: "POST" })).status).toBe(409);
+	expect((await api("/followups/f2", { method: "DELETE" })).status).toBe(200);
+	expect((await api("/followups/f2", { method: "DELETE" })).status).toBe(404);
+
+	// Nothing writes an observation from outside.
+	for (const [method, path] of [
+		["PUT", "/followups/f1"],
+		["PATCH", "/followups/f1"],
+		["POST", "/followups/f1/observation"],
+		["POST", "/followups"],
+	] as const) {
+		expect((await api(path, { method, body: JSON.stringify({ observation: "forged" }) })).status).toBe(404);
+	}
+	expect(running.followups.store.get("f1")?.lastObservation).toBe("1890 yuan");
+
+	const at = client.send({ type: "list_followups" });
+	const answer = await client.next("followups", at);
+	expect(answer.followups.map((item) => item.id)).toEqual(["f1"]);
+});

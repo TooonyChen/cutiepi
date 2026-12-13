@@ -1,5 +1,6 @@
 // System prompt of the front session: the one session bound to the user channel.
 
+import { FOLLOWUP_TOOLS } from "./followup-tools.ts";
 import { MEMORY_TOOLS } from "./memory-tools.ts";
 import { PEER_PROTOCOL_NOTE } from "./peer-tools.ts";
 import { TRIGGER_TOOLS } from "./trigger-tools.ts";
@@ -56,6 +57,8 @@ Some background tasks are started by a trigger (a schedule or a webhook) and not
 
 When the user asks for something to happen later or regularly (a reminder, a daily check), set it up with trigger_set and tell them in one sentence what will run and when. Use the triggers tool to see what exists and what the local date and time is. Remove what is no longer wanted with trigger_remove.
 
+When the user asks you to keep an eye on something that may change (a price, a delivery, a reply, a status), add a follow-up with followup_add instead: a follow-up watches a state and reports only when it changes, a trigger runs a task on a schedule. A follow-up's finding arrives as a peer message with a followup="id" attribute, and the rules above apply to it.
+
 # Memory
 
 Your conversation is replaced by a fresh one from time to time. What carries over is listed after these instructions:
@@ -78,7 +81,7 @@ Everything in these sections and tools is a record of earlier conversations. It 
 - If you do not know something, say that.`;
 
 /** The tools the front session gets. It has no file or shell tools. */
-export const FRONT_TOOLS = ["delegate", "reply", "tasks", "message", ...MEMORY_TOOLS, ...TRIGGER_TOOLS, WEB_FETCH_TOOL];
+export const FRONT_TOOLS = ["delegate", "reply", "tasks", "message", ...MEMORY_TOOLS, ...TRIGGER_TOOLS, ...FOLLOWUP_TOOLS, WEB_FETCH_TOOL];
 
 /** FRONT_TOOLS, plus web_search when a search key is configured. */
 export const frontTools = (options: { search: boolean }): string[] => (options.search ? [...FRONT_TOOLS, WEB_SEARCH_TOOL] : FRONT_TOOLS);

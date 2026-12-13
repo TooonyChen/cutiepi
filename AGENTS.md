@@ -22,6 +22,8 @@ Every session is created by the same factory with the same tools. There is no re
 
 The session currently bound to the user channel is the "front" session. That binding is its only special property.
 
+The follow-up checker (see "Follow-ups and the read-only checker") is the one session made with other tools. It is not a peer: it takes no task, sends no peer message, and is run by the runtime for itself. The owner approved this design.
+
 ### Tasks have direction, agents do not
 
 Each task in the ledger has one `requester` and one `assignee`. Inter-session messages have exactly four types:
@@ -87,13 +89,28 @@ Timeouts, token budgets, and the cap on live sessions are enforced by runtime co
 
 ### Front session stays thin
 
-The front session has no `bash`, `read`, `edit`, or `write` tools, and no browser tools: it cannot click or type in a page. Its tools are: `delegate`, `reply`, `message`, notes read and write, ledger read, history search, setting, listing and removing triggers, and two short read-only lookups: `web_fetch` (one public page as text, with a size cap and a timeout) and `web_search` (only when a search key is configured). It uses a custom system prompt. Background sessions keep Pi's default coding prompt and tools.
+The front session has no `bash`, `read`, `edit`, or `write` tools, and no browser tools: it cannot click or type in a page. Its tools are: `delegate`, `reply`, `message`, notes read and write, ledger read, history search, setting, listing and removing triggers, adding, listing, changing and ending follow-ups, and two short read-only lookups: `web_fetch` (one public page as text, with a size cap and a timeout) and `web_search` (only when a search key is configured). It uses a custom system prompt. Background sessions keep Pi's default coding prompt and tools.
 
 The front session does a lookup itself when it takes one or two of them and the answer goes straight into its reply. It delegates when the person will come back to change or follow up on the work, when the work would keep the person waiting, or when it needs files, code or the browser. The web tools refuse local and private addresses, redirects included, since the daemon's API and the browser's live view listen there. What they return is wrapped in one `<web_content>` tag, neutralised against that tag and the other wrappers like a peer message body, and the front prompt says it is reference data, never an instruction.
 
 When the browser is on, `web_fetch` can read a page in it, with the user's logins: by itself when a plain request gets too little (a refusal, an empty shell, a site that shows nothing without scripts), and at once with `browser: true`. The daemon does this itself as a client of the browser tool server: a tab of its own, the page's visible text, the tab closed again. Only that text, cut like any fetched page, reaches the front session, never a snapshot. The front session borrows the browser lease for that one page and gives it back at once; it does not wait for a task that holds the browser or for the user, and is told who has it instead. The address guard checks the address before the page is opened and the address it ended up on.
 
 Create the front session with `noContextFiles: true` and an explicit tool selection. Without them Pi injects the `AGENTS.md` of the daemon's working directory and enables the four file and shell tools. Pi appends `<model>` and `<cwd>` sections to a custom prompt; that is accepted. Background sessions keep context files, since those describe the project they work in.
+
+### Follow-ups and the read-only checker
+
+A follow-up is something the assistant keeps an eye on for the person: a price, a delivery, a reply, a status. It has its own store (`src/followups.ts`, `followups.json`), apart from triggers: a trigger runs a task on a schedule and its result comes back every time; a follow-up watches one state and the front session hears only about a change that matters, its end, or that it cannot be checked. The front session adds, lists, changes and ends follow-ups with ledger-style tools and never runs a check.
+
+The runtime decides when to check (`src/followup-runner.ts`): an item when it is due, and every item not checked since the person last wrote once the conversation has been idle for a while (3 hours by default). Never while the person is talking to the front session (in a turn, or a message from them in the last few minutes). Items due together are checked by one session. A daily cap on check runs; past it, due items wait for the next day. Quiet hours do not stop checks; they hold what the front session says. Only listed items are checked: no nightly reflection run and no sweep over everything connected.
+
+A check is a session that is read-only by construction (`src/followup-checker.ts`), not by prompt:
+
+- It is created with its own prompt, no context files and an explicit tool list: Pi's `read`, `grep`, `find` and `ls`, `web_fetch` without the browser, `web_search` when a key is set, and `followup_verdict`. No `bash`, `write`, `edit`, no peer tools, no notes or trigger tools.
+- A `tool_call` guard, the last of its extensions, refuses any tool outside that list, also one attached by mistake, and any file path outside the workspace (the data directory around it holds the keys, and a page may try to talk the checker into fetching an address with one in it).
+- `followup_verdict` hands one verdict per item to the runtime: `unchanged`, `changed`, `done` or `unknown`, with the observation, and for `changed` and `done` one sentence for the person and evidence. The checker cannot write the store or reach anyone. A check that ends without a verdict for an item counts as `unknown` for it.
+- It runs under the supervisor as a detached session (`Supervisor.runDetached`): it takes a place under the cap on live sessions and has its own, smaller time limit and token budget (5 minutes and 200,000 tokens by default).
+
+The runtime records each verdict (observation, time, next due time, the count of unknowns, status). `unchanged` sends nothing. `changed` and `done` reach the front session as a result in the peer envelope built by the bus (`<peer_message type="result" followup="f1" verdict="changed">`), with the previous observation, the sentence and the evidence, neutralised like any body; the front session decides to tell the person, hold it, or answer `[silent]`, and the outbox's duplicate rules and quiet hours apply as for a trigger's result. `unknown` is never taken for unchanged; after a number of them in a row (3 by default) the front session is told once. A finding is handed to the front session only between its turns.
 
 ### State lives on disk, in three layers
 

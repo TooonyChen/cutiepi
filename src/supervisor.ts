@@ -29,6 +29,13 @@ export interface Limits {
 	taskTokenBudget: number;
 }
 
+/** How a detached session ended. `refused`: it never started, for `reason`. */
+export type DetachedOutcome =
+	| { ended: "finished"; tokens: number }
+	| { ended: "timed_out" | "over_budget"; tokens: number }
+	| { ended: "failed"; error: string; tokens: number }
+	| { ended: "refused"; reason: "live_sessions_full" | "shutting_down"; tokens: number };
+
 export interface PeerSession {
 	session: AgentSession;
 	sendMessage: SendPeerMessage;
@@ -137,6 +144,82 @@ export class Supervisor implements PeerOps {
 		return this.workers.size;
 	}
 
+	/** Background sessions that run or are being created, task sessions and detached ones alike: what the cap counts. */
+	private occupied(): number {
+		return this.workers.size + this.starting + this.detached.size;
+	}
+
+	// ---------- sessions the runtime runs for itself ----------
+
+	/** Detached sessions running now: follow-up checks. They have no task and count against the cap. */
+	private readonly detached = new Set<AgentSession>();
+
+	/** How many detached sessions run now. */
+	get detachedSessions(): number {
+		return this.detached.size;
+	}
+
+	/**
+	 * Runs one session outside the ledger, for the runtime's own purposes: a follow-up check. It
+	 * takes a place under the cap on live sessions like any background session, and has its own
+	 * time limit and token budget; the session is stopped when it passes either. It has no
+	 * requester and sends nothing on the bus: the caller reads what it handed in.
+	 */
+	async runDetached(spec: { label: string; spawn: () => Promise<AgentSession>; prompt: string; timeoutMs: number; tokenBudget: number }): Promise<DetachedOutcome> {
+		if (this.stopped) return { ended: "refused", reason: "shutting_down", tokens: 0 };
+		if (this.occupied() >= this.deps.limits.maxLiveSessions) return { ended: "refused", reason: "live_sessions_full", tokens: 0 };
+		// The place is taken before the first await, as in delegate.
+		this.starting++;
+		let session: AgentSession;
+		try {
+			session = await spec.spawn();
+		} catch (error) {
+			return { ended: "failed", error: `the session could not be created: ${errorText(error)}`, tokens: 0 };
+		} finally {
+			this.starting--;
+		}
+		if (this.stopped) {
+			session.dispose();
+			return { ended: "refused", reason: "shutting_down", tokens: 0 };
+		}
+		this.detached.add(session);
+		let tokens = 0;
+		let stoppedFor: "timed_out" | "over_budget" | undefined;
+		const stop = (why: "timed_out" | "over_budget") => {
+			if (stoppedFor) return;
+			stoppedFor = why;
+			this.deps.log?.(`${spec.label}: stopped, ${why === "timed_out" ? `it ran past ${Math.round(spec.timeoutMs / 1000)} seconds` : `it spent ${tokens} tokens, past its budget of ${spec.tokenBudget}`}`);
+			session.abort().catch(() => undefined);
+		};
+		const unsubscribe = session.subscribe((event) => {
+			if (event.type !== "message_end" || event.message.role !== "assistant") return;
+			const usage = event.message.usage;
+			tokens += usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0) + usage.output;
+			if (tokens > spec.tokenBudget) stop("over_budget");
+		});
+		const timer = setTimeout(() => stop("timed_out"), spec.timeoutMs);
+		this.stopDetached.set(session, () => session.abort().catch(() => undefined));
+		try {
+			await session.prompt(spec.prompt, { expandPromptTemplates: false });
+			if (stoppedFor) return { ended: stoppedFor, tokens };
+			if (this.stopped) return { ended: "refused", reason: "shutting_down", tokens };
+			const last = session.messages[session.messages.length - 1];
+			if (last?.role === "assistant" && last.stopReason === "error") return { ended: "failed", error: `the model request failed: ${last.errorMessage ?? "unknown error"}`, tokens };
+			return { ended: "finished", tokens };
+		} catch (error) {
+			return stoppedFor ? { ended: stoppedFor, tokens } : { ended: "failed", error: errorText(error), tokens };
+		} finally {
+			clearTimeout(timer);
+			unsubscribe();
+			this.stopDetached.delete(session);
+			this.detached.delete(session);
+			session.dispose();
+		}
+	}
+
+	/** How to stop each detached session at shutdown. */
+	private readonly stopDetached = new Map<AgentSession, () => void>();
+
 	// ---------- operations behind the peer tools ----------
 
 	/** `origin` names the trigger that started the task, when it was not the caller's own idea. */
@@ -144,7 +227,7 @@ export class Supervisor implements PeerOps {
 		const { ledger, bus, limits } = this.deps;
 		if (this.stopped) throw new Error("The assistant is shutting down. No new tasks can be started.");
 		if (!brief.trim()) throw new Error("The brief is empty.");
-		const live = this.workers.size + this.starting;
+		const live = this.occupied();
 		if (live >= limits.maxLiveSessions) {
 			throw new Error(
 				`${live} background sessions are already running, which is the limit. Wait for one to finish, then delegate again.`,
@@ -426,7 +509,7 @@ export class Supervisor implements PeerOps {
 		const task = ledger.get(taskId) as Task;
 		if (this.stopped) return Promise.resolve({ refused: "shutting_down" });
 		if (!task.transcript || !existsSync(task.transcript)) return Promise.resolve({ refused: "transcript_missing" });
-		if (this.workers.size + this.starting >= limits.maxLiveSessions) return Promise.resolve({ refused: "live_sessions_full" });
+		if (this.occupied() >= limits.maxLiveSessions) return Promise.resolve({ refused: "live_sessions_full" });
 
 		// The slot is taken before the first await, as in delegate.
 		this.starting++;
@@ -536,6 +619,7 @@ export class Supervisor implements PeerOps {
 		for (const question of [...this.pending.values()]) {
 			question.settle({ error: new Error("The assistant is shutting down.") });
 		}
+		for (const stop of this.stopDetached.values()) stop();
 		await Promise.all([...this.workers.values()].map((worker) => this.retire(worker, true)));
 	}
 

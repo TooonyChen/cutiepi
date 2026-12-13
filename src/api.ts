@@ -13,6 +13,7 @@ import { TALK_REFUSAL_REASONS, type TalkResult } from "./task-talk.ts";
 import { TriggerError, type TriggerInput } from "./triggers.ts";
 import { mountSettingsRoutes, type SettingsApiDeps } from "./settings-api.ts";
 import { mountVoiceRoutes, VOICE_TRANSCRIPTIONS_PATH, type VoiceApiDeps } from "./voice-api.ts";
+import { type FollowupApiDeps, mountFollowupRoutes } from "./followup-api.ts";
 
 export const API_VERSION = 1;
 const WEBHOOK_MAX_BYTES = 256 * 1024;
@@ -84,6 +85,8 @@ export interface ApiDeps {
 	settings?: SettingsApiDeps;
 	/** Speech to text. Absent: no voice routes. */
 	voice?: VoiceApiDeps;
+	/** The follow-ups: list, end, delete, check now. Absent: no follow-up routes. */
+	followups?: FollowupApiDeps;
 }
 
 /** A page in a browser names itself in Origin. Other programs send none. */
@@ -294,6 +297,7 @@ export function createApi(deps: ApiDeps): Hono {
 
 	if (deps.settings) mountSettingsRoutes(api, deps.settings);
 	if (deps.voice) mountVoiceRoutes(api, deps.voice);
+	if (deps.followups) mountFollowupRoutes(api, deps.followups);
 
 	guarded.route("/api/v1", api);
 	// A plain request to the root reaches the address the WebSocket lives at.

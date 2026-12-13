@@ -53,6 +53,10 @@ import { VoiceService } from "./voice.ts";
 import { findTranscriptFile, loadTranscript, recentTurns, sessionEntryCount } from "./transcript.ts";
 import { createTriggerTools } from "./trigger-tools.ts";
 import { createWebTools, type WebToolsOptions } from "./web-tools.ts";
+import { DEFAULT_FOLLOWUP_LIMITS } from "./followup-runner.ts";
+import { type Followups, startFollowups } from "./followup-service.ts";
+import { createFollowupTools } from "./followup-tools.ts";
+import { followupView } from "./followups.ts";
 import { describeVerdict, type GuardVerdict, RETRY_NOTICE, silenceVerdict, turnVerdict } from "./turn-guard.ts";
 import { type Trigger, TriggerRunner, TriggerStore } from "./triggers.ts";
 import { ensureChannelToken, startWsChannel } from "./ws-channel.ts";
@@ -70,6 +74,8 @@ export interface Daemon {
 	readonly handoffs: HandoffStore;
 	readonly index: HistoryIndex;
 	readonly triggers: TriggerRunner;
+	/** What the assistant keeps an eye on, and the runner that checks it. */
+	readonly followups: Followups;
 	readonly outbox: Outbox;
 	readonly timeline: Timeline;
 	/** Present when background sessions have a browser. */
@@ -389,6 +395,28 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	};
 	const redact = redactor(daemonSecrets);
 
+	// ---------- follow-ups ----------
+
+	/** When the person last wrote in the main conversation. Follow-up checks wait while they talk. */
+	const lastUserEntry = [...timeline.page({ limit: 500 }).entries].reverse().find((entry) => entry.role === "user");
+	let lastPersonAt: Date | undefined = lastUserEntry ? new Date(lastUserEntry.at) : undefined;
+	const followups: Followups = startFollowups({
+		dataDir: config.dataDir,
+		workspaceDir: config.workspaceDir,
+		limits: config.followups ?? DEFAULT_FOLLOWUP_LIMITS,
+		supervisor,
+		bus,
+		sessionDeps: () => sessionDeps("background"),
+		// The checker reads pages plainly, never in the browser with the person's logins.
+		web: { ...(config.web ? { maxChars: config.web.fetchMaxChars, braveApiKey: config.web.braveApiKey } : {}), ...options.web },
+		calls: modelLog,
+		requestLog,
+		front: () => ({ sessionId: front.session.sessionId, busy: front.session.isStreaming || rotating }),
+		lastPersonAt: () => lastPersonAt,
+		ready: () => models.ready,
+		log,
+	});
+
 	/** A task's whole conversation as the person reads it. Undefined when there is no such task. */
 	function readTaskConversation(taskId: string): TaskEntryView[] | undefined {
 		const task = ledger.get(taskId);
@@ -447,6 +475,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				peer.extension,
 				createMemoryTools({ notes, index, sessionsDir: paths.sessionsDir, seededFromSession: latest?.session, log }),
 				createTriggerTools(() => triggers),
+				createFollowupTools(() => followups.store),
 				createWebTools({
 					...(config.web ? { maxChars: config.web.fetchMaxChars, braveApiKey: config.web.braveApiKey } : {}),
 					...(frontBrowserRead ? { browserRead: frontBrowserRead } : {}),
@@ -521,6 +550,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				setTimeout(syncFrontModel, 0);
 				// At the hard ceiling the conversation is replaced as soon as the turn has ended.
 				setTimeout(checkRotation, 0);
+				// A follow-up finding that waited for the turn to end is handed over now.
+				setTimeout(() => followups.runner.flush(), 0);
 				// A turn the guard stopped may be started again. What started it still holds then.
 				if (guarding) return;
 				retriedAfterSilence = false;
@@ -660,6 +691,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	/** Records what the user wrote, shows it to every open client, and hands it to the front session. */
 	const receiveUserMessage = (text: string, respond: (message: ServerMessage) => void): MessageView => {
 		const entry = timeline.append({ role: "user", text });
+		lastPersonAt = new Date(entry.at);
 		channel?.send({ type: "user_message", text, id: entry.id, at: entry.at });
 		// Without a model there is nobody to answer. Say so once, plainly, and keep nothing waiting.
 		if (!models.ready) tell({ type: "error", message: NO_MODEL_ANSWER });
@@ -704,6 +736,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				break;
 			case "list_triggers":
 				respond({ type: "triggers", triggers: triggerViews() });
+				break;
+			case "list_followups":
+				respond({ type: "followups", followups: followups.store.list().map(followupView) });
 				break;
 			case "browser_view": {
 				const link = browser?.viewLink();
@@ -863,6 +898,19 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			const outcome = await tryRotate("requested by the user");
 			return "handoff" in outcome ? { title: outcome.handoff.title } : outcome;
 		},
+		followups: {
+			list: () => followups.store.list().map(followupView),
+			get: (id) => {
+				const item = followups.store.get(id);
+				return item ? followupView(item) : undefined;
+			},
+			end: (id, reason) => {
+				const ended = followups.store.end(id, "cancelled", reason, new Date());
+				return ended ? followupView(ended) : undefined;
+			},
+			remove: (id) => followups.store.remove(id),
+			runNow: (id) => followups.runner.runNow(id),
+		},
 		settings: { view: () => settings.view(), update: (body) => settings.update(body), testModel: (body) => settings.testModel(body), listModels: (body) => settings.listModels(body) },
 		voice: { transcribe: (audio, contentType) => voice.transcribe(audio, contentType, "app"), test: (body) => voice.test(body) },
 	});
@@ -883,6 +931,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		userChannel.send({ type: "task", task: taskView(task) });
 		feed.changed(task.id);
 	});
+	followups.store.onChange(() => userChannel.send({ type: "followups_changed", followups: followups.store.list().map(followupView) }));
 	browserLease.onChange(() => {
 		const view = browserView(false);
 		userChannel.send({ type: "browser", control: view.control, ...(view.task ? { task: view.task } : {}) });
@@ -960,9 +1009,12 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	// What reaches the front session decides how its next words are sent.
 	bus.observe((message) => {
 		// A task that has ended no longer needs the browser.
-		if (message.type === "result") browserLease.release(message.taskId);
+		if (message.type === "result" && "taskId" in message) browserLease.release(message.taskId);
 		if (message.to !== front.session.sessionId || message.type === "task") return;
-		if (message.type === "result" && message.trigger) {
+		if (message.type === "result" && "followup" in message) {
+			// A follow-up finding nobody asked for in this moment: the rules for proactive messages apply.
+			run.keys.set(`followup-${message.followup.id}`, followups.duplicateWindowMs(message.followup.id));
+		} else if (message.type === "result" && message.trigger) {
 			const minIntervalS = triggers.list().find((trigger) => trigger.name === message.trigger)?.minIntervalS ?? 0;
 			// Half the trigger's own spacing: enough to catch a second message about one
 			// firing, never enough to swallow the message about the next one.
@@ -1171,6 +1223,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		});
 	}
 	const rotationTimer = config.rotation.checkIntervalMs > 0 ? setInterval(checkRotation, config.rotation.checkIntervalMs) : undefined;
+	// Everything a check asks about exists from here on.
+	followups.runner.start();
 
 	return {
 		port: userChannel.port,
@@ -1189,6 +1243,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		handoffs,
 		index,
 		triggers,
+		followups,
 		outbox,
 		timeline,
 		browser,
@@ -1199,6 +1254,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			clearInterval(guardTimer);
 			feed.stop();
 			triggers.stop();
+			followups.runner.stop();
 			await telegramLink.stop();
 			await index.idle();
 			front.unbindFromChannel();

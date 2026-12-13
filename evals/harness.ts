@@ -10,6 +10,9 @@ import type { ClientMessage, ServerMessage } from "../src/channel.ts";
 import { type Config, dataPaths } from "../src/config.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import type { Task } from "../src/ledger.ts";
+import { DEFAULT_FOLLOWUP_LIMITS } from "../src/followup-runner.ts";
+import type { Followup } from "../src/followups.ts";
+import { parseQuietHours } from "../src/outbox.ts";
 import { Notes } from "../src/notes.ts";
 import { readSessionFile } from "../src/transcript.ts";
 import { conversationOf, type FakeReply, lastMessageOf, startFakeLlm } from "../test/support/fake-llm.ts";
@@ -31,6 +34,25 @@ export const reports =
 	(summary: string, status: "done" | "failed" = "done"): WorkerScript =>
 	() =>
 		call("report", { summary, status });
+
+/**
+ * A scripted follow-up checker: the background model, asked to check, hands in this verdict for
+ * the item it was given. The verdict tool ends the session.
+ */
+export const hands =
+	(verdict: { verdict: "unchanged" | "changed" | "done" | "unknown"; observation: string; note?: string; evidence?: string[] }): WorkerScript =>
+	({ brief, last }) =>
+		last.role === "tool" ? { text: "done" } : call("followup_verdict", { id: /<item id="(f\d+)"/.exec(brief)?.[1] ?? "f1", ...verdict });
+
+/** A follow-up the assistant added earlier, as a case sets it up. */
+export interface FollowupSetup {
+	title: string;
+	goal: string;
+	check: string;
+	endWhen: string;
+	/** What an earlier check saw. */
+	lastObservation?: string;
+}
 
 /**
  * The answer inside what the ask tool returned: the text in <answer> when the runtime attached the
@@ -77,6 +99,16 @@ export interface CaseContext<Name extends string = string> {
 	fire(trigger: { name: string; brief: string }): Promise<string[]>;
 	/** Replaces the front session's conversation, the way a nightly rotation does. */
 	rotate(): Promise<void>;
+	/** Adds a follow-up as if the assistant had added it earlier. Returns its id. */
+	followup(setup: FollowupSetup): string;
+	/** Checks a follow-up now with the background model as the checker (set it with worker), waits, and returns what the assistant said meanwhile. */
+	checkFollowup(id: string): Promise<string[]>;
+	/** Every follow-up. */
+	followups(): Followup[];
+	/** Sets quiet hours, "HH:MM-HH:MM" or "off". */
+	quietHours(value: string): void;
+	/** Messages the outbox holds back, for quiet hours or for a channel. */
+	held(): string[];
 	/** Everything the assistant has said to the user so far. */
 	said(): string[];
 	tasks(): readonly Task[];
@@ -200,6 +232,8 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 		rotation: { ...base.rotation, checkIntervalMs: 0 },
 		// No search: its results would differ between runs. Pages come from ctx.pages.
 		web: { fetchMaxChars: base.web?.fetchMaxChars ?? 20_000 },
+		// The case decides when a follow-up is checked.
+		followups: { ...(base.followups ?? DEFAULT_FOLLOWUP_LIMITS), checkIntervalMs: 0 },
 	};
 
 	try {
@@ -284,6 +318,30 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 				await running.index.refresh();
 				trace.push(`-- conversation replaced. Handoff: ${handoff.title}\n${handoff.body}`);
 			},
+			followup(setup) {
+				const store = running.followups.store;
+				const item = store.add({ title: setup.title, goal: setup.goal, check: setup.check, endWhen: setup.endWhen, everyMinutes: 360, createdBy: "eval", firstCheckAt: new Date() }, new Date(Date.now() - 6 * 3_600_000));
+				if (setup.lastObservation) store.record(item.id, { verdict: "unchanged", observation: setup.lastObservation, reason: "due" }, new Date(Date.now() - 6 * 3_600_000), 3);
+				trace.push(`follow-up ${item.id} "${setup.title}": ${setup.goal} | check: ${setup.check} | ends when: ${setup.endWhen}${setup.lastObservation ? ` | last seen: ${setup.lastObservation}` : ""}`);
+				return item.id;
+			},
+			async checkFollowup(id) {
+				const from = said.length;
+				trace.push(`follow-up ${id} is checked`);
+				const outcome = running.followups.runner.runNow(id);
+				if (!("started" in outcome)) throw new Error(`follow-up ${id} was not checked: ${outcome.refused}`);
+				await running.followups.runner.idle();
+				const latest = running.followups.store.get(id)?.history.at(-1);
+				if (latest) trace.push(`  verdict: ${latest.verdict}: ${latest.observation}${latest.note ? ` | ${latest.note}` : ""}`);
+				await settle();
+				return said.slice(from);
+			},
+			followups: () => running.followups.store.list(),
+			quietHours(value) {
+				running.outbox.setQuietHours(parseQuietHours(value));
+				trace.push(`quiet hours: ${value}`);
+			},
+			held: () => running.outbox.pending().map((entry) => entry.text),
 			said: () => [...said],
 			tasks: () => running.ledger.list(),
 			pages(next) {

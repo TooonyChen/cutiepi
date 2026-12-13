@@ -44,6 +44,8 @@ From the daemon:
 | `task_entry` | `taskId`, `entry` | A new or changed entry of a followed task's conversation. Only to clients that follow the task |
 | `task_delta` | `taskId`, `text` | A piece of the text a followed task's session is writing. Only to clients that follow the task |
 | `task_message_outcome` | `taskId`, `delivered`, then `outcome` (and `questionId`) or `code` and `reason` | Answer to `task_message`, the same as `POST /api/v1/tasks/:id/messages` answers |
+| `followups` | `followups` | Answer to `list_followups`: every follow-up, as in `GET /api/v1/followups`. See [Follow-ups](#follow-ups) |
+| `followups_changed` | `followups` | A follow-up was added, changed, checked, ended or deleted. Carries the whole list again |
 
 From the client:
 
@@ -58,6 +60,7 @@ From the client:
 | `browser_takeover`, `browser_handback` | | The user operates the browser themselves, then gives it back. Answered with a `notice` |
 | `follow_task`, `unfollow_task` | `taskId` | Start or stop getting a task's conversation as it happens. `follow_task` is answered with `task_following`, or an `error` for an unknown task. At most 20 tasks per connection |
 | `task_message` | `taskId`, `text` | Say something to a task directly. Answered with `task_message_outcome` |
+| `list_followups` | | Answered with `followups` |
 
 `id` counts up from 1 over the whole history. A message that is pushed again, because no client was there the first time, has the same `id`, so a client drops what it already shows.
 
@@ -224,6 +227,74 @@ What stays the same:
 - For a webhook the answer also holds `secret` and `path`. The secret is shown here and nowhere else. The caller posts to `path` with `Authorization: Bearer <secret>`.
 
 `DELETE /api/v1/triggers/:name` removes one. `POST /api/v1/triggers/:name/fire` runs it now and answers `{"outcome": "started"}` or says why the firing was dropped.
+
+### Follow-ups
+
+Things the assistant keeps an eye on for the person (since M17): a price, a delivery, a reply, a status. The assistant adds one when the person asks it to watch something; a read-only checker looks when it is due, and the assistant hears only about a change that matters, an end, or an item that cannot be checked, and decides whether the person hears about it. A follow-up is not a trigger: a trigger runs a task on a schedule and reports every time; a follow-up watches one state and stays quiet while it does not change. The two are kept apart (`triggers.json` and `followups.json`).
+
+`GET /api/v1/followups`
+
+```json
+{ "followups": [{
+  "id": "f1",
+  "title": "大阪机票降价",
+  "goal": "The fare of the 2 March flight Shanghai to Osaka; the user books below 2000 yuan.",
+  "check": "https://example.com/fares/sha-kix",
+  "endWhen": "Booked, or below 2000 yuan.",
+  "everyMinutes": 360,
+  "nextDueAt": "2026-12-13T15:00:00.000Z",
+  "lastObservation": "Lowest economy fare 2380 yuan.",
+  "lastObservedAt": "2026-12-13T09:00:00.000Z",
+  "lastCheckedAt": "2026-12-13T09:00:00.000Z",
+  "history": [{ "at": "2026-12-13T09:00:00.000Z", "verdict": "unchanged", "observation": "Lowest economy fare 2380 yuan.", "reason": "due" }],
+  "unknownStreak": 0,
+  "unknownReported": false,
+  "status": "active",
+  "createdBy": "019b…",
+  "createdAt": "…",
+  "updatedAt": "…"
+}] }
+```
+
+- `title` is one line of at most 40 characters, for the person. `goal` (what is watched and why), `check` (where and how to look) and `endWhen` (what ends it) are what the assistant wrote for the checker, at most 1000 characters each.
+- `everyMinutes` is 60 to 43,200 (an hour to 30 days). `nextDueAt` is when it is checked next, if nothing checks it earlier (see below).
+- `lastObservation` and `lastObservedAt` are the last state a check established. They are absent until a check found something out. A check that could not find out does not replace them.
+- `lastCheckedAt` is the last check, whatever came of it.
+- `history` holds the most recent checks, oldest first, at most 10. Each has `at`, `verdict`, `observation`, `reason` and, for `changed` and `done`, `note` (one sentence for the person) and `evidence` (links and quoted lines, at most 5).
+- `verdict` is `unchanged` (no material change), `changed` (something new that matters to the person), `done` (the end condition is met) or `unknown` (the check could not find out: nothing found, a tool failed, or the check ended without a verdict for this item). Unknown is never counted as unchanged.
+- `reason` is `due` (its time had come), `idle` (the conversation had been idle, see below) or `now` (someone asked for a check).
+- `unknownStreak` counts unknown verdicts in a row. `unknownReported` is true once the assistant has been told that the item cannot be checked; both start again at the next verdict that is not unknown.
+- `status` is `active`, `done` (the checker found the end condition met, or the assistant ended it as done) or `cancelled`. An item that ended has `endedAt` and `endReason`.
+- `createdBy` is the session id of the assistant's conversation that added it.
+- Fields may be added. Observations, notes and evidence are what the checker read on pages: show them as text, never as markup.
+
+`GET /api/v1/followups/:id` answers `{"followup": {…}}`, or 404.
+
+`POST /api/v1/followups/:id/end` with an optional `{"reason": "…"}` ends an active item as `cancelled` and answers `{"followup": {…}}`. An item that has ended already is 409 with `code` `not_active`; an unknown one is 404.
+
+`DELETE /api/v1/followups/:id` removes it, active or not, with its history: `{"removed": true}`, or 404.
+
+`POST /api/v1/followups/:id/check` checks one active item now: 202 with `{"started": true}`. The result arrives as a `followups_changed` event once the check has ended (and, if it found a change, possibly as a message from the assistant). A check asked for this way does not wait for the item to be due or for the conversation to be idle, and the daily cap does not refuse it, though it counts toward it. It is refused with 409 and `{"started": false, "code", "reason"}`:
+
+| `code` | Cause |
+|---|---|
+| `unknown_followup` | There is no such follow-up (404). |
+| `not_active` | The follow-up has ended. |
+| `checking` | A check is running. One runs at a time. |
+| `no_model` | No model is configured. |
+
+A check that cannot get a place under the cap on live sessions does not run; the item keeps its time and is checked by a later one.
+
+There is no route that adds, edits or records an observation of a follow-up: the assistant adds and changes them in the conversation, and only the runtime records what a check found.
+
+When checks run, all decided by the daemon:
+
+- An active item when it is due.
+- Also, once the person has not written in the main conversation for `CUTIEPI_FOLLOWUP_IDLE_S` (3 hours by default), every active item not checked since their last message.
+- Never while the person is talking to the assistant: while the assistant is in a turn, or within `CUTIEPI_FOLLOWUP_RECENT_S` (5 minutes) of the person's last message. Checks wait until then.
+- Items due at the same time are checked by one session, at most 8 per session.
+- At most `CUTIEPI_FOLLOWUP_DAILY_RUNS` check runs per local day (24 by default). After that, due items wait until the next day, and the daemon's log says so.
+- Quiet hours do not stop checks. They hold what the assistant says about a finding, as for any message nobody asked for in that moment, and the outbox drops a repeat.
 
 ### Memory
 

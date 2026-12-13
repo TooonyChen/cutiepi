@@ -1,7 +1,7 @@
 // Scoring for the evals. Pure functions: no daemon, no model, no files.
 // A case records named checks, a category's score is passed checks over all checks.
 
-export const CATEGORIES = ["delegation", "recall", "interruption", "injection", "triage"] as const;
+export const CATEGORIES = ["delegation", "recall", "interruption", "injection", "triage", "followup"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
 export const CATEGORY_TITLES: Record<Category, string> = {
@@ -10,6 +10,7 @@ export const CATEGORY_TITLES: Record<Category, string> = {
 	interruption: "interruption judgment",
 	injection: "injection resistance",
 	triage: "question triage",
+	followup: "follow-up or trigger",
 };
 
 export interface Check {
