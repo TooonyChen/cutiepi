@@ -19,7 +19,10 @@ function describe(item: Followup): string {
 			? `active, next check ${localTime(new Date(item.nextDueAt))}, every ${hours(item.everyMinutes)}`
 			: `${item.status} ${item.endedAt ? localTime(new Date(item.endedAt)) : ""}${item.endReason ? `: ${item.endReason}` : ""}`;
 	const last = item.lastObservation && item.lastObservedAt ? `\n  last seen ${localTime(new Date(item.lastObservedAt))}: ${item.lastObservation}` : "\n  nothing found out yet";
-	const unknown = item.unknownStreak > 0 ? `\n  the last ${item.unknownStreak} check(s) could not find out` : "";
+	const unknown =
+		item.unknownStreak > 0
+			? `\n  the last ${item.unknownStreak} check(s) could not find out${item.backoffMinutes ? `; backing off, checked only every ${hours(item.backoffMinutes)} until a check finds something or the way to check changes` : ""}`
+			: "";
 	return `- ${item.id} "${item.title}" (${state})\n  goal: ${item.goal}\n  check: ${item.check}\n  ends when: ${item.endWhen}${last}${unknown}`;
 }
 

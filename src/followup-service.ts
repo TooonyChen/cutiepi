@@ -8,7 +8,8 @@ import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { type Bus, renderFollowupCheck } from "./bus.ts";
 import { checkerSessionSpec, VerdictCollector } from "./followup-checker.ts";
 import { type CheckRun, type FollowupLimits, FollowupRunner } from "./followup-runner.ts";
-import { FollowupStore, followupsFile } from "./followups.ts";
+import { followupsFile, FollowupStore } from "./followups.ts";
+import { traceRecorder } from "./followup-trace.ts";
 import type { ModelLog } from "./model-log.ts";
 import { createSession, type SessionFactoryDeps } from "./session-factory.ts";
 import type { Supervisor } from "./supervisor.ts";
@@ -36,6 +37,8 @@ export interface FollowupServiceDeps {
 	front: () => { sessionId: string; busy: boolean };
 	lastPersonAt: () => Date | undefined;
 	ready: () => boolean;
+	/** Replaces the daemon's secrets in what a check's record keeps, as in a task's conversation. */
+	redact: (text: string) => string;
 	log: (line: string) => void;
 	now?: () => Date;
 }
@@ -54,6 +57,8 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 	async function runCheck(items: Parameters<typeof renderFollowupCheck>[0], label: string): Promise<CheckRun> {
 		const collector = new VerdictCollector(items.map((item) => item.id));
 		const calls = deps.calls(label);
+		const trace = traceRecorder(deps.redact);
+		const startedAt = Date.now();
 		const outcome = await deps.supervisor.runDetached({
 			label,
 			spawn: async () => {
@@ -68,6 +73,7 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 					}),
 				);
 				calls.attach(session);
+				trace.attach(session);
 				return session;
 			},
 			prompt: renderFollowupCheck(items, localTime(now())),
@@ -75,7 +81,20 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 			tokenBudget: deps.limits.tokenBudget,
 		});
 		const detail = outcome.ended === "failed" ? outcome.error : outcome.ended === "refused" ? outcome.reason : undefined;
-		return { ended: outcome.ended, ...(detail ? { detail } : {}), verdicts: collector.verdicts };
+		if (outcome.ended === "refused") return { ended: "refused", ...(detail ? { detail } : {}), verdicts: collector.verdicts };
+		return {
+			ended: outcome.ended,
+			...(detail ? { detail } : {}),
+			verdicts: collector.verdicts,
+			trace: {
+				ended: outcome.ended,
+				...(detail ? { detail: deps.redact(detail) } : {}),
+				ms: Date.now() - startedAt,
+				tokens: outcome.tokens,
+				items: items.map((item) => item.id),
+				steps: trace.steps(),
+			},
+		};
 	}
 
 	const runner = new FollowupRunner({

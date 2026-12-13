@@ -10,7 +10,7 @@ import { type FollowupReport, renderFollowupCheck, renderPeerMessage } from "../
 import { loadConfig } from "../src/config.ts";
 import type { HandedVerdict } from "../src/followup-checker.ts";
 import { type CheckRun, DEFAULT_FOLLOWUP_LIMITS, FollowupRunner, type FollowupLimits, MAX_ITEMS_PER_RUN, planChecks } from "../src/followup-runner.ts";
-import { type Followup, FollowupError, FollowupStore, HISTORY_LIMIT } from "../src/followups.ts";
+import { type Followup, FollowupError, FollowupStore, followupView, HISTORY_LIMIT } from "../src/followups.ts";
 import { parseClientMessage, parseUserLine, renderServerMessage } from "../src/channel.ts";
 
 let dir: string;
@@ -363,7 +363,7 @@ test("/followups lists the follow-ups in a text channel, and a client can ask fo
 	const store = new FollowupStore(file);
 	store.add(input(), T0);
 	store.record("f1", { verdict: "unchanged", observation: "2380 yuan", reason: "due" }, minutes(1), 3);
-	const rendered = renderServerMessage({ type: "followups", followups: store.list() });
+	const rendered = renderServerMessage({ type: "followups", followups: store.list().map(followupView) });
 	expect(rendered).toContain('f1 "Osaka fare" [next');
 	expect(rendered).toContain("seen: 2380 yuan");
 	expect(renderServerMessage({ type: "followups", followups: [] })).toBe("No follow-ups yet.");

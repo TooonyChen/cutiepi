@@ -5,7 +5,7 @@
 // verdict and tells the front session what is worth its attention. No Pi imports here.
 
 import type { FollowupReport, FollowupToCheck } from "./bus.ts";
-import { type CheckReason, type Followup, type FollowupStore, type HandedVerdict, localDay } from "./followups.ts";
+import { type CheckReason, type CheckTrace, type Followup, type FollowupStore, type HandedVerdict, localDay, type VerdictEffect } from "./followups.ts";
 import { localTime } from "./triggers.ts";
 
 export interface FollowupLimits {
@@ -44,6 +44,8 @@ export interface CheckRun {
 	/** Why it failed or was refused. */
 	detail?: string;
 	verdicts: ReadonlyMap<string, HandedVerdict>;
+	/** What the session did, for the record. Absent when it never ran. */
+	trace?: CheckTrace;
 }
 
 export interface FollowupRunnerDeps {
@@ -88,7 +90,8 @@ export function planChecks(
 	// Idle since the person last spoke: everything they have not had a fresh look at since then.
 	const idle =
 		last !== undefined && now - last >= limits.idleMs
-			? active.filter((item) => !due.includes(item) && (!item.lastCheckedAt || new Date(item.lastCheckedAt).getTime() < last))
+			? // An item that backs off waits for its own time: a site that is down is not looked at again for being idle.
+				active.filter((item) => !due.includes(item) && item.backoffMinutes === undefined && (!item.lastCheckedAt || new Date(item.lastCheckedAt).getTime() < last))
 			: [];
 	const chosen = [...due.map((item) => ({ item, reason: "due" as const })), ...idle.map((item) => ({ item, reason: "idle" as const }))].sort(
 		(a, b) => new Date(a.item.nextDueAt).getTime() - new Date(b.item.nextDueAt).getTime(),
@@ -121,8 +124,6 @@ export class FollowupRunner {
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private checking: Promise<void> | undefined;
 	private stopped = false;
-	/** Findings the front session has not been handed yet, because it was busy. */
-	private readonly untold: FollowupReport[] = [];
 	/** The last reason checks waited, so the log says it once and not on every tick. */
 	private lastWait: string | undefined;
 
@@ -132,6 +133,8 @@ export class FollowupRunner {
 
 	/** Starts looking for due items on a timer, once everything the runner asks about exists. */
 	start(): void {
+		// Findings that waited when the daemon stopped are handed over first.
+		this.flush();
 		if (this.timer || this.stopped || this.deps.limits.checkIntervalMs <= 0) return;
 		this.timer = setInterval(() => this.tick(), this.deps.limits.checkIntervalMs);
 		this.timer.unref?.();
@@ -144,7 +147,7 @@ export class FollowupRunner {
 
 	/** Findings waiting for the front session to be free. */
 	get pendingReports(): number {
-		return this.untold.length;
+		return this.deps.store.pendingFindings().length;
 	}
 
 	/** Looks for due items, checks them when it may, and hands over what waits. Safe to call at any time. */
@@ -209,11 +212,16 @@ export class FollowupRunner {
 	}
 
 	/** Hands what waits to the front session while it is free. */
+	/**
+	 * Hands what waits to the front session while it is free, oldest first. A finding is kept in the
+	 * store until it has been handed over, so a restart does not lose it, and is removed in the same
+	 * step, so it is handed over once.
+	 */
 	flush(): void {
-		while (this.untold.length > 0 && !this.deps.frontBusy()) {
-			const report = this.untold[0] as FollowupReport;
-			if (!this.deps.tell(report)) return;
-			this.untold.shift();
+		if (this.stopped) return;
+		for (const { key, report } of this.deps.store.pendingFindings()) {
+			if (this.deps.frontBusy() || !this.deps.tell(report)) return;
+			this.deps.store.findingDelivered(key);
 		}
 	}
 
@@ -247,23 +255,26 @@ export class FollowupRunner {
 				verdict: "unknown" as const,
 				observation: `The check ended without a verdict for this item (${result.ended}${result.detail ? `: ${result.detail}` : ""}).`,
 			};
-			const effect = this.deps.store.record(item.id, { ...outcome, reason }, now, this.deps.limits.unknownLimit);
-			if (effect.tell === "nothing") continue;
-			const latest = effect.item.history[effect.item.history.length - 1];
-			this.untold.push({
-				id: effect.item.id,
-				title: effect.item.title,
-				goal: effect.item.goal,
-				endWhen: effect.item.endWhen,
-				outcome: effect.tell,
-				checkedAt: localTime(now),
-				observation: latest?.observation ?? outcome.observation,
-				...(latest?.note ? { note: latest.note } : {}),
-				evidence: latest?.evidence ?? [],
-				...(effect.tell !== "unknown" && effect.previous ? { previous: { observation: effect.previous.observation, at: localTime(new Date(effect.previous.at)) } } : {}),
-				...(effect.tell === "unknown" ? { unknownCount: effect.item.unknownStreak } : {}),
-			});
+			this.deps.store.record(item.id, { ...outcome, reason, trace: result.trace }, now, this.deps.limits.unknownLimit, (effect) => finding(effect, now, outcome.observation));
 		}
 		this.flush();
 	}
+}
+
+/** What the front session is told about a verdict worth its attention. */
+function finding(effect: Exclude<VerdictEffect, { tell: "nothing" }>, now: Date, observation: string): FollowupReport {
+	const latest = effect.item.history[effect.item.history.length - 1];
+	return {
+		id: effect.item.id,
+		title: effect.item.title,
+		goal: effect.item.goal,
+		endWhen: effect.item.endWhen,
+		outcome: effect.tell,
+		checkedAt: localTime(now),
+		observation: latest?.observation ?? observation,
+		...(latest?.note ? { note: latest.note } : {}),
+		evidence: latest?.evidence ?? [],
+		...(effect.tell !== "unknown" && effect.previous ? { previous: { observation: effect.previous.observation, at: localTime(new Date(effect.previous.at)) } } : {}),
+		...(effect.tell === "unknown" ? { unknownCount: effect.item.unknownStreak } : {}),
+	};
 }

@@ -414,6 +414,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		front: () => ({ sessionId: front.session.sessionId, busy: front.session.isStreaming || rotating }),
 		lastPersonAt: () => lastPersonAt,
 		ready: () => models.ready,
+		redact,
 		log,
 	});
 
@@ -909,6 +910,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				return ended ? followupView(ended) : undefined;
 			},
 			remove: (id) => followups.store.remove(id),
+			check: (id, n) => followups.store.checkOf(id, n),
 			runNow: (id) => followups.runner.runNow(id),
 		},
 		settings: { view: () => settings.view(), update: (body) => settings.update(body), testModel: (body) => settings.testModel(body), listModels: (body) => settings.listModels(body) },

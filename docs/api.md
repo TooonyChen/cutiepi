@@ -246,7 +246,8 @@ Things the assistant keeps an eye on for the person (since M17): a price, a deli
   "lastObservation": "Lowest economy fare 2380 yuan.",
   "lastObservedAt": "2026-12-13T09:00:00.000Z",
   "lastCheckedAt": "2026-12-13T09:00:00.000Z",
-  "history": [{ "at": "2026-12-13T09:00:00.000Z", "verdict": "unchanged", "observation": "Lowest economy fare 2380 yuan.", "reason": "due" }],
+  "history": [{ "n": 4, "at": "2026-12-13T09:00:00.000Z", "verdict": "unchanged", "observation": "Lowest economy fare 2380 yuan.", "reason": "due", "hasTrace": true }],
+  "checksMade": 4,
   "unknownStreak": 0,
   "unknownReported": false,
   "status": "active",
@@ -258,9 +259,10 @@ Things the assistant keeps an eye on for the person (since M17): a price, a deli
 
 - `title` is one line of at most 40 characters, for the person. `goal` (what is watched and why), `check` (where and how to look) and `endWhen` (what ends it) are what the assistant wrote for the checker, at most 1000 characters each.
 - `everyMinutes` is 60 to 43,200 (an hour to 30 days). `nextDueAt` is when it is checked next, if nothing checks it earlier (see below).
+- `backoffMinutes` is present while the item backs off (since the second round of M17): it reached the unknown limit, the assistant was told, and the checks after that still could not find out. Each further unknown doubles the interval in use, up to a week (or the item's own interval when that is longer), and `nextDueAt` follows it. A verdict that is not unknown, or a new way of checking or a new interval set by the assistant, removes it and the item's own `everyMinutes` applies again. A client shows something like "cannot be checked, looked at only every 4 days".
 - `lastObservation` and `lastObservedAt` are the last state a check established. They are absent until a check found something out. A check that could not find out does not replace them.
 - `lastCheckedAt` is the last check, whatever came of it.
-- `history` holds the most recent checks, oldest first, at most 10. Each has `at`, `verdict`, `observation`, `reason` and, for `changed` and `done`, `note` (one sentence for the person) and `evidence` (links and quoted lines, at most 5).
+- `history` holds the most recent checks, oldest first, at most 10. Each has `n`, `at`, `verdict`, `observation`, `reason`, `hasTrace` and, for `changed` and `done`, `note` (one sentence for the person) and `evidence` (links and quoted lines, at most 5). `n` counts the item's checks from 1 and never changes for a check; `checksMade` is the `n` of the latest. `hasTrace` says whether the record of what the check did is kept (see below): it is kept for the 3 most recent checks of an item.
 - `verdict` is `unchanged` (no material change), `changed` (something new that matters to the person), `done` (the end condition is met) or `unknown` (the check could not find out: nothing found, a tool failed, or the check ended without a verdict for this item). Unknown is never counted as unchanged.
 - `reason` is `due` (its time had come), `idle` (the conversation had been idle, see below) or `now` (someone asked for a check).
 - `unknownStreak` counts unknown verdicts in a row. `unknownReported` is true once the assistant has been told that the item cannot be checked; both start again at the next verdict that is not unknown.
@@ -269,6 +271,29 @@ Things the assistant keeps an eye on for the person (since M17): a price, a deli
 - Fields may be added. Observations, notes and evidence are what the checker read on pages: show them as text, never as markup.
 
 `GET /api/v1/followups/:id` answers `{"followup": {…}}`, or 404.
+
+`GET /api/v1/followups/:id/checks/:n` answers one check with the record of what the check session did, so that a person can see why it said what it said, an unknown in particular:
+
+```json
+{ "check": {
+  "n": 4, "at": "…", "verdict": "unknown", "observation": "The check ended without a verdict for this item (finished).", "reason": "due",
+  "trace": {
+    "ended": "finished",
+    "ms": 8123,
+    "tokens": 5120,
+    "items": ["f1", "f2"],
+    "steps": [
+      { "tool": "web_fetch", "summary": "https://example.com/fares/sha-kix", "status": "error", "output": "No answer from https://example.com/fares/sha-kix within 15 seconds." },
+      { "tool": "read", "summary": "notes/fares.txt", "status": "ok", "output": "…", "outputTruncated": true, "outputChars": 12034 }
+    ]
+  }
+} }
+```
+
+- `ended` is how the session ended: `finished`, `timed_out`, `over_budget` or `failed` (with `detail`). `ms` is how long it ran, `tokens` what it spent. `items` are the follow-ups checked by the same session: its steps may concern any of them, and each of those items keeps the same record.
+- `steps` are its tool calls in the order they were made, at most 30 (`stepsLeftOut` counts the rest). `summary` is one line about what the call was given (the address, the path, the query, else its arguments), at most 160 characters. `status` is `error` when the tool failed, when the checker's guard refused the call, or when the call never finished because the session was stopped. `output` is the first 2,000 characters of what the tool returned, with `outputTruncated` and `outputChars` when there was more. These are the caps of a task's conversation, and the daemon's secrets are replaced by `[redacted]` the same way.
+- 404 when there is no such follow-up, when it has no check `n`, or when check `n` is too old for its record to be kept (the check itself may still be in `history`, with `hasTrace` false). 400 when `n` is not a whole number of at least 1.
+- The record is data: summaries and outputs hold text from web pages and files, which anyone could have written. A client shows it as literal text, never as markup or links it follows by itself. The daemon never gives it to a model: neither the next check nor the assistant reads it.
 
 `POST /api/v1/followups/:id/end` with an optional `{"reason": "…"}` ends an active item as `cancelled` and answers `{"followup": {…}}`. An item that has ended already is 409 with `code` `not_active`; an unknown one is 404.
 
@@ -284,6 +309,8 @@ Things the assistant keeps an eye on for the person (since M17): a price, a deli
 | `no_model` | No model is configured. |
 
 A check that cannot get a place under the cap on live sessions does not run; the item keeps its time and is checked by a later one.
+
+What the assistant should hear about (a change, an end, an item that cannot be checked) is saved with the verdict, in the same write, and kept in `followups.json` until it has been handed to the assistant, which happens only between its turns. A restart in between does not lose it, and once handed over it is removed, so it is handed over once.
 
 There is no route that adds, edits or records an observation of a follow-up: the assistant adds and changes them in the conversation, and only the runtime records what a check found.
 

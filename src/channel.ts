@@ -276,7 +276,7 @@ function renderFollowups(items: readonly FollowupView[]): string {
 		.map((item) => {
 			const state = item.status === "active" ? `next ${item.nextDueAt.slice(0, 16)} UTC` : `${item.status}${item.endReason ? `: ${item.endReason}` : ""}`;
 			const seen = item.lastObservation ? `\n  seen: ${item.lastObservation.slice(0, 150).replace(/\s+/g, " ")}` : "";
-			const unknown = item.unknownStreak > 0 ? `\n  could not check the last ${item.unknownStreak} time(s)` : "";
+			const unknown = item.unknownStreak > 0 ? `\n  could not check the last ${item.unknownStreak} time(s)${item.backoffMinutes ? `, so it is looked at only every ${Math.round(item.backoffMinutes / 60)} h` : ""}` : "";
 			return `${item.id} "${item.title}" [${state}]${seen}${unknown}`;
 		})
 		.join("\n");

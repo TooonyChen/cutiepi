@@ -120,7 +120,7 @@ export function startTelegramChannel(
 		if (!fromBoundChat(ctx)) return;
 		const text = ctx.message.text;
 		if (text === "/start") {
-			sendText("cutiepi is listening. Commands: /tasks, /triggers, /new, /kill <id>, /fire <name>, /task <id> <text>.").catch(() => {});
+			sendText("cutiepi is listening. Commands: /tasks, /triggers, /followups, /new, /kill <id>, /fire <name>, /task <id> <text>.").catch(() => {});
 			return;
 		}
 		const message = parseUserLine(text);

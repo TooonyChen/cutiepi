@@ -5,6 +5,7 @@
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { FollowupReport } from "./bus.ts";
 
 export type FollowupStatus = "active" | "done" | "cancelled";
 
@@ -13,6 +14,8 @@ export type Verdict = "unchanged" | "changed" | "done" | "unknown";
 
 /** One check of one item, as the runtime recorded it. */
 export interface FollowupCheck {
+	/** Counts the item's checks from 1. It never changes for a check, so a client can ask for one by it. */
+	n: number;
 	at: string;
 	verdict: Verdict;
 	/** What the checker saw this time, in its words. For unknown: why it could not find out. */
@@ -23,6 +26,42 @@ export interface FollowupCheck {
 	evidence?: string[];
 	/** Why the check ran: the item was due, the conversation had been idle, or someone asked for it now. */
 	reason: CheckReason;
+	/** What the check session did. Kept on the most recent TRACES_KEPT checks of an item only. */
+	trace?: CheckTrace;
+}
+
+/**
+ * What one check session did, so that "why did it say unknown" can be answered. It is a record
+ * for the person: the summaries and outputs hold text from pages and files, which is data. It
+ * is never given to a model.
+ */
+export interface CheckTrace {
+	/** How the session ended: finished, timed_out, over_budget or failed. */
+	ended: string;
+	/** Why it failed, when it did. */
+	detail?: string;
+	/** How long the session ran, and the tokens it spent. */
+	ms: number;
+	tokens: number;
+	/** The items checked by the same session. Its steps may concern any of them. */
+	items: string[];
+	steps: TraceStep[];
+	/** Steps after the first TRACE_STEPS_MAX that were not kept. */
+	stepsLeftOut?: number;
+}
+
+/** One tool call of a check session. */
+export interface TraceStep {
+	tool: string;
+	/** One line about what it was called with. */
+	summary: string;
+	/** error: the tool failed or the call was refused. */
+	status: "ok" | "error";
+	/** The first part of what the tool returned. */
+	output: string;
+	/** The output was longer; `outputChars` is its full length. */
+	outputTruncated?: true;
+	outputChars?: number;
 }
 
 export type CheckReason = "due" | "idle" | "now";
@@ -55,6 +94,14 @@ export interface Followup {
 	lastCheckedAt?: string;
 	/** The most recent checks, oldest first, at most HISTORY_LIMIT. */
 	history: FollowupCheck[];
+	/** Checks made so far, the number of the latest one. */
+	checksMade: number;
+	/**
+	 * Present while the item backs off: it reached the unknown limit, the front session was told,
+	 * and it still could not be checked. The interval in use, doubled at each further unknown up to
+	 * MAX_BACKOFF_MINUTES. A known verdict, or a new way of checking or interval, removes it.
+	 */
+	backoffMinutes?: number;
 	/** Checks in a row that could not find out. */
 	unknownStreak: number;
 	/** Whether the front session has been told that this item cannot be checked, for the current streak. */
@@ -97,6 +144,12 @@ export const EVIDENCE_ITEM_MAX = 500;
 export const MIN_EVERY_MINUTES = 60;
 export const MAX_EVERY_MINUTES = 30 * 24 * 60;
 export const DEFAULT_EVERY_MINUTES = 24 * 60;
+/** Backing off never stretches the interval past a week, or past the item's own interval when that is longer. */
+export const MAX_BACKOFF_MINUTES = 7 * 24 * 60;
+/** Checks of an item that keep their trace. Older checks keep their verdict and observation only. */
+export const TRACES_KEPT = 3;
+/** A trace keeps at most this many steps. */
+export const TRACE_STEPS_MAX = 30;
 
 /** Where the store lives in the data directory. */
 export const followupsFile = (dataDir: string) => join(dataDir, "followups.json");
@@ -133,6 +186,14 @@ interface StoreFile {
 	items: Followup[];
 	/** Check runs on one local day, for the daily cap. */
 	runs?: { day: string; count: number };
+	/** Findings the front session has not been handed yet, oldest first. Kept until handed over. */
+	findings?: PendingFinding[];
+}
+
+/** A finding that waits for the front session. `key` names it once: the item and the number of its check. */
+export interface PendingFinding {
+	key: string;
+	report: FollowupReport;
 }
 
 /** The local calendar day of a moment, as 2026-12-13. */
@@ -166,6 +227,7 @@ export class FollowupStore {
 				nextId: Math.max(typeof parsed.nextId === "number" ? parsed.nextId : 1, highest + 1),
 				items,
 				...(parsed.runs && typeof parsed.runs.day === "string" && typeof parsed.runs.count === "number" ? { runs: parsed.runs } : {}),
+				findings: Array.isArray(parsed.findings) ? parsed.findings.filter((finding) => typeof finding?.key === "string" && typeof finding.report?.id === "string") : [],
 			};
 		} catch (error) {
 			const aside = `${file}.unreadable-${Date.now()}`;
@@ -203,6 +265,7 @@ export class FollowupStore {
 			everyMinutes,
 			nextDueAt: first.toISOString(),
 			history: [],
+			checksMade: 0,
 			unknownStreak: 0,
 			unknownReported: false,
 			status: "active",
@@ -222,6 +285,8 @@ export class FollowupStore {
 		if (patch.goal !== undefined) item.goal = field("goal", patch.goal, FIELD_MAX);
 		if (patch.check !== undefined) item.check = field("check", patch.check, FIELD_MAX);
 		if (patch.endWhen !== undefined) item.endWhen = field("end condition", patch.endWhen, FIELD_MAX);
+		// A new way of checking, or a new interval, ends any backing off.
+		if (patch.check !== undefined || patch.everyMinutes !== undefined) delete item.backoffMinutes;
 		if (patch.everyMinutes !== undefined) {
 			item.everyMinutes = every(patch.everyMinutes);
 			const base = item.lastCheckedAt ? new Date(item.lastCheckedAt) : now;
@@ -257,6 +322,8 @@ export class FollowupStore {
 		const before = this.data.items.length;
 		this.data.items = this.data.items.filter((item) => item.id !== id);
 		if (this.data.items.length === before) return false;
+		// Nobody wants to hear about an item that was deleted.
+		this.data.findings = (this.data.findings ?? []).filter((finding) => finding.report.id !== id);
 		this.save();
 		return true;
 	}
@@ -266,25 +333,41 @@ export class FollowupStore {
 	 * unchanged: it leaves the last known observation alone and counts up, and once
 	 * `unknownLimit` checks in a row could not find out, the front session is told once.
 	 */
-	record(id: string, outcome: { verdict: Verdict; observation: string; note?: string | undefined; evidence?: readonly string[] | undefined; reason: CheckReason }, now: Date, unknownLimit: number): VerdictEffect {
+	record(
+		id: string,
+		outcome: { verdict: Verdict; observation: string; note?: string | undefined; evidence?: readonly string[] | undefined; reason: CheckReason; trace?: CheckTrace | undefined },
+		now: Date,
+		unknownLimit: number,
+		/** Turns what the front session should hear into a finding, saved in the same write as the verdict. */
+		finding?: (effect: Exclude<VerdictEffect, { tell: "nothing" }>) => FollowupReport,
+	): VerdictEffect {
 		const item = this.data.items.find((candidate) => candidate.id === id);
 		if (!item || item.status !== "active") return { tell: "nothing" };
 		const at = now.toISOString();
 		const observation = cut(outcome.observation || "(no observation)", OBSERVATION_MAX);
 		const note = outcome.note?.trim() ? cut(outcome.note, NOTE_MAX) : undefined;
 		const evidence = (outcome.evidence ?? []).map((line) => cut(line, EVIDENCE_ITEM_MAX)).filter(Boolean).slice(0, EVIDENCE_MAX_ITEMS);
+		item.checksMade = (item.checksMade ?? item.history.length) + 1;
 		const entry: FollowupCheck = {
+			n: item.checksMade,
 			at,
 			verdict: outcome.verdict,
 			observation,
 			...(note ? { note } : {}),
 			...(evidence.length > 0 ? { evidence } : {}),
 			reason: outcome.reason,
+			...(outcome.trace ? { trace: boundTrace(outcome.trace) } : {}),
 		};
-		item.history = [...item.history, entry].slice(-HISTORY_LIMIT);
+		// Traces are the heavy part: only the most recent checks keep theirs.
+		const history = [...item.history, entry].slice(-HISTORY_LIMIT);
+		item.history = history.map((check, index) => (index < history.length - TRACES_KEPT && check.trace ? withoutTrace(check) : check));
 		item.lastCheckedAt = at;
-		item.nextDueAt = new Date(now.getTime() + item.everyMinutes * 60_000).toISOString();
 		item.updatedAt = at;
+		// An unknown after the front session was told about this streak backs off; anything else keeps or restores the item's own interval.
+		const backingOff = outcome.verdict === "unknown" && item.unknownReported;
+		if (backingOff) item.backoffMinutes = Math.min((item.backoffMinutes ?? item.everyMinutes) * 2, Math.max(MAX_BACKOFF_MINUTES, item.everyMinutes));
+		else if (outcome.verdict !== "unknown") delete item.backoffMinutes;
+		item.nextDueAt = new Date(now.getTime() + (item.backoffMinutes ?? item.everyMinutes) * 60_000).toISOString();
 		const previous = item.lastObservation && item.lastObservedAt ? { observation: item.lastObservation, at: item.lastObservedAt } : undefined;
 
 		let effect: VerdictEffect = { tell: "nothing" };
@@ -306,8 +389,29 @@ export class FollowupStore {
 			}
 			if (outcome.verdict !== "unchanged") effect = { tell: outcome.verdict, item: copy(item), ...(previous ? { previous } : {}) };
 		}
+		if (effect.tell !== "nothing" && finding) {
+			this.data.findings = [...(this.data.findings ?? []), { key: `${item.id}#${entry.n}`, report: finding(effect) }];
+		}
 		this.save();
 		return effect;
+	}
+
+	/** Findings the front session has not been handed yet, oldest first. */
+	pendingFindings(): PendingFinding[] {
+		return (this.data.findings ?? []).map((finding) => ({ key: finding.key, report: finding.report }));
+	}
+
+	/** The finding was handed to the front session: it is never handed over again. */
+	findingDelivered(key: string): void {
+		const before = this.data.findings?.length ?? 0;
+		this.data.findings = (this.data.findings ?? []).filter((finding) => finding.key !== key);
+		if (this.data.findings.length !== before) this.save(false);
+	}
+
+	/** One check of an item with its trace, when it is still kept. */
+	checkOf(id: string, n: number): FollowupCheck | undefined {
+		const check = this.data.items.find((item) => item.id === id)?.history.find((entry) => entry.n === n);
+		return check ? copyCheck(check) : undefined;
 	}
 
 	/** Check runs started on the local day of `now`. */
@@ -339,8 +443,29 @@ export class FollowupStore {
 	}
 }
 
+function copyCheck(entry: FollowupCheck): FollowupCheck {
+	return {
+		...entry,
+		...(entry.evidence ? { evidence: [...entry.evidence] } : {}),
+		...(entry.trace ? { trace: { ...entry.trace, items: [...entry.trace.items], steps: entry.trace.steps.map((step) => ({ ...step })) } } : {}),
+	};
+}
+
 function copy(item: Followup): Followup {
-	return { ...item, history: item.history.map((entry) => ({ ...entry, ...(entry.evidence ? { evidence: [...entry.evidence] } : {}) })) };
+	return { ...item, history: item.history.map(copyCheck) };
+}
+
+function withoutTrace(check: FollowupCheck): FollowupCheck {
+	const { trace: _trace, ...rest } = check;
+	return rest;
+}
+
+/** A trace as kept: at most TRACE_STEPS_MAX steps, the rest counted. */
+function boundTrace(trace: CheckTrace): CheckTrace {
+	const steps = trace.steps.slice(0, TRACE_STEPS_MAX).map((step) => ({ ...step }));
+	const left = trace.steps.length - steps.length + (trace.stepsLeftOut ?? 0);
+	const { stepsLeftOut: _left, ...rest } = trace;
+	return { ...rest, items: [...trace.items], steps, ...(left > 0 ? { stepsLeftOut: left } : {}) };
 }
 
 /** Keeps only items that have the fields the runtime relies on, so a hand-edited file cannot crash the daemon. */
@@ -352,11 +477,24 @@ function isFollowup(raw: unknown): raw is Followup {
 	if (!/^f\d+$/.test(item.id as string) || !["active", "done", "cancelled"].includes(item.status as string)) return false;
 	if (typeof item.everyMinutes !== "number" || !Array.isArray(item.history)) return false;
 	if (typeof item.unknownStreak !== "number") item.unknownStreak = 0;
+	// Files from before checks were numbered: number the kept ones in order.
+	const history = item.history as Array<Partial<FollowupCheck>>;
+	const made = typeof item.checksMade === "number" ? item.checksMade : history.length;
+	history.forEach((check, index) => {
+		if (typeof check.n !== "number") check.n = made - history.length + index + 1;
+	});
+	item.checksMade = made;
 	if (typeof item.unknownReported !== "boolean") item.unknownReported = false;
 	return true;
 }
 
-/** An item as a client sees it: its state and its recent checks. Nothing in it is secret. */
-export type FollowupView = Followup;
+/** A check as the list shows it: without its trace, which is fetched on its own. */
+export type FollowupCheckView = Omit<FollowupCheck, "trace"> & { hasTrace: boolean };
 
-export const followupView = (item: Followup): FollowupView => copy(item);
+/** An item as a client sees it: its state and its recent checks, without their traces. Nothing in it is secret. */
+export type FollowupView = Omit<Followup, "history"> & { history: FollowupCheckView[] };
+
+export const followupView = (item: Followup): FollowupView => ({
+	...copy(item),
+	history: item.history.map((check) => ({ ...withoutTrace(copyCheck(check)), hasTrace: check.trace !== undefined })),
+});

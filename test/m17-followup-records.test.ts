@@ -1,0 +1,330 @@
+// M17, second round: a finding that waits for a busy front session survives a restart and
+// is handed over once; each check keeps a record of what it did, readable through the API
+// and never shown to a model; an item that cannot be checked backs off.
+
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FollowupReport } from "../src/bus.ts";
+import { renderServerMessage } from "../src/channel.ts";
+import type { Config } from "../src/config.ts";
+import { type Daemon, startDaemon } from "../src/daemon.ts";
+import { CHECKER_SYSTEM_PROMPT } from "../src/followup-checker.ts";
+import { type CheckRun, DEFAULT_FOLLOWUP_LIMITS, FollowupRunner, planChecks } from "../src/followup-runner.ts";
+import { type CheckTrace, FollowupStore, followupView, MAX_BACKOFF_MINUTES, TRACE_STEPS_MAX, TRACES_KEPT } from "../src/followups.ts";
+import { FRONT_SYSTEM_PROMPT } from "../src/front-prompt.ts";
+import { STEP_OUTPUT_CHARS } from "../src/task-conversation.ts";
+import { type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf } from "./support/fake-llm.ts";
+import { type FakeTelegram, startFakeTelegram } from "./support/fake-telegram.ts";
+import { channelToken, connect, testConfig, waitFor } from "./support/harness.ts";
+
+setDefaultTimeout(60_000);
+
+let dir: string;
+let file: string;
+let llm: FakeLlm;
+let daemon: Daemon | undefined;
+const T0 = new Date("2026-12-13T10:00:00");
+const minutes = (n: number) => new Date(T0.getTime() + n * 60_000);
+
+beforeEach(() => {
+	dir = mkdtempSync(join(tmpdir(), "cutiepi-followups-"));
+	file = join(dir, "followups.json");
+	llm = startFakeLlm();
+	daemon = undefined;
+});
+
+afterEach(async () => {
+	await daemon?.stop();
+	await llm.stop();
+	rmSync(dir, { recursive: true, force: true });
+});
+
+const input = (extra: Partial<Parameters<FollowupStore["add"]>[0]> = {}) => ({
+	title: "Osaka fare",
+	goal: "The fare of the 2 March flight Shanghai to Osaka; the user books below 2000 yuan.",
+	check: "https://example.com/fares/sha-kix",
+	endWhen: "Booked, or below 2000 yuan.",
+	everyMinutes: 120,
+	createdBy: "front-1",
+	...extra,
+});
+
+const changedRun: CheckRun = {
+	ended: "finished",
+	verdicts: new Map([["f1", { verdict: "changed", observation: "1890 yuan", note: "The fare fell to 1890 yuan.", evidence: ["https://example.com/fares/sha-kix"] }]]),
+};
+
+function runner(store: FollowupStore, options: { busy?: () => boolean; run?: CheckRun } = {}) {
+	const told: FollowupReport[] = [];
+	const running = new FollowupRunner({
+		store,
+		limits: { ...DEFAULT_FOLLOWUP_LIMITS, checkIntervalMs: 0 },
+		runCheck: async () => options.run ?? changedRun,
+		frontBusy: options.busy ?? (() => false),
+		lastPersonAt: () => undefined,
+		ready: () => true,
+		tell: (report) => {
+			told.push(report);
+			return true;
+		},
+		now: () => minutes(130),
+	});
+	return { running, told };
+}
+
+// ---------- findings survive a restart and are handed over once ----------
+
+test("the verdict and the finding are saved in one write; after a restart the finding is handed over once", async () => {
+	const first = new FollowupStore(file);
+	first.add(input(), T0);
+	const before = runner(first, { busy: () => true });
+	before.running.runNow("f1");
+	await before.running.idle();
+	expect(before.told).toEqual([]);
+
+	// The daemon stops here. What is on disk has both the check and the finding.
+	const reopened = new FollowupStore(file);
+	expect(reopened.get("f1")?.history.map((check) => check.verdict)).toEqual(["changed"]);
+	expect(reopened.pendingFindings().map((finding) => finding.key)).toEqual(["f1#1"]);
+
+	const after = runner(reopened);
+	after.running.start();
+	expect(after.told.map((report) => [report.id, report.outcome, report.note])).toEqual([["f1", "changed", "The fare fell to 1890 yuan."]]);
+	after.running.flush();
+	expect(after.told).toHaveLength(1);
+
+	// Another restart: nothing is handed over again.
+	const again = runner(new FollowupStore(file));
+	again.running.start();
+	expect(again.told).toEqual([]);
+});
+
+test("a finding the front session could not take stays in the store; a deleted item's finding is dropped", async () => {
+	const store = new FollowupStore(file);
+	store.add(input(), T0);
+	let take = false;
+	const told: FollowupReport[] = [];
+	const running = new FollowupRunner({
+		store,
+		limits: { ...DEFAULT_FOLLOWUP_LIMITS, checkIntervalMs: 0 },
+		runCheck: async () => changedRun,
+		frontBusy: () => false,
+		lastPersonAt: () => undefined,
+		ready: () => true,
+		tell: (report) => {
+			if (take) told.push(report);
+			return take;
+		},
+		now: () => minutes(130),
+	});
+	running.runNow("f1");
+	await running.idle();
+	expect(new FollowupStore(file).pendingFindings()).toHaveLength(1);
+	take = true;
+	running.flush();
+	expect(told).toHaveLength(1);
+	expect(new FollowupStore(file).pendingFindings()).toEqual([]);
+
+	store.record("f1", { verdict: "changed", observation: "1790", note: "Lower.", evidence: ["x"], reason: "due" }, minutes(200), 3, (effect) => ({ ...told[0], id: effect.item.id }) as FollowupReport);
+	expect(store.pendingFindings()).toHaveLength(1);
+	store.remove("f1");
+	expect(new FollowupStore(file).pendingFindings()).toEqual([]);
+});
+
+// ---------- backing off ----------
+
+test("past the unknown limit each further unknown doubles the interval, up to a week; a known verdict restores it", () => {
+	const store = new FollowupStore(file);
+	store.add(input({ everyMinutes: 24 * 60 }), T0);
+	const gaps: number[] = [];
+	let at = T0;
+	for (let n = 1; n <= 7; n++) {
+		at = new Date(at.getTime() + 60_000);
+		store.record("f1", { verdict: "unknown", observation: "the site is down", reason: "due" }, at, 3);
+		const item = store.get("f1");
+		gaps.push((new Date(item?.nextDueAt ?? 0).getTime() - at.getTime()) / 60_000);
+	}
+	// Told on the third; from the fourth on it backs off.
+	expect(gaps).toEqual([1440, 1440, 1440, 2880, 5760, MAX_BACKOFF_MINUTES, MAX_BACKOFF_MINUTES]);
+	expect(store.get("f1")?.backoffMinutes).toBe(MAX_BACKOFF_MINUTES);
+
+	at = new Date(at.getTime() + 60_000);
+	store.record("f1", { verdict: "unchanged", observation: "back up, 2380 yuan", reason: "due" }, at, 3);
+	expect(store.get("f1")?.backoffMinutes).toBeUndefined();
+	expect(new Date(store.get("f1")?.nextDueAt ?? 0).getTime() - at.getTime()).toBe(1440 * 60_000);
+});
+
+test("a new way of checking ends the backing off; the list and the text channels say an item backs off", () => {
+	const store = new FollowupStore(file);
+	store.add(input(), T0);
+	for (let n = 1; n <= 4; n++) store.record("f1", { verdict: "unknown", observation: "down", reason: "due" }, minutes(n), 3);
+	expect(store.get("f1")?.backoffMinutes).toBe(240);
+	const view = followupView(store.get("f1") as NonNullable<ReturnType<FollowupStore["get"]>>);
+	expect(view.backoffMinutes).toBe(240);
+	expect(view.nextDueAt).toBe(new Date(minutes(4).getTime() + 240 * 60_000).toISOString());
+	expect(renderServerMessage({ type: "followups", followups: [view] })).toContain("looked at only every 4 h");
+
+	store.change("f1", { check: "https://example.com/fares/v2/sha-kix" }, minutes(5));
+	expect(store.get("f1")?.backoffMinutes).toBeUndefined();
+	expect(store.get("f1")?.unknownStreak).toBe(0);
+});
+
+test("an item that backs off is not looked at again for an idle conversation, only at its own time", () => {
+	const store = new FollowupStore(file);
+	store.add(input({ everyMinutes: 24 * 60 }), T0);
+	store.add(input({ everyMinutes: 24 * 60 }), T0);
+	for (let n = 1; n <= 4; n++) store.record("f1", { verdict: "unknown", observation: "down", reason: "due" }, minutes(n), 3);
+	const plan = planChecks(store.list(), { now: minutes(600), frontBusy: false, lastPersonAt: minutes(300), runsToday: 0, ready: true, checking: false }, DEFAULT_FOLLOWUP_LIMITS);
+	expect("run" in plan && plan.run.map(({ item }) => item.id)).toEqual(["f2"]);
+});
+
+// ---------- the record of a check ----------
+
+const trace = (steps: number): CheckTrace => ({
+	ended: "finished",
+	ms: 1200,
+	tokens: 900,
+	items: ["f1"],
+	steps: Array.from({ length: steps }, (_, n) => ({ tool: "web_fetch", summary: `https://example.com/${n}`, status: "ok" as const, output: "page" })),
+});
+
+test("a record keeps at most a fixed number of steps, and only the most recent checks keep theirs", () => {
+	const store = new FollowupStore(file);
+	store.add(input(), T0);
+	for (let n = 1; n <= TRACES_KEPT + 2; n++) store.record("f1", { verdict: "unchanged", observation: `check ${n}`, reason: "due", trace: trace(TRACE_STEPS_MAX + 4) }, minutes(n), 3);
+	const history = store.get("f1")?.history ?? [];
+	expect(history.map((check) => check.n)).toEqual([1, 2, 3, 4, 5]);
+	expect(history.map((check) => check.trace !== undefined)).toEqual([false, false, true, true, true]);
+	expect(store.checkOf("f1", 5)?.trace?.steps).toHaveLength(TRACE_STEPS_MAX);
+	expect(store.checkOf("f1", 5)?.trace?.stepsLeftOut).toBe(4);
+	// The list shows that a record exists, not the record.
+	const view = followupView(store.get("f1") as NonNullable<ReturnType<FollowupStore["get"]>>);
+	expect(view.history.map((check) => check.hasTrace)).toEqual([false, false, true, true, true]);
+	expect(JSON.stringify(view)).not.toContain("https://example.com/0");
+});
+
+// ---------- in the daemon ----------
+
+const call = (name: string, args: Record<string, unknown>): FakeReply => ({ toolCalls: [{ name, args }] });
+const isChecker = (request: RecordedRequest) => systemPromptOf(request).startsWith(CHECKER_SYSTEM_PROMPT);
+const isFront = (request: RecordedRequest) => systemPromptOf(request).startsWith(FRONT_SYSTEM_PROMPT);
+
+async function start(overrides: Partial<Config> = {}) {
+	daemon = await startDaemon({ ...testConfig(dir, llm), followups: { ...DEFAULT_FOLLOWUP_LIMITS, checkIntervalMs: 0 }, ...overrides });
+	return daemon;
+}
+
+function addItem(running: Daemon) {
+	return running.followups.store.add({ ...input(), firstCheckAt: new Date(Date.now() - 1000), createdBy: "test" }, new Date());
+}
+
+test("a finding that waits for a busy front session reaches it after a restart, and only once", async () => {
+	const changed = call("followup_verdict", { id: "f1", verdict: "changed", observation: "1890 yuan", note: "The fare fell to 1890 yuan.", evidence: ["https://example.com/fares/sha-kix"] });
+	llm.setResponder((request) => {
+		if (isChecker(request)) return lastMessageOf(request).role === "user" ? changed : { text: "done" };
+		const last = lastMessageOf(request);
+		// The person's message keeps the front session busy for a long while.
+		if (last.text === "tell me a long story") return { text: "Once upon a time", delayMs: 5_000 };
+		return { text: last.text.includes('followup="f1"') ? "FRONT: The fare fell to 1890 yuan." : "FRONT: ok" };
+	});
+	const first = await start();
+	addItem(first);
+	const client = await connect(first.port, channelToken(dir));
+	client.send({ type: "user_message", text: "tell me a long story" });
+	await waitFor(() => first.frontBusy, "the front session to be busy");
+	expect(first.followups.runner.runNow("f1")).toEqual({ started: true });
+	await first.followups.runner.idle();
+	expect(first.followups.runner.pendingReports).toBe(1);
+	client.close();
+	await first.stop();
+	daemon = undefined;
+
+	const frontWakes = () => llm.requests.filter((request) => isFront(request) && lastMessageOf(request).text.includes('followup="f1"')).length;
+	expect(frontWakes()).toBe(0);
+	const second = await start();
+	const after = await connect(second.port, channelToken(dir));
+	await waitFor(() => after.said().includes("FRONT: The fare fell to 1890 yuan."), "the finding after the restart");
+	expect(frontWakes()).toBe(1);
+	expect(second.followups.runner.pendingReports).toBe(0);
+	after.close();
+	await second.stop();
+	daemon = undefined;
+
+	const third = await start();
+	await Bun.sleep(300);
+	expect(frontWakes()).toBe(1);
+	expect(third.followups.runner.pendingReports).toBe(0);
+});
+
+test("each check keeps a record of its tool calls, cut and redacted, readable through the API and never given to a model", async () => {
+	const running = await start();
+	const token = channelToken(dir);
+	const workspace = join(dir, "workspace");
+	mkdirSync(workspace, { recursive: true });
+	writeFileSync(join(workspace, "big.txt"), `MARKER-FROM-A-FILE ${token} ${"x".repeat(5000)}`);
+	writeFileSync(join(dir, "outside.txt"), "outside");
+	let checks = 0;
+	llm.setResponder((request) => {
+		if (!isChecker(request)) return { text: "[silent]" };
+		const last = lastMessageOf(request);
+		if (last.role === "user") {
+			checks++;
+			return checks === 1 ? { toolCalls: [{ name: "read", args: { path: "big.txt" } }, { name: "read", args: { path: "../outside.txt" } }], usage: { input: 400, output: 20 } } : { text: "nothing" };
+		}
+		// It ends without a verdict: unknown, and the record says why.
+		return { text: "I could not tell." };
+	});
+	addItem(running);
+	running.followups.runner.runNow("f1");
+	await running.followups.runner.idle();
+
+	const api = (path: string) => fetch(`http://127.0.0.1:${running.port}/api/v1${path}`, { headers: { authorization: `Bearer ${token}` } });
+	const item = (await (await api("/followups/f1")).json()) as { followup: { history: Array<Record<string, unknown>> } };
+	expect(item.followup.history).toMatchObject([{ n: 1, verdict: "unknown", hasTrace: true }]);
+	expect(item.followup.history[0]?.trace).toBeUndefined();
+
+	const answer = (await (await api("/followups/f1/checks/1")).json()) as { check: { verdict: string; trace: CheckTrace } };
+	expect(answer.check.verdict).toBe("unknown");
+	const record = answer.check.trace;
+	expect(record).toMatchObject({ ended: "finished", items: ["f1"] });
+	expect(record.tokens).toBeGreaterThan(0);
+	expect(record.ms).toBeGreaterThanOrEqual(0);
+	expect(record.steps.map((step) => [step.tool, step.summary.endsWith("txt"), step.status])).toEqual([
+		["read", true, "ok"],
+		["read", true, "error"],
+	]);
+	const [inside, outside] = record.steps;
+	expect(inside?.output.length).toBe(STEP_OUTPUT_CHARS);
+	expect(inside).toMatchObject({ outputTruncated: true });
+	expect(inside?.output).toContain("MARKER-FROM-A-FILE [redacted]");
+	expect(JSON.stringify(record)).not.toContain(token);
+	expect(outside?.output).toContain("outside the workspace");
+
+	expect((await api("/followups/f1/checks/2")).status).toBe(404);
+	expect((await api("/followups/f9/checks/1")).status).toBe(404);
+	expect((await api("/followups/f1/checks/zero")).status).toBe(400);
+
+	// The next check is not shown the record: no model reads it.
+	running.followups.runner.runNow("f1");
+	await running.followups.runner.idle();
+	const secondPrompt = lastMessageOf(llm.requests.filter(isChecker).at(-1) as RecordedRequest).text;
+	expect(secondPrompt).toContain('<item id="f1"');
+	expect(secondPrompt).not.toContain("MARKER-FROM-A-FILE");
+	expect(llm.requests.filter(isFront).some((request) => JSON.stringify(request.body).includes("MARKER-FROM-A-FILE"))).toBe(false);
+});
+
+test("the Telegram help names /followups", async () => {
+	const telegram: FakeTelegram = startFakeTelegram();
+	try {
+		await start({ telegram: { token: "123:TEST", chatId: 42, apiRoot: telegram.url } });
+		telegram.push(42, "/start");
+		await waitFor(() => telegram.sent.length > 0, "the help text");
+		expect(telegram.sent[0]?.text).toContain("/followups");
+	} finally {
+		await daemon?.stop();
+		daemon = undefined;
+		await telegram.stop();
+	}
+});

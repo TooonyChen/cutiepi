@@ -177,6 +177,15 @@ Done when: a recording sent from the app comes back as text in both styles and n
 
 Done when: asked to keep an eye on something, the front session adds a follow-up and no trigger; a due item is checked by a session that cannot write a file, run a command or call a peer tool even with those tools attached; an unchanged check wakes nobody; a change reaches the person in one message with its evidence, and at night is held; three checks that cannot find out tell the front session once; a check does not start while the person talks, past the daily cap or past the cap on live sessions.
 
+Second round, from what the first one left open:
+
+- Findings for the front session are saved with their verdict in one write (`findings` in `followups.json`) and removed once handed over, so a restart between the verdict and the hand-over loses nothing and nothing is handed over twice. A deleted item's finding is dropped.
+- Each check keeps a record of what its session did (`src/followup-trace.ts`): its tool calls in order, each with a one-line summary, ok or error, and the first 2,000 characters of its output, redacted, as in a task's conversation; how it ended, its tokens and duration, and the items it checked. At most 30 steps, kept on an item's 3 most recent checks. Checks are numbered (`n`). `GET /api/v1/followups/:id/checks/:n` reads one; the list says `hasTrace`. No model is given the record.
+- Backing off: past the unknown limit, once the front session was told, each further unknown doubles the interval in use, up to a week (`backoffMinutes`); a known verdict or a new way of checking or interval restores the item's own. An item that backs off is not checked for an idle conversation.
+- `/followups` is in the Telegram help.
+
+Done when: a finding that waited for a busy front session reaches it after a restart, once, and not again after another restart; a check that said unknown shows, through the API, which calls it made and what came back, cut and without the daemon's secrets, and the next check's prompt does not contain it; a dead site is looked at after 1, 2, 4 and at most 7 days and at its own interval again once it answers.
+
 ## Later, not now
 
 - Relevance-based pruning of the front session's context (stub plus recall). Only worth doing once M3 shows the front window still fills too fast.

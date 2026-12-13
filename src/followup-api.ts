@@ -5,7 +5,7 @@
 
 import type { Hono } from "hono";
 import type { RunNowRefusal } from "./followup-runner.ts";
-import type { FollowupView } from "./followups.ts";
+import type { FollowupCheck, FollowupView } from "./followups.ts";
 
 export interface FollowupApiDeps {
 	list(): FollowupView[];
@@ -13,6 +13,8 @@ export interface FollowupApiDeps {
 	/** Ends an active item as cancelled. Undefined when there is no such item or it has ended already. */
 	end(id: string, reason: string): FollowupView | undefined;
 	remove(id: string): boolean;
+	/** One check of an item, with what the check session did. Undefined when the item or the check is not kept. */
+	check(id: string, n: number): FollowupCheck | undefined;
 	runNow(id: string): { started: true } | { refused: RunNowRefusal };
 }
 
@@ -29,6 +31,16 @@ export function mountFollowupRoutes(api: Hono, deps: FollowupApiDeps): void {
 	api.get("/followups/:id", (c) => {
 		const followup = deps.get(c.req.param("id"));
 		return followup ? c.json({ followup }) : c.json({ error: "there is no such follow-up" }, 404);
+	});
+
+	// Read only. The record holds text from pages: data for the person, never fed to a model.
+	api.get("/followups/:id/checks/:n", (c) => {
+		const raw = c.req.param("n");
+		const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+		if (!Number.isSafeInteger(n) || n < 1) return c.json({ error: "n must be a whole number of at least 1" }, 400);
+		if (!deps.get(c.req.param("id"))) return c.json({ error: "there is no such follow-up" }, 404);
+		const check = deps.check(c.req.param("id"), n);
+		return check ? c.json({ check }) : c.json({ error: "this check is not kept" }, 404);
 	});
 
 	api.post("/followups/:id/end", async (c) => {
