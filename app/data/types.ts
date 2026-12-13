@@ -225,6 +225,44 @@ export interface SettingsView {
   };
   /** "HH:MM-HH:MM" in the daemon's local time, or "off". */
   quietHours: string;
+  /** Speech to text; absent from a daemon from before it. */
+  voice?: VoiceView;
+}
+
+export type VoiceStyle = "qwen" | "openai";
+
+/** Speech to text as the daemon shows it. The key is never sent back. */
+export interface VoiceView {
+  style: VoiceStyle;
+  baseUrl: string | null;
+  id: string | null;
+  apiKeySet: boolean;
+  /** null: the model detects the language. */
+  language: string | null;
+  /** A recording can be transcribed. */
+  ready: boolean;
+  maxBytes: number;
+  /** null: the server decides. */
+  maxSeconds: number | null;
+  /** The media types the style takes. */
+  accepts: string[];
+}
+
+export interface VoicePatch {
+  style?: VoiceStyle;
+  baseUrl?: string | null;
+  id?: string | null;
+  apiKey?: string | null;
+  language?: string | null;
+}
+
+/** What POST /api/v1/settings/voice/test answers. */
+export type VoiceTestResult = { ok: true; ms: number } | { ok: false; code?: string; error: string };
+
+/** What POST /api/v1/voice/transcriptions answers. */
+export interface Transcription {
+  text: string;
+  language?: string;
 }
 
 /** The fields of a model a change may hold. Text sets; null clears (`apiKey`, `baseUrl`, `id`). */
@@ -245,6 +283,7 @@ export interface SettingsPatch {
   search?: { model: string };
   telegram?: { token?: string | null; chatId?: number | null };
   quietHours?: string;
+  voice?: VoicePatch;
 }
 
 /** What POST /api/v1/settings/models/test answers. */

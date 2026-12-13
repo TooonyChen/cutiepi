@@ -1,4 +1,4 @@
-// The settings window: 通用 (this device), then the daemon's 模型, 渠道, 通知, 连接 and
+// The settings window: 通用 (this device), then the daemon's 模型, 语音, 渠道, 通知, 连接 and
 // 关于. It loads what the daemon says about itself when it opens; the daemon's settings
 // are the store's, kept fresh by the `settings` event.
 //
@@ -28,8 +28,9 @@ import { ConnectionSection } from "./ConnectionSection";
 import { GeneralSection } from "./GeneralSection";
 import { ModelsSection } from "./ModelsSection";
 import { NotificationsSection } from "./NotificationsSection";
+import { VoiceSection } from "./VoiceSection";
 
-export type SettingsKey = "general" | "models" | "channels" | "notifications" | "connection" | "about";
+export type SettingsKey = "general" | "models" | "voice" | "channels" | "notifications" | "connection" | "about";
 
 type Section = { key: SettingsKey; label: string; glyph: GlyphName; group: string };
 
@@ -127,6 +128,7 @@ export function Settings(props: {
   const sections = (): Section[] => [
     { key: "general", label: s.sectionGeneral, glyph: "gear", group: s.groupApp },
     { key: "models", label: s.sectionModels, glyph: "model", group: s.groupDaemon },
+    { key: "voice", label: s.sectionVoice, glyph: "mic", group: s.groupDaemon },
     { key: "channels", label: s.sectionChannels, glyph: "send", group: s.groupDaemon },
     { key: "notifications", label: s.sectionNotifications, glyph: "bell", group: s.groupDaemon },
     { key: "connection", label: s.sectionConnection, glyph: "web", group: s.groupDaemon },
@@ -145,6 +147,9 @@ export function Settings(props: {
         </If>
         <If when={active() === "models"}>
           <ModelsSection settings={props.store.daemonSettings} compact={props.compact} />
+        </If>
+        <If when={active() === "voice"}>
+          <VoiceSection settings={props.store.daemonSettings} compact={props.compact} />
         </If>
         <If when={active() === "channels"}>
           <ChannelsSection settings={props.store.daemonSettings} compact={props.compact} />

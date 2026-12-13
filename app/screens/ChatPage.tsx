@@ -25,6 +25,7 @@ import { s } from "../strings";
 import { BrowserBlock } from "./BrowserBlock";
 import type { SettingsKey } from "./settings/Settings";
 import { toastRoom } from "./toastRoom";
+import { composerVoice } from "./voice";
 
 /**
  * The daemon's one answer while no model is configured (docs/api.md). It is shown in the app's
@@ -221,6 +222,15 @@ export function ChatPage(props: { store: Store; onOpenSettings?: (section: Setti
   const tick = setInterval(() => now.set(Date.now()), 30_000);
   cleanup(() => clearInterval(tick));
   const focusKey = signal(0);
+  const draft = signal("");
+  // The microphone: what is said goes into the field, to be read and sent by hand (screens/voice.tsx).
+  const voice = composerVoice({
+    store,
+    draft,
+    setDraft: (text) => draft.set(text),
+    focus: () => focusKey.set(focusKey() + 1),
+    ...(props.onOpenSettings ? { openSettings: () => props.onOpenSettings?.("voice") } : {}),
+  });
 
   const blocks = (): Block[] => {
     const entries = arrangeThread(store.messages(), store.tasks(), store.hasOlder());
@@ -260,14 +270,22 @@ export function ChatPage(props: { store: Store; onOpenSettings?: (section: Setti
       bottomInset={172 + toastRoom()}
       composer={
         // Moves up while a toast shows, so the toast covers no control (screens/toastRoom.ts).
-        <View class="transition-all duration-200" style={{ marginBottom: toastRoom() }} testID="chat-composer">
+        <View class="flex-col gap-2 transition-all duration-200" style={{ marginBottom: toastRoom() }} testID="chat-composer">
+          {voice.status()}
           <PromptBar
             tall
-            labels={{ placeholder: s.composerPlaceholder }}
+            labels={{ placeholder: s.composerPlaceholder, ...voice.bar().labels }}
             hideAttach
-            hideDictation
+            hideDictation={voice.bar().hideDictation}
+            listening={voice.bar().listening}
+            onDictationToggle={voice.bar().onDictationToggle}
             focusKey={focusKey()}
-            onSend={(text) => store.send(text)}
+            value={draft()}
+            onChange={(text) => draft.set(text)}
+            onSend={(text) => {
+              draft.set("");
+              store.send(text);
+            }}
           />
         </View>
       }

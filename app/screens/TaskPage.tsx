@@ -37,7 +37,9 @@ import type { PendingTaskMessage, TaskSendResult } from "../data/taskConversatio
 import { type TaskBlock, type TaskItem, arrangeTask, currentStep, inputKind, openQuestion, taskWorking, toolKind, toolName } from "../data/taskThread";
 import type { StepEntry, TaskView } from "../data/types";
 import { s } from "../strings";
+import type { SettingsKey } from "./settings/Settings";
 import { toastRoom } from "./toastRoom";
+import { composerVoice } from "./voice";
 
 /** The newer of two views of the task (the page's and the live list's). */
 function newer(a: TaskView | null | undefined, b: TaskView | null | undefined): TaskView | null {
@@ -241,7 +243,7 @@ export function outcomeText(result: TaskSendResult): string {
   return result.tooOld ? s.taskRefusedTooOld : s.taskRefusedFor(result.code, result.reason);
 }
 
-export function TaskPage(props: { store: Store; id: string; onBack: () => void }) {
+export function TaskPage(props: { store: Store; id: string; onBack: () => void; onOpenSettings?: (section: SettingsKey) => void }) {
   const store = props.store;
   const conversation = store.openTask(props.id);
   cleanup(() => conversation.close());
@@ -251,6 +253,14 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void }
   const draft = signal("");
   const focusKey = signal(0);
   const askStop = signal(false);
+  // The microphone, as in the conversation: the text goes into the field, nothing is sent.
+  const voice = composerVoice({
+    store,
+    draft,
+    setDraft: (text) => draft.set(text),
+    focus: () => focusKey.set(focusKey() + 1),
+    ...(props.onOpenSettings ? { openSettings: () => props.onOpenSettings?.("voice") } : {}),
+  });
   /** A question just answered here: its card goes at once, before the task says so. */
   const answered = signal<number | null>(null);
 
@@ -393,11 +403,14 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void }
                   </View>
                 )}
               </If>
+              {voice.status()}
               <PromptBar
                 tall
-                labels={{ placeholder: placeholder() }}
+                labels={{ placeholder: placeholder(), ...voice.bar().labels }}
                 hideAttach
-                hideDictation
+                hideDictation={voice.bar().hideDictation}
+                listening={voice.bar().listening}
+                onDictationToggle={voice.bar().onDictationToggle}
                 focusKey={focusKey()}
                 value={draft()}
                 onChange={(text) => draft.set(text)}

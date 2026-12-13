@@ -7,7 +7,9 @@
 import { batch, computed, signal } from "nsh";
 import { type Api, ApiError } from "./api";
 import { createDaemonSettings } from "./daemonSettings";
+import type { Recorder } from "./recorder";
 import { type TaskConversation, createTaskConversation } from "./taskConversation";
+import { createVoice } from "./voice";
 import type {
   BrowserState,
   ClientEvent,
@@ -68,6 +70,8 @@ export interface StoreOptions {
   backoffMs?: { first: number; max: number };
   /** Wait this long after typing stops before searching memory. */
   searchDebounceMs?: number;
+  /** The microphone, where the platform has one the app can use (speech to text). */
+  recorder?: Recorder;
 }
 
 function byId(a: Message, b: Message) {
@@ -108,6 +112,7 @@ export function createStore(options: StoreOptions) {
   const taskPages = signal<boolean | null>(null);
 
   const daemonSettings = createDaemonSettings(api, (error) => fail(error));
+  const voice = createVoice({ api, recorder: options.recorder, settings: () => daemonSettings.view()?.voice, clock });
 
   let socket: SocketHandle | null = null;
   let open = false;
@@ -428,8 +433,10 @@ export function createStore(options: StoreOptions) {
     waitingTasks,
     replying,
     taskPages,
-    /** The daemon's settings: models, history search, Telegram, quiet hours. */
+    /** The daemon's settings: models, history search, Telegram, quiet hours, voice. */
     daemonSettings,
+    /** Speech to text in the composer. */
+    voice,
 
     start() {
       stopped = false;
@@ -437,6 +444,7 @@ export function createStore(options: StoreOptions) {
     },
     stop() {
       stopped = true;
+      voice.cancel();
       if (retry !== undefined) clock.clearTimeout(retry);
       if (searchTimer !== undefined) clock.clearTimeout(searchTimer);
       socket?.close();

@@ -32,7 +32,7 @@ function fakeDaemon() {
       return json(200, { messages: list.slice(-limit), hasMore: list.length > limit });
     }
     if (path === "/messages" && request.method === "POST") {
-      const text = (JSON.parse(request.body ?? "{}") as { text: string }).text;
+      const text = (JSON.parse(typeof request.body === "string" ? request.body : "{}") as { text: string }).text;
       posted.push(text);
       const m = msg(history.length + 1, "user", text);
       history.push(m);

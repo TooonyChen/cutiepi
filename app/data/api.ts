@@ -18,7 +18,10 @@ import type {
   TaskDetail,
   TaskMessageDelivered,
   TaskView,
+  Transcription,
   TriggerView,
+  VoicePatch,
+  VoiceTestResult,
 } from "./types";
 
 export interface HttpResponse {
@@ -29,7 +32,8 @@ export interface HttpResponse {
 export interface HttpRequest {
   method: string;
   headers: Record<string, string>;
-  body?: string;
+  /** JSON text, or a recording's bytes (voice). */
+  body?: string | Blob | Uint8Array;
 }
 
 export type HttpFetch = (url: string, request: HttpRequest) => Promise<HttpResponse>;
@@ -71,15 +75,16 @@ export type Api = ReturnType<typeof createApi>;
 export function createApi(connection: Connection, fetchImpl: HttpFetch) {
   const base = `${normalizeAddress(connection.address)}/api/v1`;
 
-  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async function call<T>(method: string, path: string, body?: unknown, raw?: { data: Blob | Uint8Array; type: string }): Promise<T> {
     const headers: Record<string, string> = { authorization: `Bearer ${connection.token}` };
     if (body !== undefined) headers["content-type"] = "application/json";
+    if (raw) headers["content-type"] = raw.type;
     let response: HttpResponse;
     try {
       response = await fetchImpl(`${base}${path}`, {
         method,
         headers,
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        ...(raw ? { body: raw.data } : body !== undefined ? { body: JSON.stringify(body) } : {}),
       });
     } catch (error) {
       throw new ApiError(0, error instanceof Error ? error.message : String(error));
@@ -141,5 +146,9 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
     testModel: (body: { which: "main" | "background" } & ModelCheckFields) => call<ModelTestResult>("POST", "/settings/models/test", body),
     listModels: (body: { which: "main" | "background"; baseUrl?: string; apiKey?: string }) =>
       call<ModelListResult>("POST", "/settings/models/list", body),
+    /** A short tone made by the daemon, sent to the voice provider with these fields or the saved ones. */
+    testVoice: (body: VoicePatch) => call<VoiceTestResult>("POST", "/settings/voice/test", body),
+    /** A recording, sent as it is with its media type; the text comes back to this client only. */
+    transcribe: (data: Blob | Uint8Array, type: string) => call<Transcription>("POST", "/voice/transcriptions", undefined, { data, type }),
   };
 }

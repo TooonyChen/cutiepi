@@ -1,0 +1,92 @@
+// Speech to text in a composer, shared by the conversation and the task page: the PromptBar's
+// own dictation button (Beautiful UI) starts and stops a recording, a row above the composer
+// says it is recording (Beautiful UI's LoadingState with the time) or transcribing, with a
+// Cancel button (Beautiful UI's Button), and the text goes into the field for the person to
+// read and send. What went wrong is a Toast in the app's words. While speech to text is not
+// set up on the daemon, the button opens 设置 > 语音 instead; on a daemon or a platform
+// without it, there is no button.
+
+import type { JSX } from "nsh";
+import { View } from "nsh";
+import { Button } from "../components/Button";
+import { LoadingState } from "../components/LoadingState";
+import { toast } from "../components/ui/toast";
+import type { Store } from "../data/store";
+import type { VoiceFailure } from "../data/voice";
+import { s } from "../strings";
+
+/** The words of a failure, in the app's language: the recorder's, or the daemon's refusal by its `code`. */
+export function voiceFailureText(failure: VoiceFailure): string {
+  if (failure.kind === "refused") return s.voiceRefusedFor(failure.code, failure.reason);
+  if (failure.kind === "denied") return s.voiceDenied;
+  if (failure.kind === "no_device") return s.voiceNoDevice;
+  return s.voiceUnsupported;
+}
+
+/** The text added to what is typed: after it, with a space between when needed. */
+export function withDictated(draft: string, text: string): string {
+  if (!draft) return text;
+  return /\s$/.test(draft) ? `${draft}${text}` : `${draft} ${text}`;
+}
+
+export function composerVoice(props: {
+  store: Store;
+  draft: () => string;
+  setDraft: (text: string) => void;
+  /** Puts the keyboard focus back in the field. */
+  focus: () => void;
+  /** Opens 设置 > 语音, for a daemon where speech to text is not set up. */
+  openSettings?: () => void;
+}) {
+  const voice = props.store.voice;
+  const shown = () => voice.available() && (voice.ready() || !!props.openSettings);
+  const busy = () => voice.phase() !== "idle";
+
+  const toggle = () => {
+    if (!voice.ready()) {
+      props.openSettings?.();
+      return;
+    }
+    const phase = voice.phase();
+    if (phase === "recording") {
+      void voice.stop();
+      return;
+    }
+    if (phase !== "idle") return;
+    void voice.start({
+      onText: (text) => {
+        if (!text) {
+          toast(s.voiceNothingHeard, { id: "voice", testID: "voice-note" });
+          return;
+        }
+        props.setDraft(withDictated(props.draft(), text));
+        props.focus();
+      },
+      onFailure: (failure) => toast.error(voiceFailureText(failure), { id: "voice", testID: "voice-note" }),
+      onLimit: () => toast(s.voiceLimit, { id: "voice-limit", testID: "voice-limit" }),
+    });
+  };
+
+  /** The row above the composer while it records or transcribes. */
+  const status = (): JSX.Element => (
+    <If when={busy()}>
+      <View class="flex-row items-center justify-between gap-3 px-1" testID="voice-status">
+        <If when={voice.phase() === "transcribing"} else={<LoadingState label={s.voiceRecording} elapsed={voice.seconds()} />}>
+          <LoadingState label={s.voiceTranscribing} />
+        </If>
+        <Button variant="quiet" size="xs" label={s.cancel} onPress={() => voice.cancel()} testID="voice-cancel" />
+      </View>
+    </If>
+  );
+
+  return {
+    /** The PromptBar props for its dictation button. */
+    bar: () => ({
+      hideDictation: !shown(),
+      listening: voice.phase() === "recording",
+      onDictationToggle: toggle,
+      labels: { listening: s.voiceListening, dictate: voice.ready() ? s.voiceDictate : s.voiceSetUp, stopDictating: s.voiceStop },
+    }),
+    status,
+  };
+}

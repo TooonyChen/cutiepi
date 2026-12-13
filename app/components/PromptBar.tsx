@@ -47,6 +47,9 @@ export type PromptBarLabels = {
   noMatches: string;
   connect: string;
   connected: string;
+  /** The dictation button's names for screen readers (an extension for the app, see PORTING.md). */
+  dictate: string;
+  stopDictating: string;
 };
 
 export type PromptBarProps = {
@@ -73,8 +76,9 @@ export type PromptBarProps = {
   listening?: boolean;
   onDictationToggle?: () => void;
   /**
-   * Keep the plus or the mic out of sight (their place in the grid stays). With both
-   * hidden and no models, the bar is bare: the field and the send button on one row.
+   * Keep the plus or the mic out of sight (their place in the grid stays). With the plus
+   * hidden and no models, the bar is bare: the field, the mic unless hidden, and the send
+   * button on one row.
    */
   hideAttach?: boolean;
   hideDictation?: boolean;
@@ -90,6 +94,8 @@ const DEFAULT_LABELS: PromptBarLabels = {
   noMatches: "No matches for",
   connect: "Connect",
   connected: "Connected",
+  dictate: "Start dictation",
+  stopDictating: "Stop dictation",
 };
 
 /** The last @word or /word being typed, if any. */
@@ -194,7 +200,10 @@ export function PromptBar(props: PromptBarProps) {
     active.set(0);
   });
 
-  const bare = () => props.hideAttach === true && props.hideDictation === true && (props.models?.length ?? 0) === 0;
+  // Bare: no plus and no models; the dictation button, when shown, sits in the same row (an
+  // extension for the app, see PORTING.md).
+  const bare = () => props.hideAttach === true && (props.models?.length ?? 0) === 0;
+  const bareMic = () => bare() && props.hideDictation !== true;
   const wide = () =>
     !bare() &&
     (props.tall === true || draft().includes("\n") || (inlineWidth() > 0 && textWidth() + 8 > inlineWidth()));
@@ -341,7 +350,9 @@ export function PromptBar(props: PromptBarProps) {
         <View
           class={`grid items-end gap-x-1 gap-y-1.5 ${
             bare()
-              ? "grid-cols-[minmax(0,1fr)_28px]"
+              ? bareMic()
+                ? "grid-cols-[minmax(0,1fr)_28px_28px]"
+                : "grid-cols-[minmax(0,1fr)_28px]"
               : wide()
                 ? "grid-cols-[28px_auto_minmax(0,1fr)_28px_28px]"
                 : "grid-cols-[28px_minmax(0,1fr)_auto_28px_28px]"
@@ -454,15 +465,16 @@ export function PromptBar(props: PromptBarProps) {
             )}
           </If>
 
-          <If when={!bare()}>
+          <If when={!bare() || bareMic()}>
             <Button
               onPress={() => props.onDictationToggle?.()}
-              accessibilityLabel={props.listening ? "Stop dictation" : "Start dictation"}
+              accessibilityLabel={props.listening ? t("stopDictating") : t("dictate")}
+              testID="prompt-mic"
               accessibilityState={{ pressed: props.listening ?? false }}
               disabled={props.hideDictation ?? false}
               class={`size-7 items-center justify-center transition-all duration-150 active:scale-[0.94] ${control()} ${
                 props.listening ? "bg-accent-tint text-accent-ink" : "text-ink-3 hover:bg-hover hover:text-ink"
-              } ${props.hideDictation ? "invisible" : ""} col-start-4 ${wide() ? "row-start-2" : "row-start-1"}`}
+              } ${props.hideDictation ? "invisible" : ""} ${bare() ? "col-start-2 row-start-1" : `col-start-4 ${wide() ? "row-start-2" : "row-start-1"}`}`}
             >
               <If when={props.listening} else={<Icon glyph="mic" size={15} />}>
                 <LevelMeter />
@@ -470,7 +482,7 @@ export function PromptBar(props: PromptBarProps) {
             </Button>
           </If>
 
-          <View class={bare() ? "col-start-2 row-start-1" : `col-start-5 ${wide() ? "row-start-2" : "row-start-1"}`}>
+          <View class={bare() ? `${bareMic() ? "col-start-3" : "col-start-2"} row-start-1` : `col-start-5 ${wide() ? "row-start-2" : "row-start-1"}`}>
             <SendButton enabled={canSend()} round={pill()} testID="prompt-send" onPress={send} />
           </View>
         </View>

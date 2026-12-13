@@ -6,6 +6,7 @@
 // and the task events), as docs/api.md describes them.
 
 import type { HttpFetch } from "../../data/api";
+import { type Recorder, RecorderError } from "../../data/recorder";
 import type { OpenSocket, SocketHandlers } from "../../data/store";
 import type { BrowserState, ConversationSummary, ListedModel, Message, ModelView, SettingsView, StepEntry, TaskDetail, TaskEntry, TriggerView } from "../../data/types";
 
@@ -153,6 +154,12 @@ export function createFakeDaemon() {
     listGone?: boolean;
     noTaskPages?: boolean;
     refuseTask?: string;
+    /** A daemon from before speech to text: no `voice` in the settings and no voice routes. */
+    noVoice?: boolean;
+    /** A refusal code POST /voice/transcriptions answers with. */
+    refuseVoice?: string;
+    /** What the transcription says ("" for nothing heard). */
+    transcript?: string;
   } = {};
   /** What POST /settings/models/list answers for an endpoint; `failing` endpoints answer an error. */
   const endpointModels: ListedModel[] = [
@@ -166,10 +173,11 @@ export function createFakeDaemon() {
   const isEffort = (v: unknown) => typeof v === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(v);
   // The daemon's settings, as docs/api.md describes them. The keys are kept here only, as the
   // daemon keeps them: GET says whether one is set. Made-up values, never a real key.
-  const secrets: { main: string | null; background: string | null; telegram: string | null } = {
+  const secrets: { main: string | null; background: string | null; telegram: string | null; voice: string | null } = {
     main: "fake-main-key",
     background: null,
     telegram: "123456:fake-telegram-token-for-tests",
+    voice: "fake-voice-key",
   };
   const settings: SettingsView = {
     models: {
@@ -190,6 +198,47 @@ export function createFakeDaemon() {
       ],
     },
     quietHours: "23:00-08:00",
+    voice: {
+      style: "qwen",
+      baseUrl: "https://ws-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+      id: "qwen3-asr-flash",
+      apiKeySet: true,
+      language: null,
+      ready: true,
+      maxBytes: 10 * 1024 * 1024,
+      maxSeconds: 300,
+      accepts: ["audio/webm", "audio/ogg", "audio/opus", "audio/wav", "audio/mpeg", "audio/aac", "audio/flac"],
+    },
+  };
+  /** Ready: an address, a model and, for qwen, a key (src/voice-settings.ts). */
+  const refreshVoice = () => {
+    const voice = settings.voice;
+    if (!voice) return;
+    voice.apiKeySet = secrets.voice !== null;
+    voice.ready = !!(voice.baseUrl && voice.id && (voice.style === "openai" || secrets.voice));
+    voice.maxSeconds = voice.style === "qwen" ? (voice.maxSeconds ?? 300) : null;
+  };
+  const VOICE_STATUS: Record<string, number> = {
+    not_configured: 409,
+    too_large: 413,
+    unsupported_format: 415,
+    empty: 422,
+    provider_refused: 502,
+    provider_unreachable: 504,
+  };
+  /** The voice fields of a change or a test, checked as the daemon checks them. */
+  const checkVoice = (raw: unknown, path: string): Refusal | null => {
+    if (!isObject(raw)) return { error: `${path} must be an object`, field: path };
+    const at = (f: string) => (path ? `${path}.${f}` : f);
+    const bad = only(raw, ["style", "baseUrl", "id", "apiKey", "language"], path);
+    if (bad) return bad;
+    if ("style" in raw && raw.style !== "qwen" && raw.style !== "openai") return { error: `${at("style")} must be "qwen" or "openai"`, field: at("style") };
+    if ("baseUrl" in raw && raw.baseUrl !== null && (typeof raw.baseUrl !== "string" || !/^https?:\/\/[^\s@/]+(\/\S*)?$/.test(raw.baseUrl)))
+      return { error: `${at("baseUrl")} must be an http or https address`, field: at("baseUrl") };
+    if ("language" in raw && raw.language !== null && (typeof raw.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(raw.language)))
+      return { error: `${at("language")} must be a language code such as zh or en, or null`, field: at("language") };
+    if ("apiKey" in raw && raw.apiKey !== null && (typeof raw.apiKey !== "string" || /\s/.test(raw.apiKey) || !raw.apiKey)) return { error: `${at("apiKey")} must be a non-empty text without spaces`, field: at("apiKey") };
+    return null;
   };
   const refreshReady = () => {
     const main = settings.models.main;
@@ -306,7 +355,7 @@ export function createFakeDaemon() {
   /** PATCH /settings: all or nothing, the first wrong field named. */
   const patchSettings = (body: unknown): Refusal | null => {
     if (!isObject(body)) return { error: "send a JSON object with the settings to change", field: "" };
-    const bad = only(body, ["models", "search", "telegram", "quietHours"], "");
+    const bad = only(body, ["models", "search", "telegram", "quietHours", ...(state.noVoice ? [] : ["voice"])], "");
     if (bad) return bad;
     const models = body.models;
     if (models !== undefined) {
@@ -371,6 +420,20 @@ export function createFakeDaemon() {
         if (settings.telegram.chatId !== null) settings.telegram.waiting = [];
       }
     }
+    if ("voice" in body) {
+      const v = checkVoice(body.voice, "voice");
+      if (v) return v;
+      const raw = body.voice as Record<string, unknown>;
+      const voice = settings.voice;
+      if (voice) {
+        if ("style" in raw) voice.style = raw.style as "qwen" | "openai";
+        if ("baseUrl" in raw) voice.baseUrl = raw.baseUrl as string | null;
+        if ("id" in raw) voice.id = raw.id as string | null;
+        if ("language" in raw) voice.language = raw.language as string | null;
+        if ("apiKey" in raw) secrets.voice = raw.apiKey as string | null;
+        refreshVoice();
+      }
+    }
     if (typeof body.quietHours === "string") settings.quietHours = body.quietHours;
     if (isObject(body.search)) settings.search.model = String(body.search.model);
     return null;
@@ -414,6 +477,8 @@ export function createFakeDaemon() {
     const u = new URL(url);
     const path = u.pathname.replace("/api/v1", "");
     calls.push(`${request.method} ${path}`);
+    /** A JSON body as text; a recording's bytes are not text. */
+    const bodyText = typeof request.body === "string" ? request.body : undefined;
     const json = (status: number, body: unknown) => ({ status, text: async () => JSON.stringify(body) });
     if (request.headers.authorization !== "Bearer secret") return json(401, { error: "bad token" });
     if (path === "/status") return json(200, { api: 1, version: "0.4.2", lastMessageId: history.length, browser: { enabled: true, liveView: true, control: browser.control } });
@@ -429,8 +494,8 @@ export function createFakeDaemon() {
       const taskId = talkTo[1] as string;
       if (state.noTaskPages) return json(404, { error: "not found" });
       if (request.method === "POST") {
-        calls[calls.length - 1] = `POST ${path} ${request.body ?? ""}`;
-        return json(...talk(taskId, request.body ? JSON.parse(request.body) : undefined));
+        calls[calls.length - 1] = `POST ${path} ${bodyText ?? ""}`;
+        return json(...talk(taskId, bodyText ? JSON.parse(bodyText) : undefined));
       }
       const t = tasks.find((x) => x.id === taskId);
       if (!t) return json(404, { error: "there is no such task" });
@@ -492,12 +557,41 @@ export function createFakeDaemon() {
     if (path === "/memory/messages") {
       return json(200, { session: "s0", messages: [{ n: 1, role: "user", text: "我护照明年 3 月就到期了。", at: iso(2, 19) }] });
     }
+    if (path === "/voice/transcriptions" || path === "/settings/voice/test") {
+      if (state.noVoice || state.noSettings) return json(404, { error: "not found" });
+      const refuse = (code: string, reason: string) => json(VOICE_STATUS[code] ?? 400, { code, reason, error: reason });
+      if (path === "/settings/voice/test") {
+        const body: unknown = bodyText ? JSON.parse(bodyText) : {};
+        calls[calls.length - 1] = `POST ${path} ${redact(bodyText ?? "")}`;
+        const bad = checkVoice(body, "");
+        if (bad) return json(400, { error: bad.error, field: bad.field });
+        const fields = body as Record<string, unknown>;
+        const base = (fields.baseUrl as string | undefined) ?? settings.voice?.baseUrl ?? "";
+        if (base.includes("down")) return json(200, { ok: false, code: "provider_unreachable", error: "The provider could not be reached: Unable to connect" });
+        if (fields.apiKey === "wrong-key") return json(200, { ok: false, code: "provider_refused", error: "The provider refused the API key (HTTP 401)" });
+        return json(200, { ok: true, ms: 640 });
+      }
+      const body = request.body;
+      const size = body instanceof Uint8Array ? body.length : typeof body === "string" ? body.length : body ? body.size : 0;
+      calls[calls.length - 1] = `POST ${path} ${request.headers["content-type"] ?? ""} ${size} bytes`;
+      if (!settings.voice?.ready) return refuse("not_configured", "Speech to text is not set up.");
+      if (state.refuseVoice) return refuse(state.refuseVoice, `The daemon refused it (${state.refuseVoice}).`);
+      if (size === 0) return refuse("empty", "The request held no audio.");
+      return json(200, { text: state.transcript ?? "明天下午三点开会", language: "zh" });
+    }
     if (path === "/settings" || path === "/settings/models/test" || path === "/settings/models/list") {
       if (state.noSettings) return json(404, { error: `no route ${path}` });
       if ((state.noModelList || state.listGone) && path === "/settings/models/list") return json(404, { error: `no route ${path}` });
-      if (path === "/settings" && request.method === "GET") return json(200, state.noModelList ? withoutEfforts(settings) : settings);
-      const body: unknown = request.body ? JSON.parse(request.body) : undefined;
-      calls[calls.length - 1] = `${request.method} ${path} ${redact(request.body ?? "")}`;
+      if (path === "/settings" && request.method === "GET") {
+        const shown = state.noModelList ? withoutEfforts(settings) : settings;
+        if (state.noVoice) {
+          const { voice: _v, ...rest } = shown;
+          return json(200, rest);
+        }
+        return json(200, shown);
+      }
+      const body: unknown = bodyText ? JSON.parse(bodyText) : undefined;
+      calls[calls.length - 1] = `${request.method} ${path} ${redact(bodyText ?? "")}`;
       if (path === "/settings/models/test") return json(...testModel(body));
       if (path === "/settings/models/list") return json(...listModels(body));
       const refused = patchSettings(body);
@@ -586,6 +680,14 @@ export function createFakeDaemon() {
     openSocket,
     taskEntries,
     followed,
+    /** The microphone the app is given in the tests: no device, just a few bytes of "recording". */
+    recorder: fakeRecorder(),
+    /** Settings changed elsewhere; the daemon says so. */
+    voiceChanged(change: (voice: NonNullable<SettingsView["voice"]>) => void) {
+      if (settings.voice) change(settings.voice);
+      refreshVoice();
+      push({ type: "settings" });
+    },
     /** A new or changed entry of a task's conversation, pushed to the followers. */
     putEntry,
     nextN,
@@ -635,4 +737,38 @@ export function createFakeDaemon() {
       push({ type: "browser", control, task });
     },
   };
+}
+
+/**
+ * A recorder for the tests. `mode` makes it refuse as a browser does (the person said no, there
+ * is no microphone, no format the daemon takes); `bytesPerSecond` sets how fast the recording
+ * grows. It records nothing: stop gives a few bytes of WebM-labelled data.
+ */
+export function fakeRecorder() {
+  const fake = {
+    mode: "ok" as "ok" | "denied" | "no_device" | "unsupported",
+    bytesPerSecond: 4000,
+    started: 0,
+    stopped: 0,
+    cancelled: 0,
+    recorder: null as unknown as Recorder,
+  };
+  fake.recorder = {
+    async start() {
+      if (fake.mode !== "ok") throw new RecorderError(fake.mode);
+      fake.started++;
+      const began = Date.now();
+      return {
+        bytes: () => Math.round(((Date.now() - began) / 1000) * fake.bytesPerSecond),
+        stop: async () => {
+          fake.stopped++;
+          return { data: new Uint8Array(1234), type: "audio/webm;codecs=opus" };
+        },
+        cancel: () => {
+          fake.cancelled++;
+        },
+      };
+    },
+  };
+  return fake;
 }

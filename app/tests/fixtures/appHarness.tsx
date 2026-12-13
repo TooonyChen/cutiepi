@@ -22,16 +22,26 @@ export function mountApp(
     task?: string;
     setup?: (daemon: ReturnType<typeof createFakeDaemon>) => void;
     controls?: Record<string, (daemon: ReturnType<typeof createFakeDaemon>) => void>;
+    /** Give the app the fake microphone (speech to text). */
+    microphone?: boolean;
   } = {},
 ) {
   const daemon = createFakeDaemon();
   options.setup?.(daemon);
   const connection = { address: "http://127.0.0.1:4717", token: "secret" };
-  const store = createStore({ api: createApi(connection, daemon.fetchImpl), openSocket: daemon.openSocket });
+  const store = createStore({
+    api: createApi(connection, daemon.fetchImpl),
+    openSocket: daemon.openSocket,
+    ...(options.microphone ? { recorder: daemon.recorder.recorder } : {}),
+  });
   const calls = signal("");
   // What the app asked the daemon for, and what it asked of the app around it (save, forget).
   const events: string[] = [];
-  setInterval(() => calls.set([...daemon.calls.filter((c) => !c.startsWith("GET")), ...events].join(" | ")), 30);
+  setInterval(() => {
+    const mic = daemon.recorder;
+    const recorded = options.microphone ? [`mic started ${mic.started} stopped ${mic.stopped} cancelled ${mic.cancelled}`] : [];
+    calls.set([...daemon.calls.filter((c) => !c.startsWith("GET")), ...events, ...recorded].join(" | "));
+  }, 30);
   // Prefs come from the test's storage, so a test can reopen the app and find them.
   const prefs = signal<PrefsStore | null>(null);
   void loadPrefs().then((loaded) => prefs.set(loaded));
@@ -132,4 +142,24 @@ export const appControls: Record<string, (daemon: Daemon) => void> = {
     const n = daemon.nextN("t4");
     daemon.putEntry("t4", { n, at, kind: "step", id: `call_${n}`, tool: "bash", summary: "curl -s https://example.com/last", status: "running" });
   },
+};
+
+/** What the voice tests make the daemon and the microphone do. */
+export const voiceControls: Record<string, (daemon: Daemon) => void> = {
+  ...Object.fromEntries(
+    ["denied", "no_device", "unsupported"].map((mode) => [`mic-${mode}`, (daemon: Daemon) => (daemon.recorder.mode = mode as "denied" | "no_device" | "unsupported")]),
+  ),
+  "mic-ok": (daemon) => (daemon.recorder.mode = "ok"),
+  // A recording that grows fast, so the byte limit is near.
+  "mic-big": (daemon) => (daemon.recorder.bytesPerSecond = 4_000_000),
+  // A short time limit, so it stops by itself.
+  "limit-3s": (daemon) => daemon.voiceChanged((voice) => (voice.maxSeconds = 3)),
+  ...Object.fromEntries(
+    ["not_configured", "too_large", "unsupported_format", "empty", "provider_refused", "provider_unreachable", "brand_new_code"].map((code) => [
+      `refuse-${code}`,
+      (daemon: Daemon) => (daemon.state.refuseVoice = code),
+    ]),
+  ),
+  "refuse-off": (daemon) => delete daemon.state.refuseVoice,
+  "heard-nothing": (daemon) => (daemon.state.transcript = ""),
 };

@@ -1373,3 +1373,143 @@ app.taskRunningCmdsOne:
 app.taskRunningCmds:
   en: "Running %{n} commands"
   zh: "正在运行 %{n} 条命令"
+
+app.sectionVoice:
+  en: Voice
+  zh: 语音
+
+app.voiceDictate:
+  en: Dictate
+  zh: 说话输入
+
+app.voiceSetUp:
+  en: Set up voice input
+  zh: 设置语音输入
+
+app.voiceStop:
+  en: Stop recording
+  zh: 停止录音
+
+app.voiceListening:
+  en: Listening…
+  zh: 正在听…
+
+app.voiceRecording:
+  en: Recording
+  zh: 正在录音
+
+app.voiceTranscribing:
+  en: Turning it into text
+  zh: 正在转成文字
+
+app.voiceLimit:
+  en: The recording reached its limit, so it stopped and is being turned into text.
+  zh: 录音到了上限，已经停下来转成文字。
+
+app.voiceNothingHeard:
+  en: No speech was heard.
+  zh: 没听到说话。
+
+app.voiceDenied:
+  en: The microphone is not allowed. Allow cutiepi to use it in the browser and try again.
+  zh: 没有麦克风权限。在浏览器里允许 cutiepi 使用麦克风，再试一次。
+
+app.voiceNoDevice:
+  en: No microphone was found.
+  zh: 没找到麦克风。
+
+app.voiceUnsupported:
+  en: This browser cannot record in a format cutiepi can use.
+  zh: 这个浏览器录不出 cutiepi 能用的格式。
+
+app.voiceRefusedNotConfigured:
+  en: Voice input is not set up yet. Set it up in Settings, Voice.
+  zh: 语音输入还没设置好，到 设置 > 语音 里设置。
+
+app.voiceRefusedTooLarge:
+  en: The recording is too long or too large. Try a shorter one.
+  zh: 录音太长或太大了，短一点再试。
+
+app.voiceRefusedFormat:
+  en: This recording's format cannot be turned into text.
+  zh: 这种录音格式转不了文字。
+
+app.voiceRefusedProvider:
+  en: The speech service refused the request. Check the address, key and model in Settings, Voice.
+  zh: 语音服务拒绝了请求，检查一下 设置 > 语音 里的地址、密钥和模型。
+
+app.voiceRefusedUnreachable:
+  en: The speech service could not be reached. Try again later.
+  zh: 连不上语音服务，稍后再试。
+
+app.voiceRefusedOther:
+  en: "Not turned into text: %{reason}"
+  zh: "没转成文字：%{reason}"
+
+app.voiceStyle:
+  en: Service
+  zh: 服务方式
+
+app.voiceStyleHint:
+  en: "How the speech service is asked: Qwen's hosted model, or a server with the OpenAI transcription API."
+  zh: 怎样请求语音服务：阿里云的 Qwen 模型，或者兼容 OpenAI 转写接口的服务。
+
+app.voiceStyleQwen:
+  en: Qwen
+  zh: Qwen
+
+app.voiceStyleOpenai:
+  en: OpenAI-compatible
+  zh: OpenAI 兼容
+
+app.voiceEndpointHintQwen:
+  en: "The address holds the workspace id and the region, such as https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1. Keys differ between regions."
+  zh: "地址里有工作空间 ID 和地域，例如 https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1。不同地域的密钥不通用。"
+
+app.voiceEndpointHintOpenai:
+  en: The server that takes /audio/transcriptions.
+  zh: 接收 /audio/transcriptions 的服务地址。
+
+app.voiceModelHint:
+  en: qwen3-asr-flash for Qwen unless set.
+  zh: Qwen 不填时用 qwen3-asr-flash。
+
+app.voiceKeyHintOpenai:
+  en: Sent to cutiepi only and never shown again. A server of your own may need none.
+  zh: 只发给 cutiepi，以后不会再显示。自己的服务可能不需要。
+
+app.voiceLanguage:
+  en: Language
+  zh: 语言
+
+app.voiceLanguageHint:
+  en: The language spoken, as a code such as zh or en. Leave it empty to let the model tell.
+  zh: 说的语言，填代码，例如 zh 或 en。留空让模型自己判断。
+
+app.voiceLanguageAuto:
+  en: Auto
+  zh: 自动
+
+app.voiceSentTo:
+  en: Recordings are sent to this address to be turned into text. They are not kept on this device.
+  zh: 录音会发到这个地址转成文字，不会留在这台设备上。
+
+app.voiceTest:
+  en: Test
+  zh: 测试
+
+app.voiceUnsupportedTitle:
+  en: This cutiepi has no voice input yet
+  zh: 这个 cutiepi 版本还没有语音输入
+
+app.voiceUnsupportedBody:
+  en: Update cutiepi to turn speech into text.
+  zh: 更新 cutiepi 之后才能用语音输入。
+
+app.errVoiceLanguage:
+  en: A language code such as zh or en, or nothing.
+  zh: 要填语言代码，例如 zh 或 en，或者留空。
+
+app.errVoiceStyle:
+  en: Choose Qwen or OpenAI-compatible.
+  zh: 选 Qwen 或 OpenAI 兼容。

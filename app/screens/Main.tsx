@@ -189,7 +189,7 @@ export function Main(props: {
       ]}
     >
       <Each of={task() ? [task() as string] : []} key={(id: string) => id}>
-        {(id) => <TaskPage store={store} id={id()} onBack={closeTask} />}
+        {(id) => <TaskPage store={store} id={id()} onBack={closeTask} onOpenSettings={(section) => openSettings(section)} />}
       </Each>
       <If when={task() === null}>
         <If when={page() === "chat"}>

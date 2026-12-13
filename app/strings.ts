@@ -905,6 +905,124 @@ export const s = {
     }
   },
 
+  // Voice.
+  get sectionVoice() {
+    return t("app.sectionVoice");
+  },
+  get voiceDictate() {
+    return t("app.voiceDictate");
+  },
+  get voiceSetUp() {
+    return t("app.voiceSetUp");
+  },
+  get voiceStop() {
+    return t("app.voiceStop");
+  },
+  get voiceListening() {
+    return t("app.voiceListening");
+  },
+  get voiceRecording() {
+    return t("app.voiceRecording");
+  },
+  get voiceTranscribing() {
+    return t("app.voiceTranscribing");
+  },
+  get voiceLimit() {
+    return t("app.voiceLimit");
+  },
+  get voiceNothingHeard() {
+    return t("app.voiceNothingHeard");
+  },
+  get voiceDenied() {
+    return t("app.voiceDenied");
+  },
+  get voiceNoDevice() {
+    return t("app.voiceNoDevice");
+  },
+  get voiceUnsupported() {
+    return t("app.voiceUnsupported");
+  },
+  get voiceRefusedNotConfigured() {
+    return t("app.voiceRefusedNotConfigured");
+  },
+  get voiceRefusedTooLarge() {
+    return t("app.voiceRefusedTooLarge");
+  },
+  get voiceRefusedFormat() {
+    return t("app.voiceRefusedFormat");
+  },
+  get voiceRefusedProvider() {
+    return t("app.voiceRefusedProvider");
+  },
+  get voiceRefusedUnreachable() {
+    return t("app.voiceRefusedUnreachable");
+  },
+  voiceRefusedOther: (reason: string) => t("app.voiceRefusedOther", { reason }),
+  get voiceStyle() {
+    return t("app.voiceStyle");
+  },
+  get voiceStyleHint() {
+    return t("app.voiceStyleHint");
+  },
+  get voiceStyleQwen() {
+    return t("app.voiceStyleQwen");
+  },
+  get voiceStyleOpenai() {
+    return t("app.voiceStyleOpenai");
+  },
+  get voiceEndpointHintQwen() {
+    return t("app.voiceEndpointHintQwen");
+  },
+  get voiceEndpointHintOpenai() {
+    return t("app.voiceEndpointHintOpenai");
+  },
+  get voiceModelHint() {
+    return t("app.voiceModelHint");
+  },
+  get voiceKeyHintOpenai() {
+    return t("app.voiceKeyHintOpenai");
+  },
+  get voiceLanguage() {
+    return t("app.voiceLanguage");
+  },
+  get voiceLanguageHint() {
+    return t("app.voiceLanguageHint");
+  },
+  get voiceLanguageAuto() {
+    return t("app.voiceLanguageAuto");
+  },
+  get voiceSentTo() {
+    return t("app.voiceSentTo");
+  },
+  get voiceTest() {
+    return t("app.voiceTest");
+  },
+  get voiceUnsupportedTitle() {
+    return t("app.voiceUnsupportedTitle");
+  },
+  get voiceUnsupportedBody() {
+    return t("app.voiceUnsupportedBody");
+  },
+  /** Why a recording did not become text, by the daemon's `code`; an unknown code keeps its reason. */
+  voiceRefusedFor: (code: string | undefined, reason: string): string => {
+    switch (code) {
+      case "not_configured":
+        return t("app.voiceRefusedNotConfigured");
+      case "too_large":
+        return t("app.voiceRefusedTooLarge");
+      case "unsupported_format":
+        return t("app.voiceRefusedFormat");
+      case "empty":
+        return t("app.voiceNothingHeard");
+      case "provider_refused":
+        return t("app.voiceRefusedProvider");
+      case "provider_unreachable":
+        return t("app.voiceRefusedUnreachable");
+      default:
+        return t("app.voiceRefusedOther", { reason });
+    }
+  },
+
   // Built from more than one entry.
   monthDay: (m: number, d: number) => t("app.monthDay", { d, month: monthName(m) }),
   yearMonthDay: (y: number, m: number, d: number) => t("app.yearMonthDay", { y, d, month: monthName(m) }),
@@ -940,6 +1058,10 @@ export const s = {
         return t("app.errQuietHours");
       case "model":
         return t("app.errSearchModel");
+      case "language":
+        return t("app.errVoiceLanguage");
+      case "style":
+        return t("app.errVoiceStyle");
       default:
         return fallback;
     }

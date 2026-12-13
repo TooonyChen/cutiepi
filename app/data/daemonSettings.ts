@@ -5,7 +5,7 @@
 
 import { computed, signal } from "nsh";
 import { type Api, ApiError } from "./api";
-import type { ModelCheckFields, ModelListResult, ModelTestResult, SettingsPatch, SettingsView } from "./types";
+import type { ModelCheckFields, ModelListResult, ModelTestResult, SettingsPatch, SettingsView, VoicePatch, VoiceTestResult } from "./types";
 
 /** A refused change: the field the daemon named (a dotted path, "" for the whole body) and its English text. */
 export type SettingsRefusal = { ok: false; field: string; message: string };
@@ -80,6 +80,14 @@ export function createDaemonSettings(api: Api, fail: (error: unknown) => void) {
     async testModel(body: { which: "main" | "background" } & ModelCheckFields): Promise<TestResult> {
       try {
         return await api.testModel(body);
+      } catch (error) {
+        return refusal(error);
+      }
+    },
+    /** Sends the daemon's test tone to the voice provider with what is typed (the saved values for the rest). */
+    async testVoice(body: VoicePatch): Promise<VoiceTestResult | SettingsRefusal> {
+      try {
+        return await api.testVoice(body);
       } catch (error) {
         return refusal(error);
       }
