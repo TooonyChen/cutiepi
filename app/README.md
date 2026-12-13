@@ -27,7 +27,12 @@ shadcn-nsh; never write a component of our own.**
   `Text` for layout and plain copy only. Pieces shared by several screens of one area live next to them
   (`screens/settings/common.tsx`: the settings `Row`, `Group`, `DaemonGate`, `Actions`, `notify`), not in
   `components/`.
-- `nsh/base` is used directly only where a library component is built on it and exposes no equivalent.
+- The owner decided that `AppShell`, `Conversation`, `ActivityList` and `AgentScreen`, ported from Beautiful UI's demo
+  app rather than its registry, count as Beautiful UI and stay as they are.
+- `nsh/base` is used directly only inside the library components (the Beautiful UI ports are built on it), never in
+  a screen.
+- Icon-only buttons (the settings window's close and back) have no tooltip: Beautiful UI's Button does not pass one
+  through, and the port is not edited for it. They carry an accessibility label.
 - A shadcn-nsh copy that nothing uses any more is removed, with its `PORTING.md` line.
 
 ## Layout
@@ -98,7 +103,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 92 headless tests
+nsh test .                                          # 95 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -128,8 +133,10 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
 - `tests/thread.test.tsx`: where tasks go in the conversation (`data/thread.ts`), and that live events and a reload
   give the same order.
 - `tests/app.test.tsx`: each screen on an in-memory daemon (`tests/fixtures/fakeDaemon.ts`): the conversation, task
-  lines and the question card and their order, the composer without a model control, the browser block, the activity page's actions, memory, the 更多 menu and a refused 整理上下文, the phone
-  drawer. `tests/firstrun.test.tsx`: the real entry's first run with the network stubbed.
+  lines and the question card and their order, the composer without a model control, the browser block and its
+  full-window dialog (Escape closes it), the activity page's actions (立即运行's result as a toast), memory (the raw
+  messages card and its close button, clearing the search, nothing found as an empty state), the 更多 menu and a
+  refused 整理上下文, the phone drawer. `tests/firstrun.test.tsx`: the real entry's first run with the network stubbed.
 - The other files test the kit's components.
 
 ## Screens
@@ -147,9 +154,11 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   started is shown by that trigger's title while the trigger exists (`data/names.ts`). This holds in the sidebar's
   在留意, on the activity page and in the conversation.
 - **活动**: 正在做 (running tasks, with 停止), 在留意 (triggers with their schedule in words, 立即运行, and 删除 after
-  a confirmation), 已完成 (newest first, 20 at a time). A row opens to its detail.
-- **记忆**: a search over earlier conversations (debounced; it takes seconds and says so), 长期笔记, 以前的摘要. A
-  result or a summary opens the raw messages behind it.
+  a confirmation; what 立即运行 came to shows as a toast), 已完成 (newest first, 20 at a time). Each heading has its count
+  in a pill. A row opens to its detail.
+- **记忆**: a search over earlier conversations (debounced; it takes seconds and says so; a clear button empties it),
+  长期笔记, 以前的摘要, each an empty state while there is nothing. A result or a summary opens the raw messages
+  behind it in a card with a close button.
 - **Composer**: the field and the send button on one row. The daemon has no attachments, dictation or model
   choice, so the app shows none of them.
 - **Header**: "cutiepi", a status (the first that applies: 已断开，正在重连 / 你在操作浏览器 / 正在用浏览器 /
@@ -321,7 +330,7 @@ unlike the button it stays when the sidebar is collapsed.
 ### shadcn-nsh
 
 `components/ui/` holds the shadcn-nsh components the app uses where Beautiful UI has nothing for the job:
-`alert`, `alert-dialog`, `avatar`, `card`, `dialog`, `empty`, `field`, `input`, `item`, `menu`, `pressable`, `select`,
+`alert`, `alert-dialog`, `avatar`, `card`, `dialog`, `empty`, `field`, `input`, `input-group`, `item`, `menu`, `pressable`, `select`,
 `separator`, `spinner`, `switch`, `tabs`, `toast`, and `button`, which `dialog`, `alert-dialog` and `toast` are built
 on (the screens use Beautiful UI's `Button`). They read their colors from `theme/theme.json` like the rest of the kit,
 and their geometry from `themes/cutiepi.ts` (see `PORTING.md`).

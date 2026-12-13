@@ -30,6 +30,9 @@ Android, Windows or Linux GTK.
 | app shell (`AppShell`, `Conversation`, `ActivityList`) | From the demo app's markup, then cut to the approved design: no tab strip and no side panel (one conversation; activity and memory are pages); a header with the name, a status and one 更多 button. Below 1024pt there is no window chrome and the sidebar is a drawer behind a menu button. `Conversation` keeps the reader at the bottom, loads older turns at the top and keeps the reader's place. `SidePanel` was removed. | Owner's design. | Safe-area insets on phones (only checked at 390pt in Chromium). |
 | icons | Inline SVG became path data drawn on a Canvas in `currentColor`. In a terminal, icons are characters. | Missing: no SVG element. | Canvas stroke quality at small sizes on Windows and Linux. |
 
+`AppShell`, `Conversation`, `ActivityList` and `AgentScreen` come from Beautiful UI's demo app, not its registry. The
+owner decided they count as Beautiful UI components (README.md, "Where components come from") and stay as they are.
+
 ## Kit changes for the app
 
 | Component | Change | Why |
@@ -49,10 +52,10 @@ notice in `third-party/shadcn-nsh/`). It was copied in with its own CLI, `npx sh
 `add dialog menu avatar switch select tabs input field label separator tooltip toast kbd theme-shadcn`, reading the
 registry of the `v0.19.0` tag (served from a local checkout of that tag, as this machine cannot fetch GitHub raw
 files; `nsh-ui.json` names the tag's URL for later `diff`s). Later, `add alert-dialog card item pressable empty alert`
-at the same version, the same way: the tag's built registry (`public/r/`) served on a local port and passed with
+and then `add input-group badge` at the same version, the same way: the tag's built registry (`public/r/`) served on a local port and passed with
 `--registry http://127.0.0.1:<port>/{name}.json`. Each `add` writes its own `theme.json` and `DESIGN.md` and points
-`nsh-ui.json` at the local registry again; all three were undone each time. `kbd`, `label` and `tooltip` were removed
-once nothing used them (the menu's shortcut is `MenuShortcut`; a field's label is `FieldLabel`). Copied files belong to
+`nsh-ui.json` at the local registry again; all three were undone each time. `kbd`, `label`, `tooltip` and `badge` were removed
+once nothing used them (Beautiful UI's `ValuePill` is the activity page's count) (the menu's shortcut is `MenuShortcut`; a field's label is `FieldLabel`). Copied files belong to
 the app; none was edited except `lib/ui/preset.ts` and `locales/ui.yml` (below).
 
 How it sits on our look, without changing the existing screens:
@@ -82,6 +85,7 @@ How it sits on our look, without changing the existing screens:
 | `components/ui/empty.tsx` | `packages/ui/empty.tsx` |
 | `components/ui/field.tsx` | `packages/ui/field.tsx` |
 | `components/ui/input.tsx` | `packages/ui/input.tsx` |
+| `components/ui/input-group.tsx` | `packages/ui/input-group.tsx` |
 | `components/ui/item.tsx` | `packages/ui/item.tsx` |
 | `components/ui/menu.tsx` | `packages/ui/menu.tsx` |
 | `components/ui/pressable.tsx` | `packages/ui/pressable.tsx` |

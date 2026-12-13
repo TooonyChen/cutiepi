@@ -1,10 +1,13 @@
 // What cutiepi does on its own: 正在做 (running tasks), 在留意 (triggers) and
 // 已完成 (finished and failed tasks, newest first, 20 at a time). A row opens
 // to its detail; running tasks can be stopped, triggers run now or deleted.
+// A section's count is Beautiful UI's ValuePill; what 立即运行 came to is a shadcn-nsh Toast;
+// deleting asks with shadcn-nsh's AlertDialog.
 
 import { Scroll, Text, View, signal } from "nsh";
 import { Button } from "../components/Button";
 import { TaskRows, type TaskRow } from "../components/TaskRows";
+import { ValuePill } from "../components/ValuePill";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,12 +16,12 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
 } from "../components/ui/alert-dialog";
+import { toast } from "../components/ui/toast";
 import { dayLabel, duration, scheduleInWords, shortTime } from "../data/format";
 import { taskLabel, triggerLabel } from "../data/names";
 import type { Store } from "../data/store";
 import type { TaskDetail, TaskView, TriggerView } from "../data/types";
 import { s } from "../strings";
-import { shadow } from "../theme/tokens";
 
 const PAGE = 20;
 const num = (id: string) => Number(id.replace(/^\D+/, "")) || undefined;
@@ -76,9 +79,7 @@ function Section(props: { title: string; count: number; empty: string; children:
     <View class="flex-col gap-2.5">
       <View class="flex-row items-center gap-2 px-0.5">
         <Text class="text-[13px] font-semibold text-ink">{props.title}</Text>
-        <View class={`h-5 items-center justify-center rounded-md bg-inset px-1.5 ${shadow.hairline}`}>
-          <Text class="text-[11.5px] font-medium tabular-nums text-ink-2">{String(props.count)}</Text>
-        </View>
+        <ValuePill>{String(props.count)}</ValuePill>
       </View>
       <If when={props.count > 0} else={<Text class="px-0.5 text-[12.5px] text-ink-3">{props.empty}</Text>}>
         {props.children}
@@ -90,7 +91,6 @@ function Section(props: { title: string; count: number; empty: string; children:
 export function ActivityPage(props: { store: Store }) {
   const store = props.store;
   const shown = signal(PAGE);
-  const notice = signal<string | null>(null);
   const running = () => store.tasks().filter((t) => t.status === "running");
   const finished = () =>
     store
@@ -101,7 +101,7 @@ export function ActivityPage(props: { store: Store }) {
   const onTrigger = async (name: string, action: string) => {
     if (action === "fire") {
       const outcome = await store.fireTrigger(name);
-      if (outcome) notice.set(outcome === "started" ? s.fireStarted : s.fireDropped(outcome));
+      if (outcome) toast(outcome === "started" ? s.fireStarted : s.fireDropped(outcome), { id: "trigger-fire" });
       return;
     }
     deleting.set(name);
@@ -128,10 +128,7 @@ export function ActivityPage(props: { store: Store }) {
           />
         </Section>
         <Section title={s.watching} count={store.triggers().length} empty={s.nothingWatching}>
-          <View class="flex-col gap-2">
-            <TaskRows variant="list" class="max-w-none" rows={store.triggers().map(triggerRow)} onAction={(name, a) => void onTrigger(name, a)} />
-            {notice() ? <Text class="px-0.5 text-[12px] text-ink-3">{notice() ?? ""}</Text> : null}
-          </View>
+          <TaskRows variant="list" class="max-w-none" rows={store.triggers().map(triggerRow)} onAction={(name, a) => void onTrigger(name, a)} />
         </Section>
         <Section title={s.finished} count={finished().length} empty={s.nothingFinished}>
           <View class="flex-col gap-2">

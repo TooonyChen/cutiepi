@@ -1,9 +1,12 @@
 // What cutiepi remembers: a search over earlier conversations (it takes a few
 // seconds), the long-term notes, and the summaries left by earlier stretches
 // of the conversation. A result or a summary opens the raw messages behind it.
+// The search field is shadcn-nsh's InputGroup (Beautiful UI's SearchList filters a list of
+// its own, while these results come from the daemon and show as ContextCards); the raw
+// messages are a shadcn-nsh Card with a Beautiful UI close Button; nothing yet is an Empty.
 
 import { Scroll, Text, View, signal } from "nsh";
-import { Button as BaseButton, Input } from "nsh/base";
+import { Button } from "../components/Button";
 import { ContextCards, type ContextChunk } from "../components/ContextCards";
 import { Icon } from "../components/Icon";
 import { LoaderGrid } from "../components/LoadingState";
@@ -12,7 +15,9 @@ import { shortTime } from "../data/format";
 import type { Store } from "../data/store";
 import type { ConversationSummary, RawMessage, SearchHit } from "../data/types";
 import { s } from "../strings";
-import { shadow } from "../theme/tokens";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "../components/ui/card";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "../components/ui/input-group";
 
 type Pointer = { title: string; session: string; from: number; to: number };
 
@@ -57,29 +62,45 @@ function summaryChunk(c: ConversationSummary, now: number): ContextChunk {
 }
 
 function RawView(props: { pointer: Pointer; messages: RawMessage[] | null; onClose: () => void }) {
+  const range = () => `m${props.pointer.from}${props.pointer.to !== props.pointer.from ? `–m${props.pointer.to}` : ""}`;
   return (
-    <View class={`flex-col overflow-hidden rounded-card bg-surface ${shadow.card}`} testID="raw-messages">
-      <View class="flex-row items-center justify-between gap-2 border-b border-line px-3 py-2.5">
-        <Text class="min-w-0 truncate text-[13px] font-medium text-ink">{`${s.rawMessages} · ${props.pointer.title} m${props.pointer.from}${props.pointer.to !== props.pointer.from ? `–m${props.pointer.to}` : ""}`}</Text>
-        <BaseButton onPress={props.onClose} accessibilityLabel={s.close} class="size-7 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink">
-          <Icon glyph="x" size={14} />
-        </BaseButton>
-      </View>
-      <View class="flex-col gap-3 p-3">
-        {props.messages === null ? (
-          <View class="flex-row items-center gap-2.5">
-            <LoaderGrid />
-          </View>
-        ) : (
-          props.messages.map((m) => (
-            <View class="flex-col gap-0.5">
-              <Text class="text-[11.5px] font-medium text-ink-3">{`m${m.n} · ${m.role === "user" ? s.you : s.appName}`}</Text>
-              <Text class="select-text text-[13px] leading-[20px] text-ink">{m.text}</Text>
-            </View>
-          ))
-        )}
-      </View>
-    </View>
+    <Card testID="raw-messages">
+      <CardHeader>
+        <CardTitle>{`${s.rawMessages} · ${props.pointer.title} ${range()}`}</CardTitle>
+        <CardAction>
+          <Button
+            variant="quiet"
+            size="xs"
+            class="size-7 px-0"
+            leading={<Icon glyph="x" size={14} />}
+            accessibilityLabel={s.close}
+            onPress={props.onClose}
+            testID="raw-close"
+          />
+        </CardAction>
+      </CardHeader>
+      <CardContent>
+        <View class="flex-col gap-3">
+          <If
+            when={props.messages !== null}
+            else={
+              <View class="flex-row items-center gap-2.5">
+                <LoaderGrid />
+              </View>
+            }
+          >
+            <Each of={props.messages ?? []} key={(m: RawMessage) => String(m.n)}>
+              {(m) => (
+                <View class="flex-col gap-0.5">
+                  <Text class="text-[11.5px] font-medium text-ink-3">{`m${m().n} · ${m().role === "user" ? s.you : s.appName}`}</Text>
+                  <Text class="select-text text-[13px] leading-[20px] text-ink">{m().text}</Text>
+                </View>
+              )}
+            </Each>
+          </If>
+        </View>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -107,24 +128,33 @@ export function MemoryPage(props: { store: Store }) {
   return (
     <Scroll class="min-h-0 flex-1" contentClass="items-center px-4 pb-16 pt-8 sm:px-8" keyboardShouldPersistTaps="handled">
       <View class="w-full max-w-[720px] flex-col gap-8">
-        <View class={`h-12 flex-row items-center gap-2.5 rounded-card border border-line bg-surface px-3.5 ${shadow.card}`}>
-          <View class="text-ink-3">
-            <Icon glyph="search" size={16} />
-          </View>
-          <Input
+        <InputGroup testID="memory-search">
+          <InputGroupAddon>
+            <InputGroupText>
+              <Icon glyph="search" size={16} />
+            </InputGroupText>
+          </InputGroupAddon>
+          <InputGroupInput
             value={store.searchQuery()}
             onChange={({ value }) => store.search(value)}
             placeholder={s.searchPlaceholder}
             accessibilityLabel={s.searchAria}
             returnKeyType="search"
-            class="min-w-0 flex-1 bg-transparent text-[14px] text-ink placeholder:text-ink-3"
           />
-          {store.searchQuery() ? (
-            <BaseButton onPress={() => store.search("")} accessibilityLabel={s.close} class="size-7 items-center justify-center rounded-full text-ink-3 hover:bg-hover hover:text-ink">
-              <Icon glyph="x" size={12} strokeWidth={2.2} />
-            </BaseButton>
-          ) : null}
-        </View>
+          <If when={store.searchQuery()}>
+            <InputGroupAddon align="inline-end">
+              <Button
+                variant="quiet"
+                size="xs"
+                class="size-7 px-0"
+                leading={<Icon glyph="x" size={12} strokeWidth={2.2} />}
+                accessibilityLabel={s.close}
+                onPress={() => store.search("")}
+                testID="memory-search-clear"
+              />
+            </InputGroupAddon>
+          </If>
+        </InputGroup>
 
         <If when={open()}>
           {(pointer) => <RawView pointer={pointer()} messages={raw()} onClose={() => open.set(null)} />}
@@ -145,10 +175,12 @@ export function MemoryPage(props: { store: Store }) {
             <If
               when={(store.searchResults() ?? []).length > 0}
               else={
-                <View class="items-center gap-1 py-6">
-                  <Text class="text-[13px] font-medium text-ink">{s.noResults}</Text>
-                  <Text class="text-[12px] text-ink-3">{s.noResultsHint}</Text>
-                </View>
+                <Empty testID="memory-no-results">
+                  <EmptyHeader>
+                    <EmptyTitle>{s.noResults}</EmptyTitle>
+                    <EmptyDescription>{s.noResultsHint}</EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
               }
             >
               <View class="flex-col gap-2">
@@ -168,13 +200,13 @@ export function MemoryPage(props: { store: Store }) {
           </If>
         </If>
 
-        <If when={notesChunk().length > 0} else={<Empty title={s.notes} text={s.notesEmpty} />}>
+        <If when={notesChunk().length > 0} else={<Nothing title={s.notes} text={s.notesEmpty} />}>
           <ContextCards header={s.notes} count={String(notesChunk().length)} chunks={notesChunk()} wide />
         </If>
 
         <If
           when={(store.conversations() ?? []).length > 0}
-          else={<Empty title={s.summaries} text={s.summariesEmpty} />}
+          else={<Nothing title={s.summaries} text={s.summariesEmpty} />}
         >
           <ContextCards
             header={s.summaries}
@@ -195,11 +227,14 @@ export function MemoryPage(props: { store: Store }) {
   );
 }
 
-function Empty(props: { title: string; text: string }) {
+/** A part of the page with nothing in it yet: shadcn-nsh's Empty. */
+function Nothing(props: { title: string; text: string }) {
   return (
-    <View class="flex-col gap-2 px-0.5">
-      <Text class="text-[13px] font-semibold text-ink">{props.title}</Text>
-      <Text class="text-[12.5px] text-ink-3">{props.text}</Text>
-    </View>
+    <Empty>
+      <EmptyHeader>
+        <EmptyTitle>{props.title}</EmptyTitle>
+        <EmptyDescription>{props.text}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
   );
 }

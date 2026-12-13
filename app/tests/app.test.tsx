@@ -176,3 +176,42 @@ test("phone: no window chrome, and the menu opens the sidebar as a drawer", asyn
   await app.waitFor("text:长期笔记");
   expect(app.shows("label:账户菜单")).toBe(false);
 });
+
+test("memory: the raw messages are a card with a close button; the search field clears; nothing found is an empty state", async () => {
+  const app = await open("./fixtures/AppMemory.fixture.tsx", wide);
+  await app.waitFor("text:长期笔记");
+  await app.type("label:搜索记忆", "护照");
+  await app.waitFor("text:找到的内容", { timeout: 5000 });
+  await app.press("对话摘要 m1 到 m2");
+  await app.waitFor("id:raw-messages");
+  await app.waitFor("text:我护照明年 3 月就到期了。");
+  await app.press("id:raw-close");
+  await app.waitUntil(() => !app.shows("id:raw-messages"));
+  await app.press("id:memory-search-clear");
+  await app.waitUntil(() => app.value("label:搜索记忆") === "" && !app.shows("text:找到的内容"));
+  expect(app.shows("id:memory-search-clear")).toBe(false);
+  await app.type("label:搜索记忆", "月球");
+  await app.waitFor("id:memory-no-results", { timeout: 5000 });
+  expect(app.texts()).toContain("没找到相关的内容");
+});
+
+test("browser: the full-window view is a dialog that Escape closes", async () => {
+  const app = await open("./fixtures/AppBrowser.fixture.tsx", wide);
+  await app.waitFor("text:cutiepi 在操作");
+  await app.press("label:全屏");
+  await app.waitFor("id:browser-full");
+  await app.waitFor("label:退出全屏");
+  expect(app.texts()).toContain("任务 t2 的浏览器");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:browser-full"));
+  await app.waitFor("label:全屏");
+});
+
+test("activity: what 立即运行 came to is a toast that goes away", async () => {
+  const app = await open("./fixtures/AppActivity.fixture.tsx", wide);
+  await app.waitFor("text:每天 08:00");
+  await app.press("id:task-osaka-flights");
+  await app.press("立即运行");
+  await app.waitFor("text:已经开始");
+  await app.waitUntil(() => !app.shows("text:已经开始"), { timeout: 8000 });
+});

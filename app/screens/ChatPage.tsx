@@ -7,7 +7,8 @@
 import { Text, View, cleanup, signal } from "nsh";
 import { Button } from "../components/Button";
 import { Alert, ALERT_ICON, AlertDescription, AlertTitle } from "../components/ui/alert";
-import { AssistantMarkdown, AssistantMessage, Conversation, DateSeparator, Turn, UserMessage } from "../components/Conversation";
+import { Empty, EmptyDescription } from "../components/ui/empty";
+import { AssistantMarkdown, AssistantMessage, Conversation, DateSeparator, NoticeRow, Turn, UserMessage } from "../components/Conversation";
 import { Icon } from "../components/Icon";
 import type { GlyphName } from "../components/icons";
 import { PromptBar } from "../components/PromptBar";
@@ -158,10 +159,7 @@ function EntryView(props: { entry: Entry; store: Store; now: number; onReply: ()
       when={props.entry.kind !== "message"}
       else={
         <If when={message().role === "error"} else={<AssistantMarkdown markdown={message().text} />}>
-          <View class="max-w-[620px] flex-row items-start gap-2">
-            <View class="mt-[7px] size-1.5 shrink-0 rounded-full bg-red" />
-            <Text class="select-text min-w-0 flex-1 text-[12.5px] leading-[20px] text-ink-3">{errorText(message().text)}</Text>
-          </View>
+          <NoticeRow text={errorText(message().text)} narrow />
         </If>
       }
     >
@@ -236,9 +234,9 @@ export function ChatPage(props: { store: Store; onOpenSettings?: (section: Setti
       </Turn>
       <If when={store.loaded() && store.messages().length === 0 && store.pending().length === 0}>
         <Turn>
-          <View class="items-center pt-16">
-            <Text class="text-[14px] text-ink-3">{s.emptyConversation}</Text>
-          </View>
+          <Empty testID="conversation-empty" class="pt-16">
+            <EmptyDescription>{s.emptyConversation}</EmptyDescription>
+          </Empty>
         </Turn>
       </If>
       <Each of={blocks()} key={(b: Block) => b.key}>

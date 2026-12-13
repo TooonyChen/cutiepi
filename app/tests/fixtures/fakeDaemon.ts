@@ -328,6 +328,8 @@ export function createFakeDaemon() {
     if (path === "/notes") return json(200, { version: 7, text: "住在上海。吃素，不吃肉和鱼。" });
     if (path === "/memory/conversations") return json(200, { conversations });
     if (path === "/memory/search") {
+      // A query about the moon finds nothing.
+      if ((u.searchParams.get("q") ?? "").includes("月球")) return json(200, { results: [] });
       return json(200, {
         results: [{ kind: "summary", text: "护照 2027 年 3 月到期", title: "护照和体检", session: "s0", from: 1, to: 2, at: iso(2, 20) }],
       });
