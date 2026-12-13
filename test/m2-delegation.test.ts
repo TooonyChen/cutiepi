@@ -136,13 +136,14 @@ test("delegate, one clarifying question, report: the user hears only the front s
 	expect(readFileSync(task.resultPath, "utf8")).toContain("FULL-RESULT-BODY");
 	expect(task.transcript && existsSync(task.transcript)).toBe(true);
 
-	// The background session is a full peer: Pi's default prompt and tools, plus the peer tools.
+	// The background session is a full peer: Pi's default prompt and tools, plus the peer tools
+	// and the two read-only history tools.
 	const worker = workerRequests();
 	const firstWorker = worker[0];
 	if (!firstWorker) throw new Error("no worker request");
 	expect(systemPromptOf(firstWorker)).toContain("coding assistant running inside pi");
 	expect(toolNamesOf(firstWorker).sort()).toEqual(
-		["ask", "bash", "delegate", "edit", "read", "reply", "report", "tasks", "write"].sort(),
+		["ask", "bash", "delegate", "edit", "history_read", "history_search", "read", "reply", "report", "tasks", "write"].sort(),
 	);
 	// report ends the session's run: ask, write, report, and no request after that.
 	expect(worker).toHaveLength(3);

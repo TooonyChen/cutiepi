@@ -68,6 +68,12 @@ export class Supervisor implements PeerOps {
 			spawn: (taskId: string, resumeFile?: string) => Promise<PeerSession>;
 			/** Every event of every background session, with the task it works on. */
 			onSessionEvent?: (taskId: string, event: AgentSessionEvent) => void;
+			/**
+			 * The reference data a new task starts with: the durable notes, and the person's latest
+			 * message when it belongs with this delegation. Asked once per delegated task, never for a
+			 * reopened one, whose session already has them.
+			 */
+			taskReference?: (callerId: string, origin: string | undefined) => { notes?: string; personMessage?: string };
 			/** Where the result of a reopened task goes when its requester is no longer live. */
 			fallbackRequester?: () => string;
 			log?: (line: string) => void;
@@ -138,7 +144,8 @@ export class Supervisor implements PeerOps {
 			});
 
 			this.startWorker(taskId, peer, 0);
-			bus.send({ type: "task", taskId, from: callerId, to: assignee, brief, resultPath });
+			const reference = this.deps.taskReference?.(callerId, origin) ?? {};
+			bus.send({ type: "task", taskId, from: callerId, to: assignee, brief, resultPath, ...reference });
 			return { taskId };
 		} finally {
 			this.starting--;
