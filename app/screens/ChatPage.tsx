@@ -2,7 +2,9 @@
 // after the reply that handed them off, a question card for each task that
 // waits for an answer after the message that relayed the question (see
 // data/thread.ts), the reply being written, the browser block while someone
-// holds the browser, and the composer.
+// holds the browser, and the composer. A task's status line and its card's task chip open
+// the task's page (on a daemon from before task pages, the line opens to the task's story
+// in place and the chip is plain). Only the assistant speaks here.
 
 import { Text, View, cleanup, signal } from "nsh";
 import { Button } from "../components/Button";
@@ -57,19 +59,17 @@ type Block =
 
 const taskNumber = (id: string) => id.replace(/^\D+/, "") || id;
 
-function taskIcon(task: TaskView): { glyph: GlyphName; tone: string } {
-  if (task.status === "done") return { glyph: "check", tone: "text-green" };
-  if (task.status === "failed") return { glyph: "x", tone: "text-red" };
-  if (task.waiting) return { glyph: "clock", tone: "text-orange" };
-  return { glyph: "activity", tone: "text-ink-2" };
+/** A task's state as an icon (a turning loader while it works), with its words for screen readers. */
+function taskIcon(task: TaskView): { glyph: GlyphName; tone: string; text: string; spin: boolean } {
+  if (task.status === "done") return { glyph: "check", tone: "text-green", text: s.taskStatusDone, spin: false };
+  if (task.status === "failed") return { glyph: "x", tone: "text-red", text: s.taskStatusFailed, spin: false };
+  if (task.waiting) return { glyph: "clock", tone: "text-orange", text: s.taskStatusWaiting, spin: false };
+  return { glyph: "loader", tone: "text-ink-2", text: s.taskStatusRunning, spin: true };
 }
 
+/** The line says which task; its icon says how it stands. */
 function taskTitle(task: TaskView, triggers: readonly TriggerView[]): string {
-  const title = taskLabel(task, triggers);
-  if (task.status === "done") return s.taskDone(title);
-  if (task.status === "failed") return s.taskFailed(title);
-  if (task.waiting) return s.taskWaitingLine(title);
-  return s.taskRunning(title);
+  return taskLabel(task, triggers);
 }
 
 function traceRows(task: TaskView, detail: TaskDetail | undefined): TraceRow[] {
@@ -83,31 +83,58 @@ function traceRows(task: TaskView, detail: TaskDetail | undefined): TraceRow[] {
   return rows;
 }
 
-function TaskLine(props: { task: TaskView; store: Store }) {
+/** The daemon has task pages (or has not said it lacks them): tasks open their page. */
+const pagesFor = (store: Store, onOpenTask?: (id: string) => void) => (store.taskPages() !== false ? onOpenTask : undefined);
+
+function TaskLine(props: { task: TaskView; store: Store; onOpenTask?: (id: string) => void }) {
   const icon = () => taskIcon(props.task);
+  const glyph = () => (
+    <View class={icon().tone} accessibilityLabel={icon().text}>
+      <View
+        class={icon().spin ? "animate-spin" : ""}
+        style={icon().spin ? { animationDuration: 900, animationTimingFunction: "linear" } : {}}
+      >
+        <Icon glyph={icon().glyph} size={16} />
+      </View>
+    </View>
+  );
+  const open = () => pagesFor(props.store, props.onOpenTask);
   return (
     <View testID={`taskline-${props.task.id}`}>
-      <ThinkingState
-        variant="reasoning"
-        working={props.task.status === "running" && !props.task.waiting}
-        activeLabel={taskTitle(props.task, props.store.triggers())}
-        doneLabel={taskTitle(props.task, props.store.triggers())}
-        rows={traceRows(props.task, props.store.details()[props.task.id])}
-        defaultExpanded={false}
-        onExpandedChange={(open) => {
-          if (open) void props.store.loadTask(props.task.id);
-        }}
-        icon={
-          <View class={icon().tone}>
-            <Icon glyph={icon().glyph} size={16} />
-          </View>
+      <If
+        when={open()}
+        else={
+          <ThinkingState
+            variant="reasoning"
+            working={props.task.status === "running" && !props.task.waiting}
+            activeLabel={taskTitle(props.task, props.store.triggers())}
+            doneLabel={taskTitle(props.task, props.store.triggers())}
+            rows={traceRows(props.task, props.store.details()[props.task.id])}
+            defaultExpanded={false}
+            onExpandedChange={(expanded) => {
+              if (expanded) void props.store.loadTask(props.task.id);
+            }}
+            icon={glyph()}
+          />
         }
-      />
+      >
+        {/* Pressed, the line opens the task's page instead of unfolding in place. */}
+        <ThinkingState
+          variant="reasoning"
+          working={props.task.status === "running" && !props.task.waiting}
+          activeLabel={taskTitle(props.task, props.store.triggers())}
+          doneLabel={taskTitle(props.task, props.store.triggers())}
+          rows={[]}
+          expanded={false}
+          onExpandedChange={() => open()?.(props.task.id)}
+          icon={glyph()}
+        />
+      </If>
     </View>
   );
 }
 
-function QuestionCard(props: { task: TaskView; store: Store; now: number; onReply: () => void }) {
+function QuestionCard(props: { task: TaskView; store: Store; now: number; onReply: () => void; onOpenTask?: (id: string) => void }) {
   const question = () => {
     const detail = props.store.details()[props.task.id];
     return detail?.questions.filter((q) => q.answer === undefined).pop();
@@ -117,7 +144,21 @@ function QuestionCard(props: { task: TaskView; store: Store; now: number; onRepl
       key: "reply",
       body: [
         `${s.taskLabel} `,
-        { entity: { name: taskLabel(props.task, props.store.triggers()), monogram: taskNumber(props.task.id), color: "#e08a3c" } },
+        {
+          entity: {
+            name: taskLabel(props.task, props.store.triggers()),
+            monogram: taskNumber(props.task.id),
+            color: "#e08a3c",
+            testID: `question-chip-${props.task.id}`,
+            // The chip opens the task's page; the card's own 回复 still answers through the assistant.
+            ...(pagesFor(props.store, props.onOpenTask)
+              ? {
+                  onPress: () => pagesFor(props.store, props.onOpenTask)?.(props.task.id),
+                  accessibilityLabel: s.taskOpenChip(taskLabel(props.task, props.store.triggers())),
+                }
+              : {}),
+          },
+        },
         ` ${s.waitingFor} `,
         { value: duration(question()?.askedAt ?? props.task.updatedAt, new Date(props.now).toISOString()), tone: "green" },
       ],
@@ -151,7 +192,7 @@ function QuestionCard(props: { task: TaskView; store: Store; now: number; onRepl
   );
 }
 
-function EntryView(props: { entry: Entry; store: Store; now: number; onReply: () => void }) {
+function EntryView(props: { entry: Entry; store: Store; now: number; onReply: () => void; onOpenTask?: (id: string) => void }) {
   const task = () => (props.entry as Extract<Entry, { kind: "task" | "question" }>).task;
   const message = () => (props.entry as Extract<Entry, { kind: "message" }>).message;
   return (
@@ -163,8 +204,8 @@ function EntryView(props: { entry: Entry; store: Store; now: number; onReply: ()
         </If>
       }
     >
-      <If when={props.entry.kind === "question"} else={<TaskLine task={task()} store={props.store} />}>
-        <QuestionCard task={task()} store={props.store} now={props.now} onReply={props.onReply} />
+      <If when={props.entry.kind === "question"} else={<TaskLine task={task()} store={props.store} {...(props.onOpenTask ? { onOpenTask: props.onOpenTask } : {})} />}>
+        <QuestionCard task={task()} store={props.store} now={props.now} onReply={props.onReply} {...(props.onOpenTask ? { onOpenTask: props.onOpenTask } : {})} />
       </If>
     </If>
   );
@@ -172,7 +213,7 @@ function EntryView(props: { entry: Entry; store: Store; now: number; onReply: ()
 
 const entryKey = (e: Entry) => (e.kind === "message" ? `m${e.message.id}` : e.kind === "task" ? e.task.id : `q-${e.task.id}`);
 
-export function ChatPage(props: { store: Store; onOpenSettings?: (section: SettingsKey) => void }) {
+export function ChatPage(props: { store: Store; onOpenSettings?: (section: SettingsKey) => void; onOpenTask?: (id: string) => void }) {
   const store = props.store;
   const now = signal(Date.now());
   const tick = setInterval(() => now.set(Date.now()), 30_000);
@@ -257,7 +298,15 @@ export function ChatPage(props: { store: Store; onOpenSettings?: (section: Setti
                 of={(block() as Extract<Block, { kind: "assistant" }>).entries}
                 key={entryKey}
               >
-                {(entry) => <EntryView entry={entry()} store={store} now={now()} onReply={() => focusKey.set(focusKey() + 1)} />}
+                {(entry) => (
+                  <EntryView
+                    entry={entry()}
+                    store={store}
+                    now={now()}
+                    onReply={() => focusKey.set(focusKey() + 1)}
+                    {...(props.onOpenTask ? { onOpenTask: props.onOpenTask } : {})}
+                  />
+                )}
               </Each>
             </AssistantMessage>
           </If>

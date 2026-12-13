@@ -113,10 +113,6 @@ export const s = {
   get sending() {
     return t("app.sending");
   },
-  taskRunning: (title: string) => t("app.taskRunning", { title }),
-  taskWaitingLine: (title: string) => t("app.taskWaitingLine", { title }),
-  taskDone: (title: string) => t("app.taskDone", { title }),
-  taskFailed: (title: string) => t("app.taskFailed", { title }),
   get brief() {
     return t("app.brief");
   },
@@ -208,12 +204,6 @@ export const s = {
   },
   get failed() {
     return t("app.failed");
-  },
-  get waitingAnswer() {
-    return t("app.waitingAnswer");
-  },
-  get running() {
-    return t("app.running");
   },
   lastRun: (when: string) => t("app.lastRun", { when }),
   get neverRun() {
@@ -742,6 +732,173 @@ export const s = {
   },
 
   fieldOf: (group: string, field: string) => t("app.fieldOf", { group, field }),
+
+  // The task page.
+  get taskBack() {
+    return t("app.taskBack");
+  },
+  get taskStatusRunning() {
+    return t("app.taskStatusRunning");
+  },
+  get taskStatusWaiting() {
+    return t("app.taskStatusWaiting");
+  },
+  get taskStatusDone() {
+    return t("app.taskStatusDone");
+  },
+  get taskStatusFailed() {
+    return t("app.taskStatusFailed");
+  },
+  get taskReopenedOnce() {
+    return t("app.taskReopenedOnce");
+  },
+  taskReopenedTimes: (n: number) => t("app.taskReopenedTimes", { n }),
+  get taskStopTitle() {
+    return t("app.taskStopTitle");
+  },
+  get taskStopBody() {
+    return t("app.taskStopBody");
+  },
+  get taskComposerRunning() {
+    return t("app.taskComposerRunning");
+  },
+  get taskComposerWaiting() {
+    return t("app.taskComposerWaiting");
+  },
+  get taskComposerFinished() {
+    return t("app.taskComposerFinished");
+  },
+  get taskAsks() {
+    return t("app.taskAsks");
+  },
+  get taskAnsweredForYou() {
+    return t("app.taskAnsweredForYou");
+  },
+  get taskYouAnswered() {
+    return t("app.taskYouAnswered");
+  },
+  taskNoAnswer: (text: string) => t("app.taskNoAnswer", { text }),
+  get taskPeer() {
+    return t("app.taskPeer");
+  },
+  taskReopenedMarker: (time: string) => t("app.taskReopenedMarker", { time }),
+  get taskResultDone() {
+    return t("app.taskResultDone");
+  },
+  get taskResultFailed() {
+    return t("app.taskResultFailed");
+  },
+  get taskStepsOne() {
+    return t("app.taskStepsOne");
+  },
+  taskSteps: (n: number) => t("app.taskSteps", { n }),
+  get taskEarlierOne() {
+    return t("app.taskEarlierOne");
+  },
+  taskEarlier: (n: number) => t("app.taskEarlier", { n }),
+  taskStepsFailed: (steps: string, n: number) => t("app.taskStepsFailed", { steps, n }),
+  get taskLatestStep() {
+    return t("app.taskLatestStep");
+  },
+  get taskStepStillRunning() {
+    return t("app.taskStepStillRunning");
+  },
+  get taskStepNoOutput() {
+    return t("app.taskStepNoOutput");
+  },
+  taskStepCut: (n: number) => t("app.taskStepCut", { n }),
+  get taskNowThinking() {
+    return t("app.taskNowThinking");
+  },
+  get taskLoading() {
+    return t("app.taskLoading");
+  },
+  get taskLoadingOlder() {
+    return t("app.taskLoadingOlder");
+  },
+  get taskBeginning() {
+    return t("app.taskBeginning");
+  },
+  get taskTooOldTitle() {
+    return t("app.taskTooOldTitle");
+  },
+  get taskTooOldBody() {
+    return t("app.taskTooOldBody");
+  },
+  get taskNotFoundTitle() {
+    return t("app.taskNotFoundTitle");
+  },
+  get taskNotFoundBody() {
+    return t("app.taskNotFoundBody");
+  },
+  taskLoadFailed: (error: string) => t("app.taskLoadFailed", { error }),
+  get taskRetry() {
+    return t("app.taskRetry");
+  },
+  get taskAnsweredToast() {
+    return t("app.taskAnsweredToast");
+  },
+  get taskSteeredToast() {
+    return t("app.taskSteeredToast");
+  },
+  get taskReopenedToast() {
+    return t("app.taskReopenedToast");
+  },
+  get taskRefusedUnknown() {
+    return t("app.taskRefusedUnknown");
+  },
+  get taskRefusedNotLive() {
+    return t("app.taskRefusedNotLive");
+  },
+  get taskRefusedBusy() {
+    return t("app.taskRefusedBusy");
+  },
+  get taskRefusedShuttingDown() {
+    return t("app.taskRefusedShuttingDown");
+  },
+  get taskRefusedNoModel() {
+    return t("app.taskRefusedNoModel");
+  },
+  get taskRefusedFull() {
+    return t("app.taskRefusedFull");
+  },
+  get taskRefusedTranscript() {
+    return t("app.taskRefusedTranscript");
+  },
+  get taskRefusedReopen() {
+    return t("app.taskRefusedReopen");
+  },
+  taskRefusedOther: (reason: string) => t("app.taskRefusedOther", { reason }),
+  get taskRefusedTooOld() {
+    return t("app.taskRefusedTooOld");
+  },
+  taskOpenChip: (title: string) => t("app.taskOpenChip", { title }),
+  taskReopenedFor: (n: number) => (n === 1 ? t("app.taskReopenedOnce") : t("app.taskReopenedTimes", { n })),
+  taskStepsFor: (n: number) => (n === 1 ? t("app.taskStepsOne") : t("app.taskSteps", { n })),
+  taskEarlierFor: (n: number) => (n === 1 ? t("app.taskEarlierOne") : t("app.taskEarlier", { n })),
+  /** What a message to a task came to when it was not delivered, by the daemon's `code`; an unknown code keeps the daemon's reason. */
+  taskRefusedFor: (code: string | undefined, reason: string): string => {
+    switch (code) {
+      case "unknown_task":
+        return t("app.taskRefusedUnknown");
+      case "task_not_live":
+        return t("app.taskRefusedNotLive");
+      case "task_busy":
+        return t("app.taskRefusedBusy");
+      case "shutting_down":
+        return t("app.taskRefusedShuttingDown");
+      case "no_model":
+        return t("app.taskRefusedNoModel");
+      case "live_sessions_full":
+        return t("app.taskRefusedFull");
+      case "transcript_missing":
+        return t("app.taskRefusedTranscript");
+      case "reopen_failed":
+        return t("app.taskRefusedReopen");
+      default:
+        return t("app.taskRefusedOther", { reason });
+    }
+  },
 
   // Built from more than one entry.
   monthDay: (m: number, d: number) => t("app.monthDay", { d, month: monthName(m) }),

@@ -17,6 +17,8 @@ export type ToolKind = "think" | "write" | "run" | "read";
 export type ToolDetailLine = { text: string; tone?: "add" };
 
 export type ToolStep = {
+  /** Keeps the row (and whether it is open) when labels repeat; the label when left out. */
+  key?: string;
   kind: ToolKind;
   label: string;
   chip: string;
@@ -25,6 +27,8 @@ export type ToolStep = {
   /** The detail lines are code. */
   detailMono?: boolean;
   detail: ToolDetailLine[];
+  /** Shown in place of the kind's icon: a turning loader while it runs, a mark once it failed or stopped. */
+  status?: "running" | "failed" | "stopped";
 };
 
 export type ToolDiff = { file: string; add: number; del: number };
@@ -48,6 +52,28 @@ export type ToolChipsProps = {
 };
 
 const ICONS: Record<ToolKind, GlyphName> = { think: "sparkle", write: "pencil", run: "terminal", read: "file" };
+
+/** The row's icon: its kind's, or its status where it has one (an extension for the app, see PORTING.md). */
+function KindIcon(props: { step: ToolStep }) {
+  const kind = <Icon glyph={ICONS[props.step.kind]} size={13} />;
+  const stopped = (
+    <If when={props.step.status === "stopped"} else={kind}>
+      <Icon glyph="stepStopped" size={13} class="text-orange" />
+    </If>
+  );
+  const failed = (
+    <If when={props.step.status === "failed"} else={stopped}>
+      <Icon glyph="stepFailed" size={13} class="text-red" />
+    </If>
+  );
+  return (
+    <If when={props.step.status === "running"} else={failed}>
+      <View class="animate-spin" style={{ animationDuration: 900, animationTimingFunction: "linear" }} testID="step-running">
+        <Icon glyph="loader" size={13} />
+      </View>
+    </If>
+  );
+}
 
 function StepRow(props: { step: ToolStep; open: boolean; onToggle: () => void }) {
   const m = createMotion({ enter: fadeUp({ duration: 300 }) });
@@ -77,7 +103,7 @@ function StepRow(props: { step: ToolStep; open: boolean; onToggle: () => void })
         >
           <View class="relative size-4 shrink-0 items-center justify-center text-ink-3">
             <View class={`transition-opacity duration-100 group-hover/row:opacity-0 ${props.open ? "opacity-0" : ""}`}>
-              <Icon glyph={ICONS[props.step.kind]} size={13} />
+              <KindIcon step={props.step} />
             </View>
             <View
               class={`absolute transition-opacity duration-150 group-hover/row:opacity-100 ${props.open ? "opacity-100" : "opacity-0"}`}
@@ -183,16 +209,16 @@ export function ToolChips(props: ToolChipsProps) {
         content={
           <View class="-mx-1 px-1.5 pb-1">
             <View class="mt-1.5 flex-col gap-1">
-              <Each of={props.steps} key={(s: ToolStep) => s.label}>
+              <Each of={props.steps} key={(s: ToolStep) => s.key ?? s.label}>
                 {(step) => (
                   <StepRow
                     step={step()}
-                    open={openRows()[step().label] ?? false}
+                    open={openRows()[step().key ?? step().label] ?? false}
                     onToggle={() => {
-                      const label = step().label;
-                      const next = !(openRows()[label] ?? false);
-                      openRows.set({ ...openRows(), [label]: next });
-                      props.onToggleRow?.(label, next);
+                      const key = step().key ?? step().label;
+                      const next = !(openRows()[key] ?? false);
+                      openRows.set({ ...openRows(), [key]: next });
+                      props.onToggleRow?.(step().label, next);
                     }}
                   />
                 )}

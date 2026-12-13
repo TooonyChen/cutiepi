@@ -90,6 +90,7 @@ coloured badge with letters), the loader grid and the task spinner (animations),
 | send | Send |
 | bell | Bell |
 | model | Cpu |
+| (new) loader, stepFailed, stepStopped, reopened | LoaderCircle, CircleX, CircleSlash2, RotateCcw (the task page: something at work, a step that failed or never finished, a reopened task) |
 | records table: multi, date, single, url, external, filter, table | ListChecks, Calendar, CircleCheck, Link, ArrowUpRight, ListFilter, PanelsTopLeft (names `multiSelect`, `date`, `singleSelect`, `url`, `external`, `filter`, `table`) |
 | records table: the checkbox's check | Check |
 | context cards: lines, arrow | TextAlignStart (`lines`), ArrowUpRight (`external`) |
@@ -102,8 +103,10 @@ coloured badge with letters), the loader grid and the task spinner (animations),
 | recommendation-card | `keepAction`: the primary action keeps its label ("回复" focuses the composer instead of accepting). | The question card. |
 | task-rows | A `scheduled` status (a clock), `detailText`, buttons in an open row (`actions`, `onAction`), `pillLabel`, `noRetry`. | The activity page. |
 | context-cards | `wide`, and keys that let two chunks share a title. | The memory page. |
-| icons | Names for the sidebar, the browser block, the settings sections and the menus (menu, list, book, expand, shrink, stop, send, bell, model, signOut), all lucide icons now. | The sidebar, the browser block and the settings sections. |
+| icons | Names for the sidebar, the browser block, the settings sections and the menus (menu, list, book, expand, shrink, stop, send, bell, model, signOut), and for the task page (loader, stepFailed, stepStopped, reopened), all lucide icons now. | The sidebar, the browser block and the settings sections. |
 | sidebar-nav | `renderFooter(collapsed)` draws the footer in place of the button, and stays visible when collapsed. | The account row. |
+| entity-chip | `onPress` (with `accessibilityLabel`, `testID`): the chip is an `nsh/base` Button with the same look and a hover fill; without it, the plain view as before. `RecommendationCard` passes its `{ entity }` parts through unchanged, so the question card's chip takes it. | The question card's task chip opens the task's page; nothing else makes the chip itself pressable. |
+| tool-chips | `ToolStep.key` (rows and their open state are kept by it, else by the label as before) and `ToolStep.status` (`running`: a turning LoaderCircle; `failed`: a red CircleX; `stopped`: an orange CircleSlash2, in place of the kind's icon). | The task page's steps: the same tool often runs several times in one run (rows keyed by label would collide), and the owner asked for a step's state as an icon rather than a word, which a string label cannot carry. |
 
 ## shadcn-nsh
 
@@ -206,6 +209,13 @@ How it sits on our look, without changing the existing screens:
 - A `Popover` trigger must not be a `Button`: the button takes the press and the popover never opens.
 - In a component, `{cond ? x : props.children}` rebuilds the children whenever anything the condition reads changes;
   `<If>` keeps them (this closed open rows of the activity page on every refresh until it was fixed).
+- On the web, `UrlScheme.url()` gives the page's own address (not the frame's `about:blank`); `setUrl(..., { history:
+  "push" })` adds a history entry, and the browser's back then reaches the app as `UrlScheme.on("change")`. The task
+  page keeps `#task=<id>` there, so a reload comes back to it (checked in Chromium with Playwright).
+- In headless tests, `open(..., { modules: { nsh: { "UrlScheme.url": "<address>" } } })` stands in for that address.
+- `app.shows("text:...")` also matches an input's placeholder and its value; `app.texts()` lists neither.
+- A Toast stays while the pointer rests on it (sonner's pause): on a phone the toast sits over the composer, so in
+  Playwright the pointer is moved away before a screenshot.
 - One very tall browser viewport (over about 7000 CSS pixels at 2x) left parts of the page unpainted in Chromium, so
   the full gallery screenshots are taken in parts by scrolling.
 

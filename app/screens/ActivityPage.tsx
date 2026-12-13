@@ -1,6 +1,7 @@
 // What cutiepi does on its own: 正在做 (running tasks), 在留意 (triggers) and
-// 已完成 (finished and failed tasks, newest first, 20 at a time). A row opens
-// to its detail; running tasks can be stopped, triggers run now or deleted.
+// 已完成 (finished and failed tasks, newest first, 20 at a time). A task's row opens
+// the task's page (on a daemon from before task pages, its detail, where a running task
+// can be stopped); a trigger's row opens to run it now or delete it.
 // A section's count is Beautiful UI's ValuePill; what 立即运行 came to is a shadcn-nsh Toast;
 // deleting asks with shadcn-nsh's AlertDialog.
 
@@ -43,12 +44,13 @@ function taskRow(task: TaskView, detail: TaskDetail | undefined, triggers: reado
   return {
     key: task.id,
     label: taskLabel(task, triggers, 28),
+    // How it stands is the row's icon (a turning ring at work, a clock while it waits for you); the amount is how long.
     amount: finished
       ? duration(task.createdAt, task.finishedAt ?? task.updatedAt)
       : task.waiting
-        ? s.waitingAnswer
-        : s.running,
-    status: task.status === "done" ? "done" : task.status === "failed" ? "failed" : "running",
+        ? duration(task.updatedAt, new Date().toISOString())
+        : duration(task.createdAt, new Date().toISOString()),
+    status: task.status === "done" ? "done" : task.status === "failed" ? "failed" : task.waiting ? "scheduled" : "running",
     pillLabel: task.status === "done" ? s.completed : task.status === "failed" ? s.failed : undefined,
     step: num(task.id),
     detailText: task.brief,
@@ -88,8 +90,12 @@ function Section(props: { title: string; count: number; empty: string; children:
   );
 }
 
-export function ActivityPage(props: { store: Store }) {
+export function ActivityPage(props: { store: Store; onOpenTask?: (id: string) => void }) {
   const store = props.store;
+  /** A task's row opens its page, unless the daemon has no task pages. */
+  const openTask = (id: string) => {
+    if (store.taskPages() !== false) props.onOpenTask?.(id);
+  };
   const shown = signal(PAGE);
   const running = () => store.tasks().filter((t) => t.status === "running");
   const finished = () =>
@@ -122,6 +128,7 @@ export function ActivityPage(props: { store: Store }) {
             variant="list"
             class="max-w-none"
             rows={running().map((t) => taskRow(t, store.details()[t.id], store.triggers()))}
+            onSelect={openTask}
             onToggleRow={(key, open) => open && void store.loadTask(key)}
             onAction={(key) => void store.cancelTask(key)}
             noRetry
@@ -138,6 +145,7 @@ export function ActivityPage(props: { store: Store }) {
               rows={finished()
                 .slice(0, shown())
                 .map((t) => taskRow(t, store.details()[t.id], store.triggers()))}
+              onSelect={openTask}
               onToggleRow={(key, open) => open && void store.loadTask(key)}
               noRetry
             />

@@ -2,9 +2,11 @@
 // under 在留意, and the account row with its menu), the header with the status and
 // the 更多 menu, the page shown in the main window, and the settings window. Questions are
 // shadcn-nsh AlertDialogs, the 更多 menu is its Menu, and what an action came to is a Toast
-// (the Toaster is mounted here, once).
+// (the Toaster is mounted here, once). A task opened from the conversation or the activity
+// page takes the main window's place until its back control returns to where it was opened;
+// on the web the page's address names it (`#task=<id>`), so a reload comes back to it.
 
-import { computed, keymap, signal, windowSize } from "nsh";
+import { UrlScheme, cleanup, computed, keymap, platform, signal, windowSize } from "nsh";
 import { AppShell } from "../components/AppShell";
 import { SidebarNav } from "../components/SidebarNav";
 import {
@@ -20,6 +22,7 @@ import { Toaster } from "../components/ui/toast";
 import type { Connection } from "../data/api";
 import type { PrefsStore } from "../data/prefs";
 import { triggerLabel } from "../data/names";
+import { taskFromUrl, urlForTask } from "../data/route";
 import type { Store } from "../data/store";
 import { s } from "../strings";
 import { AccountMenu, DisconnectConfirm, SETTINGS_KEYS } from "./AccountMenu";
@@ -28,6 +31,7 @@ import { ChatPage } from "./ChatPage";
 import type { ConnectResult } from "./ConnectForm";
 import { MemoryPage } from "./MemoryPage";
 import { Settings, type SettingsKey } from "./settings/Settings";
+import { TaskPage } from "./TaskPage";
 
 export type Page = "chat" | "activity" | "memory";
 
@@ -55,9 +59,35 @@ export function Main(props: {
   initialPage?: Page;
   /** Open the settings window at start, on this section (tests and screenshots). */
   initialSettings?: SettingsKey;
+  /** Open this task's page at start (tests); on the web the address can name one too. */
+  initialTask?: string;
 }) {
   const store = props.store;
   const page = signal<Page>(props.initialPage ?? "chat");
+  /** The page's address on the web, where it can carry the open task; null elsewhere. */
+  const address = (): string | null => (platform.os === "web" ? UrlScheme.url() : null);
+  /** The task whose page is open, in place of `page`. */
+  const task = signal<string | null>(props.initialTask ?? taskFromUrl(address()) ?? null);
+  const setAddress = (id: string | null, history: "push" | "replace") => {
+    const url = address();
+    if (url && taskFromUrl(url) !== (id ?? undefined)) UrlScheme.setUrl(urlForTask(url, id), { history });
+  };
+  const openTask = (id: string) => {
+    task.set(id);
+    drawer.set(false);
+    setAddress(id, "push");
+  };
+  const closeTask = () => {
+    if (task() === null) return;
+    task.set(null);
+    setAddress(null, "replace");
+    if (page() === "activity") void store.refreshTasks();
+  };
+  // The browser's back and forward, or an address typed: show the task it names, or none.
+  if (platform.os === "web") {
+    const stop = UrlScheme.on("change", () => task.set(taskFromUrl(address()) ?? null));
+    cleanup(stop);
+  }
   const drawer = signal(false);
   const menuOpen = signal(false);
   const status = computed(() => statusText(store));
@@ -82,6 +112,7 @@ export function Main(props: {
   store.start();
 
   const go = (next: Page) => {
+    closeTask();
     page.set(next);
     drawer.set(false);
     if (next === "activity") {
@@ -153,14 +184,19 @@ export function Main(props: {
         },
       ]}
     >
-      <If when={page() === "chat"}>
-        <ChatPage store={store} onOpenSettings={(section) => openSettings(section)} />
-      </If>
-      <If when={page() === "activity"}>
-        <ActivityPage store={store} />
-      </If>
-      <If when={page() === "memory"}>
-        <MemoryPage store={store} />
+      <Each of={task() ? [task() as string] : []} key={(id: string) => id}>
+        {(id) => <TaskPage store={store} id={id()} onBack={closeTask} />}
+      </Each>
+      <If when={task() === null}>
+        <If when={page() === "chat"}>
+          <ChatPage store={store} onOpenSettings={(section) => openSettings(section)} onOpenTask={openTask} />
+        </If>
+        <If when={page() === "activity"}>
+          <ActivityPage store={store} onOpenTask={openTask} />
+        </If>
+        <If when={page() === "memory"}>
+          <MemoryPage store={store} />
+        </If>
       </If>
       <Settings
         open={settingsOpen()}

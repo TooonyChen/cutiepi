@@ -14,7 +14,9 @@ import type {
   SettingsPatch,
   SettingsView,
   Status,
+  TaskConversationPage,
   TaskDetail,
+  TaskMessageDelivered,
   TaskView,
   TriggerView,
 } from "./types";
@@ -116,6 +118,11 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
     postMessage: (text: string) => call<{ message: Message }>("POST", "/messages", { text }),
     tasks: () => call<{ tasks: TaskView[] }>("GET", "/tasks"),
     task: (id: string) => call<{ task: TaskDetail }>("GET", `/tasks/${encodeURIComponent(id)}`),
+    /** A page of the task's own conversation. A daemon from before task conversations answers 404. */
+    taskMessages: (id: string, p: { limit?: number; before?: number; after?: number }) =>
+      call<TaskConversationPage>("GET", `/tasks/${encodeURIComponent(id)}/messages${q(p)}`),
+    /** The person's words to the task. A refusal is an ApiError with the daemon's `code` and its `reason` as the message. */
+    postTaskMessage: (id: string, text: string) => call<TaskMessageDelivered>("POST", `/tasks/${encodeURIComponent(id)}/messages`, { text }),
     cancelTask: (id: string) => call<{ cancelled: boolean }>("POST", `/tasks/${encodeURIComponent(id)}/cancel`),
     triggers: () => call<{ triggers: TriggerView[] }>("GET", "/triggers"),
     fireTrigger: (name: string) => call<{ outcome: string }>("POST", `/triggers/${encodeURIComponent(name)}/fire`),

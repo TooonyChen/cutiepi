@@ -202,21 +202,7 @@ app.sending:
   en: Sending
   zh: 发送中
 
-app.taskRunning:
-  en: "Working on %{title}"
-  zh: "正在%{title}"
 
-app.taskWaitingLine:
-  en: "%{title}: waiting for your answer"
-  zh: "%{title}：等你回答"
-
-app.taskDone:
-  en: "Done: %{title}"
-  zh: "做完了：%{title}"
-
-app.taskFailed:
-  en: "Did not work out: %{title}"
-  zh: "没做成：%{title}"
 
 app.brief:
   en: Brief
@@ -346,13 +332,6 @@ app.failed:
   en: Failed
   zh: 没做成
 
-app.waitingAnswer:
-  en: Waiting for you
-  zh: 等你回答
-
-app.running:
-  en: Running
-  zh: 进行中
 
 app.lastRun:
   en: "Last: %{when}"
@@ -826,7 +805,6 @@ app.modelMain:
   en: "Main model"
   zh: "主模型"
 
-
 app.modelBackground:
   en: "Background model"
   zh: "后台模型"
@@ -1162,3 +1140,217 @@ app.open:
 app.fieldOf:
   en: "%{group}, %{field}"
   zh: "%{group}：%{field}"
+
+app.taskBack:
+  en: Back
+  zh: 返回
+
+app.taskStatusRunning:
+  en: Running
+  zh: 正在做
+
+app.taskStatusWaiting:
+  en: Waiting for you
+  zh: 等你回答
+
+app.taskStatusDone:
+  en: Done
+  zh: 做完了
+
+app.taskStatusFailed:
+  en: Did not work out
+  zh: 没做成
+
+app.taskReopenedOnce:
+  en: Reopened once
+  zh: 重新打开过 1 次
+
+app.taskReopenedTimes:
+  en: "Reopened %{n} times"
+  zh: "重新打开过 %{n} 次"
+
+app.taskStopTitle:
+  en: Stop this task?
+  zh: 停止这个任务？
+
+app.taskStopBody:
+  en: It stops where it is now. What it has already done stays done.
+  zh: 它会停在现在这一步，已经做了的不会撤回。
+
+app.taskComposerRunning:
+  en: Reply to task
+  zh: 回复任务
+
+app.taskComposerWaiting:
+  en: Answer its question
+  zh: 回答它的问题
+
+app.taskComposerFinished:
+  en: Writing here reopens the task
+  zh: 在这里写点什么，会重新打开这个任务
+
+app.taskAsks:
+  en: It asks
+  zh: 它问
+
+app.taskAnsweredForYou:
+  en: cutiepi answered for you
+  zh: cutiepi 替你回答
+
+app.taskYouAnswered:
+  en: You answered
+  zh: 你回答了
+
+app.taskNoAnswer:
+  en: "No answer: %{text}"
+  zh: "没有得到回答：%{text}"
+
+app.taskPeer:
+  en: From a task it started
+  zh: 它交出去的任务说
+
+app.taskReopenedMarker:
+  en: "You reopened the task, %{time}"
+  zh: "你重新打开了这个任务，%{time}"
+
+app.taskResultDone:
+  en: Done
+  zh: 做完了
+
+app.taskResultFailed:
+  en: Did not work out
+  zh: 没做成
+
+app.taskStepsOne:
+  en: 1 step
+  zh: 1 步
+
+app.taskSteps:
+  en: "%{n} steps"
+  zh: "%{n} 步"
+
+app.taskEarlierOne:
+  en: 1 earlier step
+  zh: 前面 1 步
+
+app.taskEarlier:
+  en: "%{n} earlier steps"
+  zh: "前面 %{n} 步"
+
+app.taskStepsFailed:
+  en: "%{steps}, %{n} failed"
+  zh: "%{steps}，%{n} 步出错"
+
+app.taskLatestStep:
+  en: Latest step
+  zh: 最新一步
+
+
+
+app.taskStepStillRunning:
+  en: Still running
+  zh: 还在运行
+
+app.taskStepNoOutput:
+  en: No output
+  zh: 没有输出
+
+app.taskStepCut:
+  en: "%{n} characters in all; this is the start"
+  zh: "一共 %{n} 个字，这里只有开头"
+
+app.taskNowThinking:
+  en: Working out the next step
+  zh: 正在想下一步
+
+app.taskLoading:
+  en: Opening the task…
+  zh: 正在打开任务…
+
+app.taskLoadingOlder:
+  en: Loading earlier steps…
+  zh: 正在加载更早的内容…
+
+app.taskBeginning:
+  en: This is where the task began
+  zh: 任务从这里开始
+
+app.taskTooOldTitle:
+  en: This cutiepi is too old for task pages
+  zh: 这个 cutiepi 版本太旧，打不开任务
+
+app.taskTooOldBody:
+  en: Update cutiepi to open a task, read what it does and talk to it.
+  zh: 更新 cutiepi 之后，才能打开任务、看它在做什么、直接和它说话。
+
+app.taskNotFoundTitle:
+  en: There is no such task
+  zh: 没有这个任务
+
+app.taskNotFoundBody:
+  en: It may belong to another cutiepi.
+  zh: 它可能属于另一个 cutiepi。
+
+app.taskLoadFailed:
+  en: "Could not open the task: %{error}"
+  zh: "没打开这个任务：%{error}"
+
+app.taskRetry:
+  en: Try again
+  zh: 再试一次
+
+app.taskAnsweredToast:
+  en: Answered its question
+  zh: 已经回答了它的问题
+
+app.taskSteeredToast:
+  en: Sent. The task reads it once its current step is done.
+  zh: 已转告任务，它做完手上这一步就会看到。
+
+app.taskReopenedToast:
+  en: The task is open again
+  zh: 任务重新打开了
+
+app.taskRefusedUnknown:
+  en: There is no such task.
+  zh: 没有这个任务。
+
+app.taskRefusedNotLive:
+  en: The task is marked as running, but cutiepi is not running it, so it cannot be reached.
+  zh: 这个任务标着在做，但 cutiepi 里没有在跑它，联系不上。
+
+app.taskRefusedBusy:
+  en: The task is just wrapping up. Send it again in a moment.
+  zh: 任务正在收尾，过一会儿再发。
+
+app.taskRefusedShuttingDown:
+  en: cutiepi is shutting down, so the message was not sent.
+  zh: cutiepi 正在关闭，消息没发出去。
+
+app.taskRefusedNoModel:
+  en: No model is set up, so the task cannot be reopened.
+  zh: 还没有设置模型，没法重新打开任务。
+
+app.taskRefusedFull:
+  en: As many tasks are running as allowed. Wait for one to finish, or stop one, then send again.
+  zh: 同时在做的任务已经到上限了。等一个做完，或者停掉一个，再发。
+
+app.taskRefusedTranscript:
+  en: The task's record is gone, so it cannot be reopened.
+  zh: 这个任务的记录文件没有了，没法重新打开。
+
+app.taskRefusedReopen:
+  en: The task could not be started again. Try again later.
+  zh: 任务没能重新开始，稍后再试。
+
+app.taskRefusedOther:
+  en: "Not sent: %{reason}"
+  zh: "没发出去：%{reason}"
+
+app.taskRefusedTooOld:
+  en: This cutiepi is too old to talk to a task directly.
+  zh: 这个 cutiepi 版本太旧，还不能直接和任务说话。
+
+app.taskOpenChip:
+  en: "Open the task %{title}"
+  zh: "打开任务：%{title}"

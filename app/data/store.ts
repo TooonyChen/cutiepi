@@ -7,6 +7,7 @@
 import { batch, computed, signal } from "nsh";
 import { type Api, ApiError } from "./api";
 import { createDaemonSettings } from "./daemonSettings";
+import { type TaskConversation, createTaskConversation } from "./taskConversation";
 import type {
   BrowserState,
   ClientEvent,
@@ -100,6 +101,11 @@ export function createStore(options: StoreOptions) {
   const searchResults = signal<SearchHit[] | null>(null);
   /** The front session now, as the socket last said. */
   const sessionId = signal<string | null>(null);
+  /**
+   * Whether the daemon has task conversations (GET /tasks/:id/messages): null until a task it
+   * lists has been asked about. A daemon from before them answers 404, and tasks open no page.
+   */
+  const taskPages = signal<boolean | null>(null);
 
   const daemonSettings = createDaemonSettings(api, (error) => fail(error));
 
@@ -111,6 +117,9 @@ export function createStore(options: StoreOptions) {
   let pendingSeq = 0;
   let searchTimer: unknown = undefined;
   let searchSeq = 0;
+  /** The task conversations open on screen, by task id; the socket's task events go to them. */
+  const following = new Map<string, TaskConversation>();
+  let probing = false;
 
   const maxId = () => {
     const list = messages();
@@ -170,9 +179,31 @@ export function createStore(options: StoreOptions) {
     try {
       tasks.set((await api.tasks()).tasks);
       for (const task of tasks()) if (task.waiting) void loadTask(task.id);
+      void probeTaskPages();
     } catch (error) {
       fail(error);
     }
+  }
+
+  /** Asks for one entry of a task the daemon listed: a 404 then means it has no task conversations. */
+  async function probeTaskPages() {
+    const first = tasks()[0];
+    if (!first || probing) return;
+    probing = true;
+    try {
+      await api.taskMessages(first.id, { limit: 1 });
+      taskPages.set(true);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) taskPages.set(false);
+    } finally {
+      probing = false;
+    }
+  }
+
+  function sendEvent(event: ClientEvent): boolean {
+    if (!socket || !open) return false;
+    socket.send(JSON.stringify(event));
+    return true;
   }
 
   async function refreshTriggers() {
@@ -210,6 +241,8 @@ export function createStore(options: StoreOptions) {
     tasks.set(i >= 0 ? [...list.slice(0, i), task, ...list.slice(i + 1)] : [...list, task]);
     // A detail on screen follows its task; a new question needs its text.
     if (details()[task.id] || task.waiting) void loadTask(task.id);
+    following.get(task.id)?.onTask(task);
+    if (taskPages() === null) void probeTaskPages();
   }
 
   function handle(event: ServerEvent) {
@@ -225,6 +258,7 @@ export function createStore(options: StoreOptions) {
         void refreshTriggers();
         void refreshBrowser();
         void daemonSettings.refresh();
+        for (const conversation of following.values()) conversation.onReconnect();
         return;
       case "settings":
         // Changed here, in another client, or the bot's state or waiting list moved.
@@ -243,10 +277,21 @@ export function createStore(options: StoreOptions) {
         });
         return;
       case "error":
+        // Without an id it answers a command (following an unknown task), not part of the conversation.
+        if (typeof event.id !== "number" || typeof event.at !== "string") return;
         batch(() => {
           streaming.set(null);
-          merge([{ id: event.id, at: event.at, role: "error", text: event.message }]);
+          merge([{ id: event.id as number, at: event.at as string, role: "error", text: event.message }]);
         });
+        return;
+      case "task_following":
+        following.get(event.taskId)?.onFollowing(event.lastEntry);
+        return;
+      case "task_entry":
+        following.get(event.taskId)?.onEntry(event.entry);
+        return;
+      case "task_delta":
+        following.get(event.taskId)?.onDelta(event.text);
         return;
       case "task":
         upsertTask(event.task);
@@ -287,6 +332,7 @@ export function createStore(options: StoreOptions) {
         open = false;
         if (stopped) return;
         streaming.set(null);
+        for (const conversation of following.values()) conversation.onDisconnect();
         connection.set("reconnecting");
         const delay = Math.min(backoff.first * 2 ** attempt, backoff.max);
         attempt += 1;
@@ -381,6 +427,7 @@ export function createStore(options: StoreOptions) {
     searchResults,
     waitingTasks,
     replying,
+    taskPages,
     /** The daemon's settings: models, history search, Telegram, quiet hours. */
     daemonSettings,
 
@@ -398,6 +445,33 @@ export function createStore(options: StoreOptions) {
     send,
     loadOlder,
     loadTask,
+    /**
+     * Opens a task's conversation: follows it on the socket and fetches its newest page. Close
+     * it (which unfollows) when its page goes.
+     */
+    openTask(id: string): TaskConversation {
+      following.get(id)?.close();
+      const conversation = createTaskConversation(
+        {
+          api,
+          send: sendEvent,
+          fail,
+          onTooOld: () => taskPages.set(false),
+        },
+        id,
+      );
+      const close = conversation.close;
+      const tracked: TaskConversation = {
+        ...conversation,
+        close() {
+          if (following.get(id) === tracked) following.delete(id);
+          close();
+        },
+      };
+      following.set(id, tracked);
+      tracked.start();
+      return tracked;
+    },
     refreshTasks,
     refreshTriggers,
     refreshBrowser,

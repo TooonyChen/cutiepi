@@ -21,6 +21,8 @@ export interface TaskView {
   finishedAt?: string;
   trigger?: string;
   waiting: boolean;
+  /** How often the person reopened it after it had finished; absent when never. */
+  reopened?: number;
 }
 
 export interface TaskQuestion {
@@ -29,6 +31,8 @@ export interface TaskQuestion {
   askedAt: string;
   answer?: string;
   answeredAt?: string;
+  /** Who answered: the session that delegated the task (normally the assistant) or the person. */
+  answeredBy?: "requester" | "person";
 }
 
 export interface TaskDetail extends TaskView {
@@ -36,6 +40,56 @@ export interface TaskDetail extends TaskView {
   questions: TaskQuestion[];
   result?: string;
   resultTruncated?: boolean;
+}
+
+/** How a tool call stands: `interrupted` never finished, and its session no longer runs. */
+export type StepStatus = "running" | "ok" | "error" | "interrupted";
+
+/**
+ * One entry of a task's conversation (GET /tasks/:id/messages). `n` counts up from 1 and never
+ * changes for an entry; an entry that changes (a step that finishes) arrives again with its `n`.
+ * The daemon may add kinds; the app shows one it does not know as nothing.
+ */
+export type TaskEntry =
+  | { n: number; at: string; kind: "brief"; text: string; truncated?: boolean }
+  | { n: number; at: string; kind: "assistant"; text: string; truncated?: boolean }
+  | {
+      n: number;
+      at: string;
+      kind: "step";
+      id: string;
+      tool: string;
+      summary: string;
+      status: StepStatus;
+      output?: string;
+      outputTruncated?: boolean;
+      outputChars?: number;
+      finishedAt?: string;
+    }
+  | { n: number; at: string; kind: "person"; text: string; truncated?: boolean }
+  | { n: number; at: string; kind: "question"; questionId?: string; text: string }
+  | { n: number; at: string; kind: "answer"; questionId?: string; text: string; answeredBy: "requester" | "person" | "nobody" }
+  | { n: number; at: string; kind: "result"; status: "done" | "failed"; summary?: string; failure?: string }
+  | { n: number; at: string; kind: "reopened" }
+  | { n: number; at: string; kind: "notice"; text: string }
+  | { n: number; at: string; kind: "peer"; text: string; truncated?: boolean };
+
+export type StepEntry = Extract<TaskEntry, { kind: "step" }>;
+
+/** A page of a task's conversation, oldest first. */
+export interface TaskConversationPage {
+  task: TaskView;
+  /** The task's session runs in the daemon now. */
+  live: boolean;
+  entries: TaskEntry[];
+  hasMore: boolean;
+}
+
+/** What a message to a task did (POST /tasks/:id/messages, 202). */
+export interface TaskMessageDelivered {
+  delivered: true;
+  outcome: "answered" | "steered" | "reopened";
+  questionId?: string;
 }
 
 export interface TriggerView {
@@ -103,11 +157,15 @@ export type ServerEvent =
   | { type: "user_message"; id: number; at: string; text: string }
   | { type: "assistant_delta"; text: string }
   | { type: "assistant_message"; id: number; at: string; text: string }
-  | { type: "error"; id: number; at: string; message: string }
+  /** With `id` and `at` it is part of the conversation; without, it answers a command (an unknown task to follow). */
+  | { type: "error"; id?: number; at?: string; message: string }
   | { type: "task"; task: TaskView }
   | { type: "browser"; control: BrowserControl; task?: string }
   | { type: "settings" }
-  | { type: "tasks" | "triggers" | "notice"; [key: string]: unknown };
+  | { type: "task_following"; taskId: string; lastEntry: number }
+  | { type: "task_entry"; taskId: string; entry: TaskEntry }
+  | { type: "task_delta"; taskId: string; text: string }
+  | { type: "tasks" | "triggers" | "notice" | "task_message_outcome"; [key: string]: unknown };
 
 export type ClientEvent =
   | { type: "user_message"; text: string }
@@ -115,7 +173,9 @@ export type ClientEvent =
   | { type: "fire_trigger"; name: string }
   | { type: "new_session" }
   | { type: "browser_takeover" }
-  | { type: "browser_handback" };
+  | { type: "browser_handback" }
+  | { type: "follow_task"; taskId: string }
+  | { type: "unfollow_task"; taskId: string };
 
 // ---------- settings (GET and PATCH /api/v1/settings) ----------
 

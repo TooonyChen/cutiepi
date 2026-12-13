@@ -47,8 +47,8 @@ shadcn-nsh; never write a component of our own.**
 | `strings.ts`, `locales/app.yml` | Every word the app shows, in Chinese and English: the text is in `locales/app.yml` (nsh/i18n's format) and `strings.ts` reads it with `t()`; screens only use `strings.ts` |
 | `locales/ui.yml` | shadcn-nsh's own words (close, more, ...), trimmed to Chinese and English |
 | `nsh-ui.json`, `lib/ui/`, `components/ui/`, `themes/` | shadcn-nsh 0.19.0, copied in (see `PORTING.md`) |
-| `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `daemonSettings.ts` (the daemon's own settings: models, search, Telegram, quiet hours), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations in words), `types.ts` |
-| `screens/` | `Main` (shell, sidebar, header status, 更多 menu, the questions, the Toaster), `AccountMenu` (the account row and its menu, `DisconnectConfirm`), `ChatPage`, `BrowserBlock`, `ActivityPage`, `MemoryPage`, `ConnectForm`, `settings/` (the settings window, its sections, and `common.tsx`: the pieces they share) |
+| `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `daemonSettings.ts` (the daemon's own settings: models, search, Telegram, quiet hours), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations in words), `taskConversation.ts` (one task's own conversation while its page is open: entries by number, older pages, live entries and text over the socket, catching up after a reconnect, messages to the task), `taskThread.ts` (how a task's conversation reads: runs of steps folded, the open question, the step it is on), `route.ts` (the open task in the web page's address), `types.ts` |
+| `screens/` | `Main` (shell, sidebar, header status, 更多 menu, the questions, the Toaster), `AccountMenu` (the account row and its menu, `DisconnectConfirm`), `ChatPage`, `BrowserBlock`, `ActivityPage`, `TaskPage` (one task's own page), `MemoryPage`, `ConnectForm`, `settings/` (the settings window, its sections, and `common.tsx`: the pieces they share) |
 | `components/` | The kit: one component per file, plus `icons.ts` (the app's icon names, each a lucide icon) |
 | `package.json`, `bun.lock` | The app's one package, `lucide` at an exact version (the icon nodes); `bun install` in `app/` |
 | `theme/` | Design tokens, fonts, motion |
@@ -91,7 +91,8 @@ the fake model of `test/support/fake-llm.ts` scripted so the app has something t
 |---|---|
 | anything | a short Markdown reply after a moment |
 | something with 任务 | the front session delegates; the background session writes a result and reports |
-| something with 提问 | the background session asks "要订带早餐的房间吗？" and waits; your next message answers it |
+| something with 提问 | the background session asks "要订带早餐的房间吗？" and waits; your next message answers it (or answer it on the task's page) |
+| something with 长任务 | the background session works slowly: a few words, then five shell steps of about three seconds each (the first prints markup, which the task's page shows as plain text), then it reports. A message written to it on its page starts five more steps (steering it); one written once it has finished reopens it the same way |
 | something with 浏览器 (with `--browser`) | the background session opens a local login page in the real browser, then asks "要现在登录 X 吗？", so the browser stays in its hands until you answer |
 | 整理上下文 (or `POST /session/new`) | the handoff writer answers with a title and two points with pointers, which the memory page shows and searches |
 
@@ -107,7 +108,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 97 headless tests
+nsh test .                                          # 128 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -136,6 +137,15 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   (404), the repository link, and 模型, 渠道 and 通知 in English. Also what an action came to as a Toast that goes away, while a refusal by field stays under its field.
 - `tests/thread.test.tsx`: where tasks go in the conversation (`data/thread.ts`), and that live events and a reload
   give the same order.
+- `tests/task.test.tsx`: a task's page on the fake daemon, which also answers the task conversation routes and events
+  (`tests/fixtures/fakeDaemon.ts`; the harness's `controls` make it write, finish a step, drop the connection or
+  refuse): each way in (the status line, an activity row, the question card's chip) and back; a task's state as an
+  icon, not a word; every kind of entry; steps folding and opening, the latest one open while the task works; tool
+  output as plain text (markup in it shown as written, nothing opened); the text being written and live entries;
+  older pages; answering, steering and reopening, each refusal code in the app's words (an unknown one with the
+  daemon's reason, the text kept); catching up after a reconnect with nothing twice; unfollowing on leaving; 停止
+  asking first; the main card's 回复 still going through the assistant; a daemon without task pages; an address
+  naming a task; English; a phone. `tests/taskThread.test.tsx`: `data/taskThread.ts` and `data/route.ts` alone.
 - `tests/app.test.tsx`: each screen on an in-memory daemon (`tests/fixtures/fakeDaemon.ts`): the conversation, task
   lines and the question card and their order, the composer without a model control, the browser block and its
   full-window dialog (Escape closes it), the activity page's actions (立即运行's result as a toast), memory (the raw
@@ -150,18 +160,39 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
 - **对话**: the history with day separators (今天, 昨天, then dates); older messages load when you scroll to the
   top. Assistant text is streaming Markdown; errors are quiet rows of their own. A message shows at once and is
   settled by the daemon's echo. Return sends, Shift+Return breaks the line. Each task that started within the shown
-  history is a status line with an icon by state, right after the assistant's reply that handed it off; opened, it
-  shows the brief, the questions and answers, and the result. A task waiting for an answer adds a question card
+  history is a status line, right after the assistant's reply that handed it off: the task's name, with its state as an
+  icon (a turning loader while it works, a clock while it waits for you, a check, a cross), not as words. Pressed, it
+  opens the task's page (below); on a daemon without task pages it opens in place to the brief, the questions and
+  answers, and the result. A task waiting for an answer adds a question card
   right after the message that relayed the question; until such a message arrives, both stay at the end
   (`data/thread.ts`). The card: "回复" focuses the
-  composer, "其他做法" offers "停止任务". While a task or the user holds the browser, the browser block shows at the
+  composer and still answers through the assistant, "其他做法" offers "停止任务", and the task's chip opens its page.
+  Only the assistant speaks in this conversation. While a task or the user holds the browser, the browser block shows at the
   end: who holds it, a full-window button, and "接管" / "完成，交还".
 - **Names**: a trigger is shown by its `title`, or by the start of its brief when it has none; a task a trigger
   started is shown by that trigger's title while the trigger exists (`data/names.ts`). This holds in the sidebar's
   在留意, on the activity page and in the conversation.
 - **活动**: 正在做 (running tasks, with 停止), 在留意 (triggers with their schedule in words, 立即运行, and 删除 after
   a confirmation; what 立即运行 came to shows as a toast), 已完成 (newest first, 20 at a time). Each heading has its count
-  in a pill. A row opens to its detail.
+  in a pill. A task's state is its row's icon (a turning ring at work, a clock while it waits for you) and the amount
+  how long, not a word. A task's row opens the task's page (on a daemon without task pages, its detail, with 停止); a
+  trigger's row opens to its detail.
+- **任务页** (a task's own page, in place of the main window's content; the sidebar stays, and on a phone it fills the
+  screen under the bar): a header with 返回 (back to the page it was opened from), the task's name, its state as an icon
+  (named for screen readers), a reopened mark with the count, and 停止 while it runs (asking first). Then its
+  conversation (`GET /tasks/:id/messages`, newest page first, older ones when you scroll to the top, kept live with
+  `follow_task`, caught up with `after` after a reconnect, unfollowed when the page goes): the brief, what its session
+  wrote (Markdown, streaming as it writes), its steps (Beautiful UI's ToolChips: runs of consecutive steps fold into
+  one line, "N 步", that opens; each step shows the tool, the one-line summary as a chip, its state as the row's icon,
+  and its output behind it as plain text; while the task works its latest step stays open beside the fold of the
+  ones before it, and a LoadingState under the conversation names the tool it runs and for how long, or a moving
+  grid while it thinks), the person's own words on the right, questions and who answered (cutiepi for you, or you),
+  quiet lines for notices and reopenings, and the result in a card. At the bottom a composer talks to the task
+  (回复任务; for a finished task, saying that writing reopens it): what a message did (answered, passed on, reopened)
+  or why it was refused, by the daemon's `code` in the app's words, is a Toast, and a refused message goes back into
+  the composer. While the task waits on a question, its card sits above the composer and the composer has the focus.
+  On the web the address names the open task (`#task=t3`), so a reload comes back to it and the browser's back
+  leaves it. A daemon without task pages: nothing opens one, and a page opened anyway says the daemon is too old.
 - **记忆**: a search over earlier conversations (debounced; it takes seconds and says so; a clear button empties it),
   长期笔记, 以前的摘要, each an empty state while there is nothing. A result or a summary opens the raw messages
   behind it in a card with a close button.
@@ -246,7 +277,7 @@ use `self-center` in rows).
 **StreamText** `text`, `charsPerTick?` (2), `tickMs?` (9), `blurTail?` (6), `caret?` (true), `caretHeight?` (15),
 `tone?` (`ink` `ink-2` `ink-3` `accent-ink`), `class?`, `onProgress?()`, `onDone?()`.
 
-**EntityChip** `name`, `color?`, `monogram?`. **ValuePill** `children` (string), `tone?` (`neutral` `green` `orange`
+**EntityChip** `name`, `color?`, `monogram?`, `onPress?` (makes it a button), `accessibilityLabel?`, `testID?`. **ValuePill** `children` (string), `tone?` (`neutral` `green` `orange`
 `red` `accent`). Both sit inline when placed inside a `<Text>`.
 
 ### Conversation
@@ -292,7 +323,8 @@ reader's place is kept when they arrive), `bottomInset?`, children; it stays at 
 customPlaceholder sentMessage startOver reopen`), `onSubmit?(answers)` (each `{ selected: number[], custom }`),
 `onAnswerChange?(i, answer)`, `onDismiss?()`, `resettable?` (true).
 
-**ToolChips** `steps: ToolStep[]` (`kind` `think` `write` `run` `read`, `label chip mono? detailMono? detail[]`),
+**ToolChips** `steps: ToolStep[]` (`kind` `think` `write` `run` `read`, `label chip mono? detailMono? detail[]`, `key?` (keeps
+the row when labels repeat), `status?` (`running` a turning loader, `failed`, `stopped`: shown in place of the kind's icon)),
 `diffs?: { file, add, del }[]`, `diffLines?: Record<file, { text, tone: "add" | "del" | "ctx" }[]>`, `labels` (`header`,
 `more`), `defaultOpen?`, `onOpenChange?`, `onToggleRow?(label, open)`, `onDiffPress?(file)`, `onMorePress?()`.
 

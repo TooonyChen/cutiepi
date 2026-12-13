@@ -14,6 +14,11 @@
 // - a message containing 任务 is delegated, and the background session reports;
 // - a message containing 提问 is delegated, and the background session asks a
 //   question and waits for the answer (answer it in the app to finish the task);
+// - a message containing 长任务 is delegated to a background session that works
+//   slowly: a few words, then five shell steps of about three seconds each (the first
+//   prints markup, which the task's page shows as plain text), then it reports. A
+//   message written to it on its page starts five more steps, so it can be steered;
+//   one written to it once it has finished reopens it the same way;
 // - with --browser, a message containing 浏览器 is delegated to a background
 //   session that opens a local page in the real browser and then asks a question,
 //   so the browser stays in its hands until the question is answered;
@@ -110,6 +115,7 @@ function waitingQuestion(): string | undefined {
 
 function briefOf(text: string): string {
 	if (text.includes("浏览器")) return "查看 X 的提及通知：打开 X 的通知页，看看有没有人 @ 用户。";
+	if (text.includes("长任务")) return "比较酒店：比较难波站附近三家酒店的价格和评价。";
 	if (text.includes("提问")) return "订酒店：在大阪难波站附近找三晚的酒店，每晚不超过 800 元。";
 	return "整理待办：把今天的待办整理成一张清单。";
 }
@@ -137,7 +143,7 @@ function front(last: { role: string; text: string }): FakeReply {
 	if (last.role === "user") {
 		const question = waitingQuestion();
 		if (question) return call("reply", { questionId: question, text: last.text });
-		if (last.text.includes("任务") || last.text.includes("提问") || (withBrowser && last.text.includes("浏览器"))) {
+		if (last.text.includes("任务") || last.text.includes("提问") || last.text.includes("长任务") || (withBrowser && last.text.includes("浏览器"))) {
 			return call("delegate", { brief: briefOf(last.text) });
 		}
 		return { text: REPLY(last.text), delayMs: 600 };
@@ -145,8 +151,43 @@ function front(last: { role: string; text: string }): FakeReply {
 	return { text: "好。" };
 }
 
+/** How many tool results the session got since the last message that was not one. */
+function stepsSinceLastWord(request: RecordedRequest): number {
+	const messages = (request.body.messages ?? []) as Array<{ role: string }>;
+	let steps = 0;
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const role = messages[i]?.role;
+		if (role === "tool") steps++;
+		else if (role === "user") break;
+	}
+	return steps;
+}
+
+const SLOW_STEP_MS = 3000;
+
+/** The slow task: a word, then five shell steps, then the report; a message from the person starts five more. */
+function slowWorker(last: { role: string; text: string }, request: RecordedRequest): FakeReply {
+	const shell = (command: string, text?: string): FakeReply => call("bash", { command }, { ...(text ? { text } : {}), delayMs: 400 });
+	const sleep = `sleep ${SLOW_STEP_MS / 1000}`;
+	if (last.role === "user") {
+		const messages = (request.body.messages ?? []) as Array<{ role: string }>;
+		const first = messages.filter((m) => m.role === "user").length <= 1;
+		if (first) return shell(`${sleep}; echo '<b>酒店 A</b> 每晚 <a href="https://example.com/a">720 元</a> **加粗**'`, "先看第一家酒店的页面。");
+		// The person's own message (or the runtime's reminder): answer it in a few words and go on.
+		const said = last.text.replace(/<runtime_notice>[\s\S]*?<\/runtime_notice>/g, "").trim().slice(0, 40);
+		return shell(`${sleep}; echo '按新的要求再看一遍'`, said ? `收到：${said}` : "接着做。");
+	}
+	if (last.role === "tool") {
+		const steps = stepsSinceLastWord(request);
+		if (steps < 5) return shell(`${sleep}; echo '酒店 ${String.fromCharCode(65 + steps)}: 每晚 ${700 + steps * 30} 元'`);
+		return call("report", { summary: "比较完了：酒店 A 最便宜，每晚 720 元，评价也最好。" }, { delayMs: 400 });
+	}
+	return { text: "…" };
+}
+
 function worker(last: { role: string; text: string }, request: RecordedRequest): FakeReply {
 	const task = JSON.stringify(request.body.messages ?? "");
+	if (task.includes("比较酒店")) return slowWorker(last, request);
 	const kind = task.includes("查看 X") ? "browser" : task.includes("订酒店") ? "ask" : "plain";
 	if (last.role === "user") {
 		if (kind === "browser") return call("mcp__browser__browser_navigate", { url: `http://127.0.0.1:${site.port}/` }, { delayMs: 800 });

@@ -2,10 +2,12 @@
 // and plays the WebSocket, with a little scripted behaviour (an echo and a
 // reply for every message). `calls` records what the app asked for; a settings
 // change is recorded with its body, every secret in it replaced by "<typed>".
+// Tasks have their own conversations (GET and POST /tasks/:id/messages, follow_task
+// and the task events), as docs/api.md describes them.
 
 import type { HttpFetch } from "../../data/api";
 import type { OpenSocket, SocketHandlers } from "../../data/store";
-import type { BrowserState, ConversationSummary, ListedModel, Message, ModelView, SettingsView, TaskDetail, TriggerView } from "../../data/types";
+import type { BrowserState, ConversationSummary, ListedModel, Message, ModelView, SettingsView, StepEntry, TaskDetail, TaskEntry, TriggerView } from "../../data/types";
 
 export function iso(daysAgo: number, hour = 10, minute = 0, second = 0): string {
   const d = new Date();
@@ -59,9 +61,61 @@ export function createFakeDaemon() {
       finishedAt: iso(0, 8, 2),
       waiting: false,
       summary: "最低 1460 元，比昨天低 120 元。",
-      questions: [],
+      questions: [{ id: "q0", text: "只看直飞吗？", askedAt: iso(0, 8, 0, 40), answer: "只看直飞。", answeredAt: iso(0, 8, 0, 50), answeredBy: "requester" }],
+      reopened: 1,
     },
   ];
+  // Each task's own conversation, as GET /tasks/:id/messages gives it.
+  const step = (n: number, at: string, tool: string, summary: string, output: string, status: StepEntry["status"] = "ok"): StepEntry => ({
+    n,
+    at,
+    kind: "step",
+    id: `call_${n}`,
+    tool,
+    summary,
+    status,
+    ...(status === "running" ? {} : { output, finishedAt: at }),
+  });
+  const taskEntries: Record<string, TaskEntry[]> = {
+    t1: [
+      { n: 1, at: iso(1, 9, 0, 30), kind: "brief", text: "整理待办：把今天的待办整理成一张清单。" },
+      { n: 2, at: iso(1, 9, 0, 40), kind: "assistant", text: "先看看今天的待办。" },
+      step(3, iso(1, 9, 1), "read", "todo.md", "- 回复 Mia\n- 交电费\n- 买菜"),
+      step(4, iso(1, 9, 1, 20), "bash", "wc -l todo.md", "3 todo.md"),
+      step(5, iso(1, 9, 1, 40), "write", "result.md", "Wrote 3 lines"),
+      { n: 6, at: iso(1, 9, 3), kind: "result", status: "done", summary: "整理好了，一共 3 件事。" },
+    ],
+    t2: [
+      { n: 1, at: iso(0, 9, 0, 30), kind: "brief", text: "订酒店：在难波站附近找三晚的酒店。" },
+      { n: 2, at: iso(0, 9, 0, 40), kind: "assistant", text: "我先查一下**难波站**附近的酒店。" },
+      // What a web page gave: it must show as the text it is, never as markup or a link.
+      step(
+        3,
+        iso(0, 9, 0, 50),
+        "mcp__browser__browser_navigate",
+        "https://example.com/hotels",
+        '<b>酒店 A</b> 每晚 <a href="https://example.com/a">720 元</a>\n**加粗** [链接](https://example.com/b) <img src="https://example.com/x.png">',
+      ),
+      step(4, iso(0, 9, 1), "bash", "curl -s https://example.com/rooms", "rate limited", "error"),
+      { n: 5, at: iso(0, 9, 1, 10), kind: "notice", text: "模型请求失败了一次，已经重试。" },
+      { n: 6, at: iso(0, 9, 1, 30), kind: "question", questionId: "q1", text: "要订带早餐的房间吗？" },
+    ],
+    t3: [
+      { n: 1, at: iso(0, 8, 0), kind: "brief", text: "查机票：上海到大阪 12 月 20 日，记下最低价。" },
+      { n: 2, at: iso(0, 8, 0, 40), kind: "question", questionId: "q0", text: "只看直飞吗？" },
+      { n: 3, at: iso(0, 8, 0, 50), kind: "answer", questionId: "q0", text: "只看直飞。", answeredBy: "requester" },
+      step(4, iso(0, 8, 1), "bash", "curl -s https://example.com/flights", "1460"),
+      { n: 5, at: iso(0, 8, 1, 30), kind: "peer", text: "比价任务说：最低 1460 元。" },
+      { n: 6, at: iso(0, 8, 2), kind: "result", status: "done", summary: "最低 1460 元，比昨天低 120 元。" },
+      { n: 7, at: iso(0, 8, 30), kind: "reopened" },
+      { n: 8, at: iso(0, 8, 30, 1), kind: "person", text: "回程也查一下。" },
+      { n: 9, at: iso(0, 8, 31), kind: "answer", questionId: "q9", text: "The task ended before anyone answered.", answeredBy: "nobody" },
+      { n: 10, at: iso(0, 8, 32), kind: "result", status: "done", summary: "最低 1460 元，比昨天低 120 元。" },
+      { n: 11, at: iso(0, 8, 33), kind: "notice-of-the-future" as "notice", text: "an entry of a kind the app does not know" },
+    ],
+  };
+  /** The tasks the app follows on the socket. */
+  const followed = new Set<string>();
   let triggers: TriggerView[] = [
     // Briefs as a model writes them: one titled, one not.
     {
@@ -87,7 +141,19 @@ export function createFakeDaemon() {
    * `noModelList`: a daemon with settings but too old to list models or know efforts.
    * `listGone`: a daemon that knows efforts but answers 404 to the model list.
    */
-  const state: { refuseNewSession?: string; noSettings?: boolean; noModelList?: boolean; listGone?: boolean } = {};
+  /**
+   * `noTaskPages`: a daemon from before task conversations (404 on their routes, and the socket
+   * does not know follow_task). `refuseTask`: a refusal code POST /tasks/:id/messages answers
+   * 409 with (404 for unknown_task).
+   */
+  const state: {
+    refuseNewSession?: string;
+    noSettings?: boolean;
+    noModelList?: boolean;
+    listGone?: boolean;
+    noTaskPages?: boolean;
+    refuseTask?: string;
+  } = {};
   /** What POST /settings/models/list answers for an endpoint; `failing` endpoints answer an error. */
   const endpointModels: ListedModel[] = [
     { id: "example-large", efforts: ["low", "medium", "high"], contextWindow: 200000, maxTokens: 32000 },
@@ -136,6 +202,68 @@ export function createFakeDaemon() {
   const view = (t: TaskDetail) => {
     const { summary: _s, questions: _q, ...rest } = t;
     return rest;
+  };
+  /** Adds or replaces an entry by its n, and tells the followers. */
+  const putEntry = (taskId: string, entry: TaskEntry) => {
+    const list = (taskEntries[taskId] ??= []);
+    const i = list.findIndex((e) => e.n === entry.n);
+    if (i >= 0) list[i] = entry;
+    else list.push(entry);
+    list.sort((a, b) => a.n - b.n);
+    if (followed.has(taskId)) push({ type: "task_entry", taskId, entry });
+  };
+  const nextN = (taskId: string) => (taskEntries[taskId]?.at(-1)?.n ?? 0) + 1;
+  const touch = (t: TaskDetail) => {
+    t.updatedAt = new Date().toISOString();
+    push({ type: "task", task: view(t) });
+  };
+  const TALK_REASONS: Record<string, string> = {
+    unknown_task: "There is no such task.",
+    task_not_live: "The task is marked as running, but its session is not running in this daemon.",
+    task_busy: "The task's session is just finishing. Try again in a moment.",
+    shutting_down: "The assistant is shutting down.",
+    no_model: "No model is configured, so the task cannot be continued.",
+    live_sessions_full: "As many background sessions are running as the limit allows.",
+    transcript_missing: "The task's session file is gone, so the task cannot be continued.",
+    reopen_failed: "The task's session could not be started again.",
+  };
+  /** POST /tasks/:id/messages: answers a waiting task, steers a running one, reopens a finished one. */
+  const talk = (taskId: string, body: unknown): [number, unknown] => {
+    const text = typeof (body as { text?: unknown })?.text === "string" ? ((body as { text: string }).text as string) : "";
+    if (!text.trim()) return [400, { error: 'send {"text": "..."}' }];
+    const t = tasks.find((x) => x.id === taskId);
+    if (!t || state.refuseTask === "unknown_task") {
+      return [404, { error: "there is no such task", delivered: false, code: "unknown_task", reason: TALK_REASONS.unknown_task }];
+    }
+    if (state.refuseTask) return [409, { delivered: false, code: state.refuseTask, reason: TALK_REASONS[state.refuseTask] ?? `The daemon refused it (${state.refuseTask}).` }];
+    const at = new Date().toISOString();
+    if (t.status === "running" && t.waiting) {
+      const q = t.questions.find((x) => x.answer === undefined);
+      if (q) {
+        q.answer = text;
+        q.answeredAt = at;
+        q.answeredBy = "person";
+      }
+      t.waiting = false;
+      setTimeout(() => {
+        putEntry(taskId, { n: nextN(taskId), at, kind: "answer", questionId: q?.id ?? "q", text, answeredBy: "person" });
+        touch(t);
+      }, 20);
+      return [202, { delivered: true, outcome: "answered", questionId: q?.id ?? "q" }];
+    }
+    if (t.status === "running") {
+      setTimeout(() => putEntry(taskId, { n: nextN(taskId), at, kind: "person", text }), 20);
+      return [202, { delivered: true, outcome: "steered" }];
+    }
+    t.status = "running";
+    t.reopened = (t.reopened ?? 0) + 1;
+    delete t.finishedAt;
+    setTimeout(() => {
+      putEntry(taskId, { n: nextN(taskId), at, kind: "reopened" });
+      putEntry(taskId, { n: nextN(taskId), at, kind: "person", text });
+      touch(t);
+    }, 20);
+    return [202, { delivered: true, outcome: "reopened" }];
   };
 
   const redact = (body: string) => body.replace(/"(apiKey|token)":"[^"]*"/g, '"$1":"<typed>"');
@@ -296,6 +424,33 @@ export function createFakeDaemon() {
       return json(200, { messages: list, hasMore: false });
     }
     if (path === "/tasks") return json(200, { tasks: tasks.map(view) });
+    const talkTo = path.match(/^\/tasks\/(\w+)\/messages$/);
+    if (talkTo) {
+      const taskId = talkTo[1] as string;
+      if (state.noTaskPages) return json(404, { error: "not found" });
+      if (request.method === "POST") {
+        calls[calls.length - 1] = `POST ${path} ${request.body ?? ""}`;
+        return json(...talk(taskId, request.body ? JSON.parse(request.body) : undefined));
+      }
+      const t = tasks.find((x) => x.id === taskId);
+      if (!t) return json(404, { error: "there is no such task" });
+      const all = taskEntries[taskId] ?? [];
+      const limit = Number(u.searchParams.get("limit") ?? "50");
+      const before = u.searchParams.get("before");
+      const after = u.searchParams.get("after");
+      let entries: TaskEntry[];
+      let hasMore: boolean;
+      if (after !== null) {
+        const rest = all.filter((e) => e.n > Number(after));
+        entries = rest.slice(0, limit);
+        hasMore = rest.length > limit;
+      } else {
+        const upTo = before !== null ? all.filter((e) => e.n < Number(before)) : all;
+        entries = upTo.slice(-limit);
+        hasMore = upTo.length > limit;
+      }
+      return json(200, { task: view(t), live: t.status === "running", entries, hasMore });
+    }
     const task = path.match(/^\/tasks\/(\w+)(\/cancel)?$/);
     if (task) {
       const t = tasks.find((x) => x.id === task[1]);
@@ -363,7 +518,30 @@ export function createFakeDaemon() {
     return {
       send(text) {
         calls.push(`WS ${text}`);
-        const event = JSON.parse(text) as { type: string; text?: string };
+        const event = JSON.parse(text) as { type: string; text?: string; taskId?: string };
+        if (event.type === "follow_task" || event.type === "unfollow_task") {
+          if (state.noTaskPages) {
+            setTimeout(() => push({ type: "error", message: "unrecognised message" }), 0);
+            return;
+          }
+          const taskId = event.taskId ?? "";
+          if (event.type === "unfollow_task") {
+            followed.delete(taskId);
+            return;
+          }
+          if (!tasks.some((t) => t.id === taskId)) {
+            setTimeout(() => push({ type: "error", message: `there is no task ${taskId}` }), 0);
+            return;
+          }
+          followed.add(taskId);
+          setTimeout(() => {
+            const last = taskEntries[taskId]?.at(-1);
+            push({ type: "task_following", taskId, lastEntry: last?.n ?? 0 });
+            // An entry may arrive more than once, also one the page has (docs/api.md).
+            if (last) push({ type: "task_entry", taskId, entry: last });
+          }, 0);
+          return;
+        }
         if (event.type !== "user_message" || !event.text) return;
         const user: Message = { id: nextId++, at: new Date().toISOString(), role: "user", text: event.text };
         history.push(user);
@@ -379,6 +557,7 @@ export function createFakeDaemon() {
       },
       close() {
         socket = null;
+        followed.clear();
       },
     };
   };
@@ -405,6 +584,51 @@ export function createFakeDaemon() {
     browser,
     fetchImpl,
     openSocket,
+    taskEntries,
+    followed,
+    /** A new or changed entry of a task's conversation, pushed to the followers. */
+    putEntry,
+    nextN,
+    /** A piece of the text a task's session is writing, pushed to the followers. */
+    taskDelta(taskId: string, text: string) {
+      if (followed.has(taskId)) push({ type: "task_delta", taskId, text });
+    },
+    /** A task's status changed. */
+    touchTask(taskId: string) {
+      const t = tasks.find((x) => x.id === taskId);
+      if (t) touch(t);
+    },
+    /** The connection drops; the daemon forgets what it followed. The app reconnects by itself. */
+    dropSocket() {
+      const handlers = socket;
+      socket = null;
+      followed.clear();
+      handlers?.onClose();
+    },
+    /**
+     * A task that works for a long time: a brief, then 70 steps with a word from the session
+     * every ten, the last one running. More than one page, so older steps load on scrolling up.
+     */
+    addLongTask() {
+      const start = Date.now() - 30 * 60_000;
+      const at = (i: number) => new Date(start + i * 20_000).toISOString();
+      tasks.push({
+        id: "t4",
+        status: "running",
+        brief: "比较酒店：比较难波站附近三家酒店的价格和评价。",
+        tokens: 900,
+        createdAt: at(0),
+        updatedAt: at(80),
+        waiting: false,
+        questions: [],
+      });
+      const list: TaskEntry[] = [{ n: 1, at: at(0), kind: "brief", text: "比较酒店：比较难波站附近三家酒店的价格和评价。" }];
+      for (let i = 1; i <= 70; i++) {
+        if (i % 10 === 1) list.push({ n: list.length + 1, at: at(i), kind: "assistant", text: `第 ${Math.ceil(i / 10)} 轮：再看几家。` });
+        list.push(step(list.length + 1, at(i), "bash", `curl -s https://example.com/hotel/${i}`, `hotel ${i}: 7${String(i).padStart(2, "0")} 元`, i === 70 ? "running" : "ok"));
+      }
+      taskEntries.t4 = list;
+    },
     setBrowser(control: BrowserState["control"], task?: string) {
       browser.control = control;
       if (task) browser.task = task;
