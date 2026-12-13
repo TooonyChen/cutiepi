@@ -46,6 +46,7 @@ export const s = {
     return t("app.statusAssistantBrowser");
   },
   statusWaiting: (n: number) => t("app.statusWaiting", { n }),
+  statusRunningFor: (n: number) => (n === 1 ? t("app.statusRunningOne") : t("app.statusRunning", { n })),
   get statusReplying() {
     return t("app.statusReplying");
   },

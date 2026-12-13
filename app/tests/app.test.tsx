@@ -51,7 +51,9 @@ test("conversation: tasks as status lines, a waiting task's question card, and s
 test("conversation: the browser block takes over and hands back", async () => {
   const app = await open("./fixtures/AppBrowser.fixture.tsx", wide);
   await app.waitFor("text:cutiepi 在操作");
-  expect(app.texts()).toContain("正在用浏览器");
+  // A task holds the browser, but what waits for the person comes first in the header.
+  expect(app.texts()).toContain("1 件事在等你");
+  expect(app.texts()).not.toContain("正在用浏览器");
   expect(app.texts()).toContain("任务 t2 的浏览器");
   await app.press("接管");
   await app.waitFor("text:你在操作，cutiepi 已暂停");

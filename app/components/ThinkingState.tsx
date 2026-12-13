@@ -52,6 +52,12 @@ export type ThinkingStateProps = {
   onRowPress?: (row: TraceRow, index: number) => void;
   /** Replaces the sparkle glyph in the header. */
   icon?: JSX.Element;
+  /**
+   * `toggle` (default): the header opens and closes the trace, and its chevron points down or up.
+   * `go`: pressing the header goes somewhere else (`onExpandedChange` reports the press), so the
+   * chevron points right and does not turn. An extension for the app, see PORTING.md.
+   */
+  chevron?: "toggle" | "go";
 };
 
 const TONES = ["bg-accent", "bg-orange", "bg-green"];
@@ -211,7 +217,11 @@ export function ThinkingState(props: ThinkingStateProps) {
               {props.activeLabel}
             </Shimmer>
           </If>
-          <Icon glyph="chevronDown" size={14} rotate={expanded() ? 180 : 0} class="text-ink-3" />
+          <If when={props.chevron === "go"} else={<Icon glyph="chevronDown" size={14} rotate={expanded() ? 180 : 0} class="text-ink-3" />}>
+            <View testID="thinking-go">
+              <Icon glyph="chevronRight" size={14} class="text-ink-3" />
+            </View>
+          </If>
         </Button>
       </Collapsible>
     </View>

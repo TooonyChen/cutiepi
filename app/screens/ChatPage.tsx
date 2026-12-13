@@ -24,6 +24,7 @@ import type { TaskDetail, TaskView, TriggerView } from "../data/types";
 import { s } from "../strings";
 import { BrowserBlock } from "./BrowserBlock";
 import type { SettingsKey } from "./settings/Settings";
+import { toastRoom } from "./toastRoom";
 
 /**
  * The daemon's one answer while no model is configured (docs/api.md). It is shown in the app's
@@ -126,6 +127,7 @@ function TaskLine(props: { task: TaskView; store: Store; onOpenTask?: (id: strin
           doneLabel={taskTitle(props.task, props.store.triggers())}
           rows={[]}
           expanded={false}
+          chevron="go"
           onExpandedChange={() => open()?.(props.task.id)}
           icon={glyph()}
         />
@@ -255,15 +257,19 @@ export function ChatPage(props: { store: Store; onOpenSettings?: (section: Setti
   return (
     <Conversation
       onReachTop={() => void store.loadOlder()}
+      bottomInset={172 + toastRoom()}
       composer={
-        <PromptBar
-          tall
-          labels={{ placeholder: s.composerPlaceholder }}
-          hideAttach
-          hideDictation
-          focusKey={focusKey()}
-          onSend={(text) => store.send(text)}
-        />
+        // Moves up while a toast shows, so the toast covers no control (screens/toastRoom.ts).
+        <View class="transition-all duration-200" style={{ marginBottom: toastRoom() }} testID="chat-composer">
+          <PromptBar
+            tall
+            labels={{ placeholder: s.composerPlaceholder }}
+            hideAttach
+            hideDictation
+            focusKey={focusKey()}
+            onSend={(text) => store.send(text)}
+          />
+        </View>
       }
     >
       <Turn>

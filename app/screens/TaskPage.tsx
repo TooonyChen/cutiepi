@@ -36,6 +36,7 @@ import type { PendingTaskMessage, TaskSendResult } from "../data/taskConversatio
 import { type TaskBlock, type TaskItem, arrangeTask, currentStep, openQuestion, taskWorking, toolKind, toolName } from "../data/taskThread";
 import type { StepEntry, TaskView } from "../data/types";
 import { s } from "../strings";
+import { toastRoom } from "./toastRoom";
 
 /** The newer of two views of the task (the page's and the live list's). */
 function newer(a: TaskView | null | undefined, b: TaskView | null | undefined): TaskView | null {
@@ -318,9 +319,9 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void }
       <If when={conversation.state() === "ready"}>
         <Conversation
           onReachTop={() => void conversation.loadOlder()}
-          bottomInset={question() ? 380 : 172}
+          bottomInset={(question() ? 380 : 172) + toastRoom()}
           composer={
-            <View class="flex-col gap-2.5">
+            <View class="flex-col gap-2.5 transition-all duration-200" style={{ marginBottom: toastRoom() }} testID="task-composer">
               <If when={question()}>
                 {(q) => (
                   <View testID="task-question">

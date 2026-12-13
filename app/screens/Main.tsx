@@ -42,10 +42,14 @@ export function statusText(store: Store): string {
   if (c !== "open") return s.statusOffline;
   if (store.daemonSettings.notReady()) return s.statusNoModel;
   const control = store.browser()?.control;
+  // What waits for the person comes first: the browser they took over, then questions.
   if (control === "user") return s.statusUserBrowser;
-  if (control === "assistant") return s.statusAssistantBrowser;
   const waiting = store.waitingTasks().length;
   if (waiting > 0) return s.statusWaiting(waiting);
+  // Then work going on in the background, then the assistant's own.
+  const running = store.tasks().filter((t) => t.status === "running" && !t.waiting).length;
+  if (running > 0) return s.statusRunningFor(running);
+  if (control === "assistant") return s.statusAssistantBrowser;
   if (store.replying()) return s.statusReplying;
   return s.statusIdle;
 }

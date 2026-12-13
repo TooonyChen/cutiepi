@@ -107,7 +107,7 @@ export function ActivityPage(props: { store: Store; onOpenTask?: (id: string) =>
   const onTrigger = async (name: string, action: string) => {
     if (action === "fire") {
       const outcome = await store.fireTrigger(name);
-      if (outcome) toast(outcome === "started" ? s.fireStarted : s.fireDropped(outcome), { id: "trigger-fire" });
+      if (outcome) toast(outcome === "started" ? s.fireStarted : s.fireDropped(outcome), { id: "trigger-fire", testID: "trigger-fire" });
       return;
     }
     deleting.set(name);

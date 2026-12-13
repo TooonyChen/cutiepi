@@ -1354,3 +1354,11 @@ app.taskRefusedTooOld:
 app.taskOpenChip:
   en: "Open the task %{title}"
   zh: "打开任务：%{title}"
+
+app.statusRunningOne:
+  en: 1 task running
+  zh: 1 个任务在进行
+
+app.statusRunning:
+  en: "%{n} tasks running"
+  zh: "%{n} 个任务在进行"

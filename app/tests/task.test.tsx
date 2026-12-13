@@ -31,6 +31,17 @@ test("ways in: the conversation's status line opens its task, and back returns t
   await app.waitUntil(() => calls(app).includes('WS {"type":"unfollow_task","taskId":"t1"}'));
 });
 
+test("ways in: a status line that opens a page points right, not down", async () => {
+  const app = await open("./fixtures/AppTasks.fixture.tsx", wide);
+  await app.waitFor("text:比较酒店");
+  // One right chevron for each of the four tasks' lines, none of them turning to open in place.
+  expect(app.count("id:thinking-go")).toBe(4);
+  const old = await open("./fixtures/AppTasksOld.fixture.tsx", wide);
+  await old.waitFor("text:整理待办");
+  await old.wait(300);
+  expect(old.count("id:thinking-go")).toBe(0);
+});
+
 test("ways in: a task's row on the activity page opens it, and back returns to the activity page", async () => {
   const app = await open("./fixtures/AppTasks.fixture.tsx", wide);
   await app.waitFor("text:昨天");
@@ -418,4 +429,66 @@ test("reload: an address that names a task opens its page", async () => {
   });
   await app.waitFor("id:task-page");
   await app.waitFor("text:最低 1460 元，比昨天低 120 元。");
+});
+
+/** The toast and the composer do not overlap (the toast covers no control of the composer). */
+function clear(app: { layout(selector: string): { x: number; y: number; width: number; height: number } | null }, composer: string, toast: string) {
+  const c = app.layout(composer);
+  const t = app.layout(toast);
+  expect(c).not.toBe(null);
+  expect(t).not.toBe(null);
+  if (!c || !t) return;
+  const apart = c.y + c.height <= t.y || t.y + t.height <= c.y || c.x + c.width <= t.x || t.x + t.width <= c.x;
+  expect(apart).toBe(true);
+}
+
+test("toasts: the composer moves out of a toast's way, on a narrow desktop and on a phone", async () => {
+  for (const size of [{ width: 1100, height: 900, platform: "web" as const, ...zh }, phone]) {
+    const app = await open("./fixtures/AppTaskDirect.fixture.tsx", size);
+    await app.waitFor("text:最新一步");
+    const before = app.layout("id:task-composer");
+    // The longest refusal text that the controls on a phone reach: it wraps there.
+    await app.press("id:ctl-refuse-task_not_live");
+    await app.type("label:Prompt", "试试");
+    await app.submit("label:Prompt");
+    await app.waitFor("id:task-refusal");
+    await app.wait(400);
+    clear(app, "id:task-composer", "id:task-refusal");
+    // Once the toast has gone, the composer is back where it was.
+    await app.waitUntil(() => !app.shows("id:task-refusal"), { timeout: 8000 });
+    await app.waitUntil(() => app.layout("id:task-composer")?.y === before?.y, { timeout: 3000 });
+  }
+});
+
+test("toasts: one still showing when the conversation opens does not cover its composer", async () => {
+  // On a phone, where the toast sits at the bottom centre, right over a composer that did not move.
+  const app = await open("./fixtures/AppTasks.fixture.tsx", phone);
+  await app.waitFor("text:昨天");
+  await app.press("label:菜单");
+  await app.press("活动");
+  await app.press("id:task-osaka-flights");
+  await app.press("立即运行");
+  await app.waitFor("text:已经开始");
+  await app.press("label:菜单");
+  await app.press("对话");
+  await app.waitFor("id:chat-composer");
+  await app.wait(400);
+  expect(app.shows("text:已经开始")).toBe(true);
+  clear(app, "id:chat-composer", "id:trigger-fire");
+});
+
+test("header: tasks at work say so, counted, once nothing waits for the person; English too", async () => {
+  const app = await open("./fixtures/AppRunning.fixture.tsx", wide);
+  await app.waitFor("text:2 个任务在进行");
+  expect(app.texts()).not.toContain("空闲");
+  await app.press("id:ctl-finish");
+  await app.waitFor("text:1 个任务在进行");
+  const en = await open("./fixtures/AppRunning.fixture.tsx", { ...wide, storage: english });
+  await en.waitFor("text:2 tasks running");
+  await en.press("id:ctl-finish");
+  await en.waitFor("text:1 task running");
+  // Something waiting for the person still comes first.
+  const waiting = await open("./fixtures/AppTasks.fixture.tsx", wide);
+  await waiting.waitFor("text:1 件事在等你");
+  expect(waiting.texts()).not.toContain("1 个任务在进行");
 });
