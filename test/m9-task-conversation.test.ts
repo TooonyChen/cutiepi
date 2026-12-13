@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { renderTaskTalkRecord } from "../src/bus.ts";
+import { renderAnswer, renderTaskTalkRecord } from "../src/bus.ts";
 import { parseClientMessage, parseUserLine, type ServerMessage, type TaskEntryView } from "../src/channel.ts";
 import { type Config, dataPaths } from "../src/config.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
@@ -205,6 +205,8 @@ test("a running task is read live, a follower gets each entry as it happens, and
 
 test("answering a waiting question directly unblocks the task, is marked as the person's, and the front session only keeps a record", async () => {
 	script(({ step, last }) => (step === 0 ? call("ask", { question: "Which city?" }) : call("report", { summary: `Answered: ${last.text}` })));
+	// The person's own answer reaches the session in the runtime's tag, as their words (M15).
+	const asTheirs = (text: string) => renderAnswer({ by: "person", text });
 	const d = await start();
 	const taskId = await delegate("A weather report, please.");
 	await waitFor(() => d.ledger.get(taskId)?.questions.length === 1, "the question");
@@ -216,7 +218,7 @@ test("answering a waiting question directly unblocks the task, is marked as the 
 	expect(answered).toEqual({ status: 202, body: { delivered: true, outcome: "answered", questionId: "q1" } });
 	expect(d.ledger.get(taskId)?.questions[0]).toMatchObject({ answer: "Zanzibar City", answeredBy: "person" });
 	await waitFor(() => statusOf(taskId) === "done", "the task to finish");
-	expect(d.ledger.get(taskId)?.summary).toBe("Answered: Zanzibar City");
+	expect(d.ledger.get(taskId)?.summary).toBe(`Answered: ${asTheirs("Zanzibar City")}`);
 
 	// The front session's own reply to the question is refused cleanly.
 	expect(() => d.supervisor.reply(d.frontSessionId, "q1", "Paris")).toThrow("already answered by the person");
@@ -541,14 +543,14 @@ test("small pieces: call summaries, redaction, paging, and the ledger's record o
 
 	const ledger = new Ledger(join(dataDir, "ledger.json"));
 	ledger.createTask({ id: "t1", requester: "front", assignee: "s1", brief: "b", resultPath: "/r" });
-	expect(ledger.reopen("t1", { anchor: 3 })).toBe(false);
+	expect(ledger.reopen("t1", { anchor: 3, by: "person" })).toBe(false);
 	ledger.finish("t1", { status: "failed", failure: "killed: cancelled by the user" }, 4);
-	expect(ledger.reopen("t1", { anchor: 4, requester: "front-2" })).toBe(true);
+	expect(ledger.reopen("t1", { anchor: 4, by: "person", requester: "front-2" })).toBe(true);
 	expect(ledger.get("t1")).toMatchObject({ status: "running", requester: "front-2" });
 	expect(ledger.get("t1")?.failure).toBeUndefined();
 	expect(ledger.get("t1")?.events).toEqual([
 		{ kind: "closed", at: expect.any(String), status: "failed", failure: "killed: cancelled by the user", anchor: 4 },
-		{ kind: "reopened", at: expect.any(String), anchor: 4, requester: "front-2" },
+		{ kind: "reopened", at: expect.any(String), anchor: 4, by: "person", requester: "front-2" },
 	]);
 });
 

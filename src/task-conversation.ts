@@ -1,5 +1,5 @@
 // A task's conversation as the person reads it: the brief, what the background session
-// wrote, each tool call as a step, what the person said to it, its questions and their
+// wrote, each tool call as a step, what the person and the requester said to it, its questions and their
 // answers, and how it ended. Built from the session file, which Pi appends to as the
 // session works, so a running task is read the same way as one that ended long ago,
 // without touching the session. The ledger adds what happened outside the session.
@@ -76,6 +76,20 @@ function cut(text: string): { text: string; truncated?: true } {
 /** A runtime notice as the person reads it: without its wrapper. */
 const unwrapNotice = (text: string) => text.replace(/^\s*<runtime_notice>\s*/, "").replace(/\s*<\/runtime_notice>\s*$/, "");
 
+/** A peer message as the person reads it: its body, without the envelope. */
+const unwrapPeer = (text: string) => text.replace(/^\s*<peer_message[^>]*>\n?/, "").replace(/\n?<\/peer_message>\s*$/, "");
+
+/**
+ * The requester's message as the person reads it, and whether the runtime attached the person's
+ * message after its envelope. The body is neutralised, so the first closing tag is the envelope's.
+ */
+function requesterMessage(text: string): { text: string; withPersonMessage: boolean } {
+	const close = text.indexOf("</peer_message>");
+	if (close < 0) return { text: unwrapPeer(text), withPersonMessage: false };
+	const end = close + "</peer_message>".length;
+	return { text: unwrapPeer(text.slice(0, end)), withPersonMessage: text.slice(end).includes("<person_message>") };
+}
+
 type Draft = TaskEntryView extends infer E ? (E extends TaskEntryView ? Omit<E, "n"> : never) : never;
 
 export interface ConversationOptions {
@@ -114,11 +128,12 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 	};
 	const askCalls = new Map<string, Question | undefined>();
 
-	// The ledger's events, placed where the session file stood when they happened.
-	const events = [...(task.events ?? [])];
-	const eventDraft = (event: TaskEvent): Draft =>
+	// The ledger's events, placed where the session file stood when they happened. A handover to a
+	// new front session changes where the result goes, not what the session did, so it is not shown.
+	const events = (task.events ?? []).filter((event): event is Exclude<TaskEvent, { kind: "handed_over" }> => event.kind !== "handed_over");
+	const eventDraft = (event: Exclude<TaskEvent, { kind: "handed_over" }>): Draft =>
 		event.kind === "reopened"
-			? { at: event.at, kind: "reopened" }
+			? { at: event.at, kind: "reopened", ...(event.by ? { by: event.by } : {}) }
 			: {
 					at: event.at,
 					kind: "result",
@@ -127,7 +142,7 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 					...(event.failure !== undefined ? { failure: event.failure } : {}),
 				};
 	const placeEvents = (position: number) => {
-		while (events[0] && (events[0].anchor ?? Number.POSITIVE_INFINITY) <= position) drafts.push(eventDraft(events.shift() as TaskEvent));
+		while (events[0] && (events[0].anchor ?? Number.POSITIVE_INFINITY) <= position) drafts.push(eventDraft(events.shift() as (typeof events)[number]));
 	};
 
 	let briefSeen = false;
@@ -138,6 +153,11 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 			const text = textOf(entry.content);
 			if (!text) return;
 			if (entry.customType === "runtime.notice") drafts.push({ at, kind: "notice", text: unwrapNotice(text) });
+			// The requester's own words to this task, with the message tool.
+			else if (entry.customType === "peer.message") {
+				const written = requesterMessage(text);
+				drafts.push({ at, kind: "requester", ...cut(written.text), ...(written.withPersonMessage ? { withPersonMessage: true as const } : {}) });
+			}
 			else drafts.push({ at, kind: "peer", ...cut(text) });
 			return;
 		}
@@ -195,6 +215,7 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 				...(question ? { questionId: question.id } : {}),
 				text: answered ? (question?.answer as string) : text,
 				answeredBy: message.isError ? "nobody" : (question?.answeredBy ?? "requester"),
+				...(answered && question?.answeredBy !== "person" && question?.withPersonMessage ? { withPersonMessage: true as const } : {}),
 			});
 		}
 	});

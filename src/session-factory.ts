@@ -27,9 +27,18 @@ export interface SessionSpec {
 	resumeFile?: string;
 	/** False keeps the session in memory only. For throwaway model calls that are not conversations. */
 	persist?: boolean;
-	/** False turns off Pi's automatic compaction. The front session is rotated by us instead. */
-	compaction?: boolean;
+	/**
+	 * False turns off Pi's automatic compaction: the front session is rotated by us instead.
+	 * An object keeps it on with other budgets (Pi's `reserveTokens` and `keepRecentTokens`),
+	 * which tests use to make a short conversation compact. Absent: Pi's defaults.
+	 */
+	compaction?: false | CompactionTuning;
 	extensions?: ExtensionFactory[];
+}
+
+export interface CompactionTuning {
+	reserveTokens?: number;
+	keepRecentTokens?: number;
 }
 
 export interface SessionFactoryDeps {
@@ -77,7 +86,9 @@ export async function createSession(deps: SessionFactoryDeps, spec: SessionSpec)
 		resourceLoader,
 		sessionManager,
 		// In memory, so no settings file on this machine can change how the daemon behaves.
-		settingsManager: SettingsManager.inMemory(spec.compaction === false ? { compaction: { enabled: false } } : {}),
+		settingsManager: SettingsManager.inMemory(
+			spec.compaction === false ? { compaction: { enabled: false } } : spec.compaction ? { compaction: { enabled: true, ...spec.compaction } } : {},
+		),
 		...(spec.tools === undefined ? {} : spec.tools.length === 0 ? { noTools: "all" as const } : { tools: spec.tools }),
 	});
 	await session.bindExtensions({});

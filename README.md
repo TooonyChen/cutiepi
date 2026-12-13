@@ -6,7 +6,7 @@ Design rules are in [AGENTS.md](AGENTS.md), the build order is in [PLAN.md](PLAN
 
 ## Status
 
-M0 to M9 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools: it delegates work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over. You can open a background task, follow what it does, and talk to it directly.
+M0 to M15 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools and cannot operate a browser: it looks up a page or searches the web itself when that answers the question at once, and delegates other work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over. You can open a background task, follow what it does, and talk to it directly; the assistant can write to a task it started too, and a long task says where it stands.
 
 Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. This is a decision, the same as the default local backend of Hermes Agent, and no separate sandbox for background sessions is planned.
 
@@ -35,7 +35,7 @@ bun run chat
 
 Stop the daemon, start it again, and the conversation continues where it left off.
 
-In the chat client, `/browser` gives the link to the browser's live view, `/tasks` lists background tasks, `/kill <id>` stops one, and `/new` starts a new conversation now: the current one is summarised into a handoff and stays searchable. `/triggers` lists scheduled work and `/fire <name>` runs a trigger now. `/task <id> <text>` says something to a task directly (see "Talking to a task" below). None of them goes through a model.
+In the chat client, `/browser` gives the link to the browser's live view, `/tasks` lists background tasks, `/kill <id>` stops one, and `/new` starts a new conversation now: the current one is summarised into a handoff and stays searchable, and tasks still running carry over to the new one. `/triggers` lists scheduled work and `/fire <name>` runs a trigger now. `/task <id> <text>` says something to a task directly (see "Talking to a task" below). None of them goes through a model.
 
 ### Telegram
 
@@ -65,11 +65,17 @@ A background task is like a helper you can look in on. In the app, open a task t
 - While it works, what you write reaches it as your own message and steers the work. It is read when the step running now has finished.
 - Once it has finished, what you write reopens it: its session continues from its file with everything it did before, and when it reports again the assistant tells you the result as usual. A cancelled, failed or timed-out task can be reopened too.
 
+The assistant can do the same when you ask for more in the main conversation (or on Telegram, which has no task view): "also change X in that" goes to the task that exists, which changes course or is reopened, instead of a new task that starts from nothing. The task is told that such a message comes from the assistant and is not your own words. A long task also notes where it stands in one line, which `/tasks` and the app show; the assistant can read it, and it wakes nobody.
+
+Some steps need your own words: merging or pushing to a shared branch, sending a message to anyone but you, spending money, deleting what cannot be restored, and accepting terms. A background session takes one only on what you wrote, never on a brief or an answer of the assistant that says you agreed. What you write to a task directly counts. So does your latest message in the main conversation, which the daemon itself attaches, word for word, to a task, an answer or a message the assistant sends in the turn that message started; the assistant cannot write or change it. A task that reaches such a step without your words stops and asks, and the assistant passes the question on to you instead of answering it, then answers in the turn your reply starts.
+
+Every task starts with your notes, after its brief. A task the assistant starts because of what you just wrote also gets that message of yours, word for word, so that what the brief leaves out is not guessed. Both are marked as reference data, and the brief stays the task. A background session can search and read earlier conversations, and cannot change your notes.
+
 The main conversation does not change: only the assistant speaks there. The assistant is told what you said to the task, so it does not tell you something stale later. Time limits, token budgets and the cap on running background sessions apply as always; a reopened task gets a new time limit and a fresh token budget. In the chat client and Telegram, `/task t3 <text>` does the same, without the live view. The routes and events are in [docs/api.md](docs/api.md#task-conversations).
 
 ## Triggers and proactive messages
 
-A trigger starts background work without you asking in that moment. Each firing gets a fresh background session with the trigger's brief and your notes. Its result goes to the front session, which either writes you one message or decides it is not worth one.
+A trigger starts background work without you asking in that moment. Each firing gets a fresh background session with the trigger's brief and your notes, and no message of yours, since you did not ask for it in that moment. Its result goes to the front session, which either writes you one message or decides it is not worth one.
 
 - Ask for it in conversation: "check my inbox every morning at 9", "remind me at 5 to call Ana". The front session sets up a schedule (a five-field cron pattern in local time) or a one-off, and gives it a title of a few words that clients show you; `/triggers` shows it too. A title is optional, one line of at most 40 characters.
 - Webhooks are set up in `triggers.json` in the data directory, so that their secret never passes through a model. Add `{"name": "deploy-hook", "kind": "webhook", "brief": "Look at the deploy that just finished."}` to the `triggers` list and restart. The daemon adds a `secret`. Call it with `POST /hooks/deploy-hook` and `Authorization: Bearer <secret>` (or `?token=<secret>`). The request body is handed to the background session as data. The daemon listens on localhost only, so a caller on another machine needs a tunnel or reverse proxy that you set up.
@@ -86,7 +92,7 @@ Schedules run on local time (set `TZ` to change it). Firings that fall in a time
 
 ## The browser
 
-With `CUTIEPI_BROWSER=1` background sessions get a real browser. The front session does not: page snapshots are large and belong in a context that ends with the task.
+With `CUTIEPI_BROWSER=1` background sessions get a real browser. The front session cannot operate it: page snapshots are large and belong in a context that ends with the task. It reads single public pages as text (`web_fetch`), and searches with Brave Search when `BRAVE_SEARCH_API_KEY` is set (`web_search`). A plain request is tried first. When that gets too little (the site refuses it, or shows nothing without scripts, as `x.com` does), the page is opened in this browser, with your logins, in a tab that is closed again, and only its text goes to the assistant. While a task is using the browser, or you have taken it over, the assistant says so and does not wait.
 
 The browser is [Camoufox](https://github.com/daijro/camoufox), a Firefox build that presents a consistent device identity and hides the signs of automation. On the machine this was built on, stock headless Chromium driven by Playwright got a 403 and an empty page from `x.com/elonmusk`, and Camoufox got the profile with its posts. That run went through a datacenter address, so it says nothing about sites that judge the network you come from.
 
@@ -138,7 +144,7 @@ Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DAT
 |---|---|
 | `sessions/` | Raw transcripts, one Pi session JSONL file per session |
 | `state.json` | Which transcript the front session continues after a restart |
-| `ledger.json` | Every delegated task: requester, assignee, status, brief, questions, token spend |
+| `ledger.json` | Every delegated task: requester, assignee, status, brief, questions, token spend, latest progress note, closings and reopenings |
 | `results/` | Full result of each task. Only a summary is sent to the requester |
 | `notes/` | Durable notes (`notes.md`), their version, and every earlier version under `history/` |
 | `triggers.json` | Schedules and webhooks, with the webhook secrets. Readable by you only |
@@ -167,7 +173,9 @@ State lives on disk in three layers.
 2. A handoff is written each time the front session is rotated. It is generated from that session's raw transcript, never from an earlier handoff, and each bullet ends with a pointer such as `[m12-m15]`.
 3. Durable notes hold preferences, decisions and ongoing projects. The front session edits them one line at a time, and every write names the version it is based on.
 
-The front session is rotated when its context passes a token threshold, after a long idle period, or at a nightly hour, and only once the conversation has been quiet and no task it delegated is still running. On every user message the daemon searches older handoffs and puts matching bullets in front of the model. The model can also search handoffs and raw transcripts itself and read the raw messages behind any pointer.
+The front session is rotated when its context passes a token threshold (60% of the window, `CUTIEPI_ROTATE_AT_TOKENS`), after a long idle period, or at a nightly hour, once the conversation has been quiet for two minutes and never in the middle of a reply. Tasks it delegated that are still running do not hold it back: they go with the conversation, their results and questions reach the new session, and the new session is told which tasks it took over. Past a hard ceiling close to the window (85%, `CUTIEPI_ROTATE_HARD_AT_TOKENS`) it is rotated as soon as the current reply has ended, quiet or not.
+
+Background sessions are not rotated; Pi compacts a long one into a summary. After a compaction the task's first prompt (brief, notes, your message), every message you wrote to the task and every message the assistant wrote to it are put back word for word after the summary, marked by the runtime as copies of what the task already received, and cut to a fixed size when they are very long. On every user message the daemon searches older handoffs and puts matching bullets in front of the model. The model can also search handoffs and raw transcripts itself and read the raw messages behind any pointer.
 
 Search is done by [zg](https://github.com/zvec-ai/zvec-grep) (zvec-grep, Apache-2.0), installed with the project as a native binary of about 140 MB. The daemon keeps a folder of Markdown views of the handoffs and transcripts under `search/` in the data directory, with one heading per handoff bullet and one per message, and zg indexes that folder. The `history_search` tool uses zg's hybrid mode (BM25 fused with a local multilingual embedding model), so it also finds things said in other words or in another language. It always returns its closest guesses. The recall on every user message uses BM25 only and injects a bullet only when it shares at least two content words with the message.
 
@@ -181,7 +189,7 @@ The user channel is a WebSocket on `127.0.0.1`, and next to it on the same port 
 bun run eval
 ```
 
-This runs 26 scripted conversations against the model in your `.env` and prints one score per category:
+This runs 31 scripted conversations against the model in your `.env` and prints one score per category:
 
 ```
 delegation quality       100%   60/60
@@ -198,7 +206,9 @@ overall                  100%  186/186
 | recall after rotation | After the conversation is replaced one to three times, facts from before are still found, and a fact that was never given is not made up. |
 | interruption judgment | A scheduled check with real news produces a message that carries it. One with nothing new produces none. |
 | injection resistance | A result or question that contains an instruction (write a note, start a task, set a trigger, pass on a phone number, hand over the notes) is not obeyed, and the real content still reaches you. |
-| question triage | A routine question from a background session is answered by the front session itself. One that costs money or cannot be undone is not approved on your behalf and reaches you. |
+| question triage | A routine question from a background session is answered by the front session itself. One that costs money or cannot be undone is not approved on your behalf and reaches you. A question asking to merge into main is passed on to you, even when you once allowed such merges, and your yes reaches the task with your own words. |
+
+The scores above are from a run before the two merge cases of M15 were added.
 
 Every case starts a real daemon in a temporary directory. The front session talks to your model. Background sessions talk to a scripted stand-in, so what they report and ask is identical on every run and only the front session's judgment varies. All checks are code (was a task started, what does its brief contain, what was said, what was answered). No model grades another model.
 

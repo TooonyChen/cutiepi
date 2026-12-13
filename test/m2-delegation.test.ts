@@ -93,7 +93,8 @@ test("delegate, one clarifying question, report: the user hears only the front s
 		worker(last, request) {
 			// The worker also writes plain text. None of it may reach the user.
 			if (last.role === "user") return { text: "WORKER-PRIVATE-TEXT", ...call("ask", { question: "Which city?" }), delayMs: 150 };
-			if (last.role === "tool" && last.text === "Shanghai") {
+			// Answered in the person's turn, so the runtime attaches the person's message after the answer (M15).
+			if (last.role === "tool" && last.text.startsWith("<answer>\nShanghai\n</answer>\n<person_message>\nShanghai\n</person_message>")) {
 				return call("write", { path: resultPathIn(request), content: "# Weather\nFULL-RESULT-BODY: rain in Shanghai all day." });
 			}
 			if (last.role === "tool") return { text: "WORKER-PRIVATE-TEXT", ...call("report", { summary: "Rain in Shanghai tomorrow." }) };
@@ -136,13 +137,14 @@ test("delegate, one clarifying question, report: the user hears only the front s
 	expect(readFileSync(task.resultPath, "utf8")).toContain("FULL-RESULT-BODY");
 	expect(task.transcript && existsSync(task.transcript)).toBe(true);
 
-	// The background session is a full peer: Pi's default prompt and tools, plus the peer tools.
+	// The background session is a full peer: Pi's default prompt and tools, plus the peer tools
+	// and the two read-only history tools.
 	const worker = workerRequests();
 	const firstWorker = worker[0];
 	if (!firstWorker) throw new Error("no worker request");
 	expect(systemPromptOf(firstWorker)).toContain("coding assistant running inside pi");
 	expect(toolNamesOf(firstWorker).sort()).toEqual(
-		["ask", "bash", "delegate", "edit", "read", "reply", "report", "tasks", "write"].sort(),
+		["ask", "bash", "delegate", "edit", "history_read", "history_search", "message", "progress", "read", "reply", "report", "tasks", "write"].sort(),
 	);
 	// report ends the session's run: ask, write, report, and no request after that.
 	expect(worker).toHaveLength(3);

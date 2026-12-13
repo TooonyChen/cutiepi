@@ -103,7 +103,11 @@ The history is what the user saw. It is not emptied when the assistant's convers
 
 `POST /api/v1/tasks/:id/cancel` answers `{"cancelled": true}`, or `false` when the task had already ended.
 
-Since M9 a task in these answers may also carry `reopened`: how often the person reopened it after it had finished (absent when never). A question in `GET /api/v1/tasks/:id` may carry `answeredBy`: `requester` (the session that delegated the task answered, normally the assistant on the person's behalf) or `person` (the person answered in the task's view). A question without it was answered by the requester.
+Since M9 a task in these answers may also carry `reopened`: how often it was reopened after it had finished, by the person or, since M10, by the assistant with its `message` tool (absent when never). A question in `GET /api/v1/tasks/:id` may carry `answeredBy`: `requester` (the session that delegated the task answered, normally the assistant on the person's behalf) or `person` (the person answered in the task's view). A question without it was answered by the requester.
+
+Since M15 a question the requester answered carries `withPersonMessage`: `true` when the daemon attached the person's latest message of the main conversation to the answer, because the assistant answered in a turn that message started, and `false` otherwise. Only the person's own words approve an outward step (merging, sending, paying, deleting, accepting terms), so a client can show "answered by the assistant, with your message". It is absent for the person's own answers and in records from before M15.
+
+Since M10 a running task may carry `progress`: `{"text": "Read 40 of 120 invoices.", "at": "…"}`, the latest line its session noted about where it stands, and when. It is one line, at most 200 characters. It is absent until the session notes something, and gone once the task has closed. A change of it comes as a `task` event like any other change; it does not wake the assistant. `/tasks` in a text channel shows it under the task.
 
 ### Task conversations
 
@@ -141,14 +145,15 @@ Each entry has `n`, `at` (when it was written) and `kind`:
 | `assistant` | `text` | What the session wrote. Only the person reads this, here |
 | `step` | `id`, `tool`, `summary`, `status`, `output`, `outputTruncated`, `outputChars`, `finishedAt` | One tool call. `summary` is one line, at most 160 characters, about what it was called with: the command, the file, the address, else its arguments as JSON. `status` is `running`, `ok`, `error`, or `interrupted` (it never finished and the session is no longer running). `output` is the first 2,000 characters of what the tool returned; when there was more, `outputTruncated` is true and `outputChars` gives the full length. `output` and `finishedAt` are absent while it runs |
 | `person` | `text` | What the person said to the task directly |
+| `requester` | `text`, `withPersonMessage` | What the session that gave the task (normally the assistant) wrote to it with its `message` tool: more to do, or a follow-up that reopened the task. Never the person's own words. `withPersonMessage` is `true` when the daemon attached the person's latest message of the main conversation to it (since M15; absent otherwise). Since M10 |
 | `question` | `questionId`, `text` | The session asked something and waits for the answer |
-| `answer` | `questionId`, `text`, `answeredBy` | The answer it got. `answeredBy` is `requester` (normally the assistant, on the person's behalf), `person`, or `nobody`: the question timed out or the task ended, and `text` says so |
+| `answer` | `questionId`, `text`, `answeredBy`, `withPersonMessage` | The answer it got. `answeredBy` is `requester` (normally the assistant, on the person's behalf), `person`, or `nobody`: the question timed out or the task ended, and `text` says so. `withPersonMessage` is `true` when the requester answered and the daemon attached the person's latest message to the answer (since M15; absent otherwise) |
 | `result` | `status`, `summary`, `failure` | The task closed: `done` or `failed`, with what it reported or why it failed |
-| `reopened` | | The task had finished, and the person's message opened it again |
+| `reopened` | `by` | The task had finished, and a message opened it again. `by` is `person` or `requester` (since M10; absent in older records, which were all the person) |
 | `notice` | `text` | Something the runtime told the session (a reminder to report, that the task was reopened), or a model request that failed |
 | `peer` | `text` | A message from another session: the result of, or a question from, a task this one delegated itself |
 
-- `text` of `brief`, `assistant`, `person` and `peer` is cut at 20,000 characters, with `truncated: true`.
+- `text` of `brief`, `assistant`, `person`, `requester` and `peer` is cut at 20,000 characters, with `truncated: true`.
 - A client shows the steps in a compact form and the `assistant`, `person`, `question` and `answer` entries as the conversation. `ask` and `report` calls are not steps: they show as `question` and `answer`, and as `result`.
 - The daemon's own secrets (the channel token, the keys and the bot token in the settings, webhook secrets, the live view's token) are replaced by `[redacted]` wherever they appear, also when a session came across one while it worked.
 - Fields may be added. A client ignores what it does not know, and shows an entry of an unknown `kind` as nothing, or as a plain line.
@@ -173,7 +178,7 @@ Only a client that follows a task gets these three. The main channel's events ar
 | `steered` | The task is working | The text reaches the session as the person's own message. It is read as soon as the step running now has finished (a running command is not interrupted), before the session's next model call. If the session is about to report, it reads the message first |
 | `reopened` | The task has finished: done, failed, cancelled or timed out | The task's session is resumed from its file, with everything it did before, and is told the task was reopened. The task is `running` again with the same id, and when it reports again its result reaches the assistant as the first did |
 
-Messages to one task are handled one after the other, in the order they came: two that reach a finished task together reopen it once, and the second steers the reopened session. A message that would reopen a task while the conversation is being handed over to a new front session waits for the handover, so the result reaches the new session; a handover asked for while such a message is being handled is refused with `tasks_running`.
+Messages to one task are handled one after the other, in the order they came: two that reach a finished task together reopen it once, and the second steers the reopened session. The assistant's own messages to a task (its `message` tool, since M10) go through the same queue, so a task the person and the assistant write to at once is reopened once too. A message that would reopen a task while the conversation is being handed over to a new front session waits for the handover, so the result reaches the new session; a handover asked for while such a message is being handled is refused with `task_starting`. Tasks that are running when the conversation is handed over go with it: from then on their results and questions reach the new front session.
 
 The answer is 202 with `{"delivered": true, "outcome": "steered"}` (and `questionId` for `answered`). A message that could not be delivered is 409 with `{"delivered": false, "code", "reason"}`, or 404 with `code` `unknown_task`. `reason` is English text for a person; `code` is stable:
 
@@ -245,12 +250,12 @@ The user sees one conversation that never ends. Underneath, the assistant's cont
 
 ### Conversation
 
-- `POST /api/v1/session/new` replaces the assistant's conversation with a fresh one that starts from the notes and a handoff. It answers `{"started": true, "previous": "<title of the handoff>"}`, or 409 with `{"started": false, "code", "reason"}`. `reason` is English text for a person; `code` is stable and says why:
+- `POST /api/v1/session/new` replaces the assistant's conversation with a fresh one that starts from the notes and a handoff. Tasks still running go with the conversation (since M14): their results and questions reach the new one. It answers `{"started": true, "previous": "<title of the handoff>"}`, or 409 with `{"started": false, "code", "reason"}`. `reason` is English text for a person; `code` is stable and says why:
 
   | `code` | Cause |
   |---|---|
   | `turn_in_progress` | The assistant is in the middle of a reply. |
-  | `tasks_running` | A task started from this conversation is still running or waiting for an answer, or a trigger is starting one. |
+  | `task_starting` | A trigger is creating a task, or a message to a task is being handled, at this moment. Try again in a moment. Before M14 this was `tasks_running`, sent while any task of the conversation was running; running tasks no longer refuse. |
   | `rotation_in_progress` | A new conversation is already being started. |
   | `nothing_to_hand_off` | Nothing has been said in this conversation yet. |
 

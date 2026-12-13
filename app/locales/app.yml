@@ -557,9 +557,9 @@ app.refusedTurn:
   en: cutiepi is replying; tidy up once it has finished.
   zh: cutiepi 正在回复，等它说完再整理。
 
-app.refusedTasks:
-  en: A task is still running or waiting for your answer; tidy up once it is done.
-  zh: 还有任务在做或在等你回答，做完再整理。
+app.refusedStarting:
+  en: A task is just starting; try again in a moment.
+  zh: 有个任务正在启动，稍等再试。
 
 app.refusedRotation:
   en: Already tidying up; wait a moment.

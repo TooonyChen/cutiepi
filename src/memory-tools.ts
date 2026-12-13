@@ -1,17 +1,22 @@
-// The memory tools, as one Pi extension: notes read and write, history search
-// and read, and the recall that runs on every user message.
+// The memory tools, as Pi extensions. The front session gets notes read and write,
+// history search and read, and the recall that runs on every user message. A background
+// session gets history search and read only.
 
-import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { Claim } from "./handoff.ts";
 import { contentWords, type HistoryIndex } from "./history-index.ts";
 import { type Notes, StaleNotesError } from "./notes.ts";
 import { findTranscriptFile, loadTranscript, renderMessages } from "./transcript.ts";
 
-export interface MemoryDeps {
-	notes: Notes;
+/** What reading history needs. */
+export interface HistoryDeps {
 	index: HistoryIndex;
 	sessionsDir: string;
+}
+
+export interface MemoryDeps extends HistoryDeps {
+	notes: Notes;
 	/** Session whose handoff is already in the system prompt in full. Its claims are not recalled again. */
 	seededFromSession?: string | undefined;
 	log?: (line: string) => void;
@@ -131,60 +136,73 @@ export function createMemoryTools(deps: MemoryDeps): ExtensionFactory {
 			},
 		});
 
-		pi.registerTool({
-			name: "history_search",
-			label: "Search history",
-			description:
-				"Search earlier conversations by words or by meaning, in any language. Returns the closest handoff bullets and raw messages, best first, each with a pointer (a session id and message numbers). The search always returns its best guesses, so check that a result is about what you asked before you rely on it. Use history_read with a pointer to see the full messages.",
-			parameters: Type.Object({
-				query: Type.String({ description: "What to look for: a few words or a short question." }),
-			}),
-			async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-				// The asking session is left out: it already has its own conversation, and the
-				// question it is asking right now would otherwise be the best match.
-				const hits = await deps.index.search(params.query, {
-					mode: "hybrid",
-					limit: SEARCH_HITS,
-					upToDate: true,
-					excludeSessions: [ctx.sessionManager.getSessionId()],
-				});
-				if (hits.length === 0) return text("Nothing found.");
-				const claims = hits.flatMap((hit) => (hit.kind === "claim" ? [claimLine(hit.claim)] : []));
-				const messages = hits.flatMap((hit) =>
-					hit.kind === "message"
-						? [`- ${hit.message.role}: ${hit.message.text.slice(0, 300).replace(/\s+/g, " ")} (session ${hit.session} [m${hit.message.n}])`]
-						: [],
-				);
-				const parts: string[] = [];
-				if (claims.length > 0) parts.push("From handoffs:", ...claims);
-				if (messages.length > 0) parts.push("From raw transcripts:", ...messages);
-				return text(parts.join("\n"));
-			},
-		});
-
-		pi.registerTool({
-			name: "history_read",
-			label: "Read history",
-			description: "Read raw messages of an earlier conversation, given a pointer from a handoff or from history_search.",
-			parameters: Type.Object({
-				session: Type.String({ description: "The session id from the pointer." }),
-				from: Type.Number({ description: "First message number, the N in [mN]." }),
-				to: Type.Optional(Type.Number({ description: "Last message number. Defaults to the first." })),
-			}),
-			async execute(_toolCallId, params) {
-				const file = findTranscriptFile(deps.sessionsDir, params.session.trim());
-				if (!file) throw new Error(`No transcript found for session ${params.session}.`);
-				const transcript = loadTranscript(file);
-				const from = Math.max(1, Math.floor(params.from));
-				const to = Math.min(transcript.messages.length, Math.floor(params.to ?? params.from), from + READ_MAX_MESSAGES - 1);
-				const messages = transcript.messages.filter((m) => m.n >= from && m.n <= to && m.role !== "memory");
-				if (messages.length === 0) {
-					throw new Error(`Session ${transcript.sessionId} has messages m1 to m${transcript.messages.length}. Nothing in the range asked for.`);
-				}
-				return text(renderMessages(messages, READ_CHARS_PER_MESSAGE));
-			},
-		});
+		registerHistoryTools(pi, deps);
 	};
 }
 
-export const MEMORY_TOOLS = ["notes_read", "notes_write", "history_search", "history_read"];
+/**
+ * History search and read only, for a background session: no notes tools are registered, and
+ * no recall runs, since the person's messages to a task are about that task.
+ */
+export function createHistoryTools(deps: HistoryDeps): ExtensionFactory {
+	return (pi) => registerHistoryTools(pi, deps);
+}
+
+function registerHistoryTools(pi: ExtensionAPI, deps: HistoryDeps): void {
+	pi.registerTool({
+		name: "history_search",
+		label: "Search history",
+		description:
+			"Search earlier conversations by words or by meaning, in any language. Returns the closest handoff bullets and raw messages, best first, each with a pointer (a session id and message numbers). The search always returns its best guesses, so check that a result is about what you asked before you rely on it. Use history_read with a pointer to see the full messages.",
+		parameters: Type.Object({
+			query: Type.String({ description: "What to look for: a few words or a short question." }),
+		}),
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			// The asking session is left out: it already has its own conversation, and the
+			// question it is asking right now would otherwise be the best match.
+			const hits = await deps.index.search(params.query, {
+				mode: "hybrid",
+				limit: SEARCH_HITS,
+				upToDate: true,
+				excludeSessions: [ctx.sessionManager.getSessionId()],
+			});
+			if (hits.length === 0) return text("Nothing found.");
+			const claims = hits.flatMap((hit) => (hit.kind === "claim" ? [claimLine(hit.claim)] : []));
+			const messages = hits.flatMap((hit) =>
+				hit.kind === "message"
+					? [`- ${hit.message.role}: ${hit.message.text.slice(0, 300).replace(/\s+/g, " ")} (session ${hit.session} [m${hit.message.n}])`]
+					: [],
+			);
+			const parts: string[] = [];
+			if (claims.length > 0) parts.push("From handoffs:", ...claims);
+			if (messages.length > 0) parts.push("From raw transcripts:", ...messages);
+			return text(parts.join("\n"));
+		},
+	});
+
+	pi.registerTool({
+		name: "history_read",
+		label: "Read history",
+		description: "Read raw messages of an earlier conversation, given a pointer from a handoff or from history_search.",
+		parameters: Type.Object({
+			session: Type.String({ description: "The session id from the pointer." }),
+			from: Type.Number({ description: "First message number, the N in [mN]." }),
+			to: Type.Optional(Type.Number({ description: "Last message number. Defaults to the first." })),
+		}),
+		async execute(_toolCallId, params) {
+			const file = findTranscriptFile(deps.sessionsDir, params.session.trim());
+			if (!file) throw new Error(`No transcript found for session ${params.session}.`);
+			const transcript = loadTranscript(file);
+			const from = Math.max(1, Math.floor(params.from));
+			const to = Math.min(transcript.messages.length, Math.floor(params.to ?? params.from), from + READ_MAX_MESSAGES - 1);
+			const messages = transcript.messages.filter((m) => m.n >= from && m.n <= to && m.role !== "memory");
+			if (messages.length === 0) {
+				throw new Error(`Session ${transcript.sessionId} has messages m1 to m${transcript.messages.length}. Nothing in the range asked for.`);
+			}
+			return text(renderMessages(messages, READ_CHARS_PER_MESSAGE));
+		},
+	});
+}
+
+export const HISTORY_TOOLS = ["history_search", "history_read"];
+export const MEMORY_TOOLS = ["notes_read", "notes_write", ...HISTORY_TOOLS];

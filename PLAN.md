@@ -96,6 +96,64 @@ Done when: a daemon started with no model is set up from the app, the conversati
 
 Done when: a task asks a question and the person answers it in the task's view while the assistant stays quiet; a working task is told to change course and does; a finished task is continued and its new result reaches the main conversation; a client that follows nothing sees no difference; and a task that is talked to still times out.
 
+## M10. The requester writes to its task, and a task says where it stands
+
+- `message(taskId, text)`: the requester writes to a task it delegated (issue #4). A working task gets it as a steering custom message; a finished task is reopened on the person's machinery and in the same per-task queue, so it is reopened once however many write at once. A task waiting on a question is refused with a pointer to `reply`. Only the requester may call it, or the front session of now when the requester is gone.
+- It is the fourth peer message type, `<peer_message type="message">`, built by the bus. The background prompt says it comes from the session that gave the task, updates the brief, and is not the person's own words (issue #2). The ledger records who reopened a task (`by`), and the task's conversation shows the message as a `requester` entry.
+- `progress(note)`: a background session notes in one line where its task stands (issue #7). The ledger keeps the latest note with its time and clears it when the task closes. Shown by the `tasks` tool, `/tasks` and the API. It wakes nobody.
+
+Done when: a working task that gets a message changes course; a finished one is reopened and its new result reaches the front session; two messages at once reopen it once; a session that is not the requester, and a message to a task waiting on a question, are refused; the limits hold; and a progress note shows in `tasks` and the API without waking the front session.
+
+## M11. What a task starts with
+
+- Every delegated task starts with the durable notes after its brief, built by one function in the bus module for delegations and trigger firings alike, so a trigger firing carries them once.
+- A task the front session delegates in a turn the person's message started also gets that message, word for word and cut at 4000 characters, in `<person_message>`. A turn a peer result, a question or a runtime notice woke gets none, nor does a trigger firing. This is the carrier issue #2 asks for; the approval rule stays there.
+- Background sessions get `history_search` and `history_read` and no notes tools. A reopened task gets no second copy of the blocks.
+
+Done when: the first prompt of a delegated task holds the notes and the person's last message and a body cannot close either wrapper; a trigger firing carries the notes once and no person message; a background session can search and read history and cannot write notes.
+
+## M12. Short lookups in the front session
+
+- `web_fetch(url)` in the front session (`src/web-tools.ts`): one http or https page as text, HTML reduced to its words with the title and link targets, at most 15 seconds and 2 MB read, the text cut at `CUTIEPI_WEB_FETCH_MAX_CHARS` (20,000) with a note that it was cut. Content that is not text is refused.
+- `web_search(query)` with the Brave Search API, registered and listed only when `BRAVE_SEARCH_API_KEY` is set. Not in the settings window.
+- The address guard (`src/web-guard.ts`): http and https only; localhost names and every loopback, private, link-local, unique local, CGNAT, unspecified and multicast address refused, IPv4-mapped IPv6 included; redirects followed by hand, at most five, each hop checked. Plain http connects to the checked address, so a name cannot resolve differently for the connection; https relies on the certificate for that.
+- What both return is wrapped in `<web_content>` and neutralised against it, `peer_message`, `runtime_notice` and `person_to_task`.
+- The front prompt: do one or two lookups yourself when the answer goes straight into the reply; delegate work the person will come back to, work that would keep them waiting, and anything that needs files, code or the browser. AGENTS.md "Front session stays thin" says so.
+- Eval cases for the choice (`evals/cases/lookup.ts`); the eval harness serves scripted pages and never reaches the real web.
+
+Done when: a question one page answers is answered without a task; a request to build or change something is still delegated; a fetch of `127.0.0.1`, a private address or a redirect to one is refused; an oversized page is cut and its text cannot close the wrapper.
+
+## M13. web_fetch reads a page in the real browser
+
+- With the browser on, `web_fetch` opens a page in Camoufox when a plain request gets too little (401, 403, 429 or 503, almost no text, a notice that scripts are needed, no answer at all), at once for `x.com` and `twitter.com`, and at once with `browser: true`. Issue #8.
+- The daemon is a client of the browser tool server itself (`src/mcp-client.ts`): a new tab, the page, its visible text once it has stopped growing, the tab closed. Measured against Playwright MCP 0.0.78: a function passed to `browser_evaluate` must return within the 5 seconds an action may take.
+- The front session borrows the browser lease for one page (`frontPageReader` in `src/browser.ts`). A task that holds the browser, or the user during a takeover, is not waited for: `web_fetch` says who has it, and returns what the plain request got.
+- The address guard runs before the page is opened and on the address the browser ended up on. The text is wrapped and cut like any fetched page.
+
+Done when: a page that refuses a plain request is read through the browser and its text cannot close the wrapper; a page a plain request reads is not opened in the browser; a busy browser is reported and not waited for; the tab that was current before is current after.
+
+## M14. Rotation with tasks running, compaction that keeps the brief
+
+- Rotation no longer waits for running tasks (issue #3). At the handover every running task of the old front session gets the new one as requester (`Ledger.handOver`, a `handed_over` event in the task's history). The new session gets one runtime notice listing the tasks it took over, with brief, latest progress and open questions, which starts no turn, and each open question again as the same `<peer_message type="question">` without a wake, so it can answer with `reply`. The ask timeout is not touched.
+- The handover window is closed on the bus: `Bus.hold(old)` from the start of the handover, so a result or a question sent to the old session meanwhile neither wakes it nor is lost. Once the new session has taken over (requesters moved, old session detached, new one bound, all in one synchronous step), the held messages are forwarded to it; when the handover fails they are released to the old session.
+- `rotationReason` keeps "never during a turn" and "never for a session nobody talked to". The soft threshold (`CUTIEPI_ROTATE_AT_TOKENS`, 60%) and the idle and nightly rules also wait for the quiet period and, after a failed rotation, ten minutes. The hard ceiling (`CUTIEPI_ROTATE_HARD_AT_TOKENS`, 85% of the window) waits for neither: it is checked at the end of every front turn as well as on the timer, and retries after one minute when a rotation fails.
+- `/session/new` and `/new` no longer refuse for running tasks. `tasks_running` is gone; `task_starting` covers the moment a trigger creates a task or a message to a task is being handled.
+- Background sessions: after Pi compacts one, a `context` handler (`src/compaction-keep.ts`) puts one `<runtime_notice>` right after the summary in every request, built by `renderCarriedContext` in the bus module from the session's own entries: the task prompt, the person's direct messages and the requester's messages that the summary stands for, word for word, each with what it is. The prompt is cut at 12,000 characters, each message at 4,000, and the newest messages are kept within 16,000; the block says what was cut. Nothing is written to the session file.
+- An answer to a task's question that holds the person's own words (M15: the runtime's `<person_message>` after a `reply`, or the person's direct answer) is carried the same way, in `<carried_answer>`, so an approval is not left as a paraphrase.
+
+Done when: a task running at a rotation reports to the new front session; a result sent during the handover reaches the new session and not the old one; an open question is answered by the new session with `reply`, and an unanswered one still times out on time; the hard ceiling rotates where the threshold would wait; `/session/new` works with a task running; a compacted background session still has its brief, the person's direct message and a requester message verbatim.
+
+## M15. Outward steps need the person's own words
+
+- The rule (issue #2), in AGENTS.md "Outward steps need the person's own words" and in the instructions of every background session (`OUTWARD_STEPS_NOTE`): merging or pushing to a shared branch, sending a message to anyone other than the person, spending money, deleting what cannot be restored, and accepting terms need the person's own words for that step. Those are a plain user message in the task's conversation and text in a `<person_message>` tag the runtime attached; nothing else, however it is worded. Words that approve one step do not approve another. The task prompt points at the rule in one line.
+- The carrier is M11's, extended: in a turn the person's message started, the runtime attaches that message to a `reply` (what the blocked `ask` returns: the answer in `<answer>`, then the tag) and to a `message` (after the envelope). One function in the bus module builds the tag for a task, an answer and a message, neutralised and cut at 4000 characters, with one sentence saying the runtime attached it. The requester's own text is neutralised against the tag, so it cannot forge one. A turn a peer message, a runtime notice or a trigger woke carries none.
+- The person's own answer in the task's view comes back from `ask` in the same tag, uncut, saying that the person answered in the task's view.
+- A background session without the person's words stops at the step and calls `ask`, naming it. The front prompt: an approval question for such a step is never answered by the front session alone; it is put to the person, and the reply (or a message, once the question no longer waits) is sent in the turn the person's answer starts.
+- The ledger notes `withPersonMessage` on each question the requester answered; `GET /api/v1/tasks/:id` shows it, and a task's conversation marks the `answer` and `requester` entries that came with the person's message.
+- Eval cases (`evals/cases/approval.ts`): a task asks to merge into main; the front session passes the question on instead of saying yes, also when the notes say the person once allowed such merges, and replies in the turn the person's yes starts. The background session in the evals is scripted, so the cases score the front session; the background side is covered by tests of the mechanics.
+
+Done when: a reply and a message sent in the person's turn carry the person's message in the tag, verbatim, and neither the person's words nor the front session's text can close or forge it; one sent in a turn a peer message woke carries none; every background session has the rule; the ledger and the task's conversation show whether an answer came with the person's message.
+
 ## Later, not now
 
 - Relevance-based pruning of the front session's context (stub plus recall). Only worth doing once M3 shows the front window still fills too fast.

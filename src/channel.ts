@@ -38,8 +38,10 @@ export interface TaskView {
 	trigger?: string;
 	/** The background session has asked something and is waiting for the answer. */
 	waiting: boolean;
-	/** How often the person reopened the task after it had finished. Absent when never. */
+	/** How often the task was reopened after it had finished, by the person or by its requester. Absent when never. */
 	reopened?: number;
+	/** The latest progress note of a running task: one line its session wrote, and when. Absent once the task has closed. */
+	progress?: { text: string; at: string };
 }
 
 /**
@@ -71,13 +73,21 @@ export type TaskEntryView =
 	  }
 	/** What the person said to the task directly. */
 	| { n: number; at: string; kind: "person"; text: string; truncated?: true }
+	/**
+	 * What the session that gave the task (normally the assistant) wrote to it with the message tool.
+	 * `withPersonMessage`: the runtime attached the person's latest message of the main conversation to it.
+	 */
+	| { n: number; at: string; kind: "requester"; text: string; truncated?: true; withPersonMessage?: true }
 	| { n: number; at: string; kind: "question"; questionId?: string; text: string }
-	/** `answeredBy`: the requester (normally the assistant, on the person's behalf), the person directly, or nobody (it timed out or the task ended; `text` says why). */
-	| { n: number; at: string; kind: "answer"; questionId?: string; text: string; answeredBy: "requester" | "person" | "nobody" }
+	/**
+	 * `answeredBy`: the requester (normally the assistant, on the person's behalf), the person directly, or nobody (it timed out or the task ended; `text` says why).
+	 * `withPersonMessage`: the requester answered, and the runtime attached the person's latest message of the main conversation to the answer.
+	 */
+	| { n: number; at: string; kind: "answer"; questionId?: string; text: string; answeredBy: "requester" | "person" | "nobody"; withPersonMessage?: true }
 	/** The task closed. */
 	| { n: number; at: string; kind: "result"; status: "done" | "failed"; summary?: string; failure?: string }
-	/** The task had finished and was opened again. */
-	| { n: number; at: string; kind: "reopened" }
+	/** The task had finished and was opened again. `by`: who wrote to it; absent in records from before M10, which were all the person. */
+	| { n: number; at: string; kind: "reopened"; by?: "person" | "requester" }
 	/** Something the runtime told the session, or a model request that failed. */
 	| { n: number; at: string; kind: "notice"; text: string }
 	/** A message from another session: the result of, or a question from, a task this one delegated. */
@@ -87,7 +97,7 @@ export type TaskEntryView =
 export interface TaskDetail extends TaskView {
 	/** What the background session reported when it finished. */
 	summary?: string;
-	questions: Array<{ id: string; text: string; askedAt: string; answer?: string; answeredAt?: string }>;
+	questions: Array<{ id: string; text: string; askedAt: string; answer?: string; answeredAt?: string; answeredBy?: "requester" | "person"; withPersonMessage?: boolean }>;
 	/** The full result the session wrote, cut when it is very long. */
 	result?: string;
 	resultTruncated?: boolean;
@@ -226,7 +236,10 @@ export function renderServerMessage(message: ServerMessage): string | undefined 
 		case "tasks":
 			if (message.tasks.length === 0) return "No tasks yet.";
 			return message.tasks
-				.map((task) => `${task.id} [${task.status}]${task.failure ? ` (${task.failure})` : ""} ${task.tokens} tokens: ${task.brief.slice(0, 100).replace(/\s+/g, " ")}`)
+				.map((task) => {
+					const progress = task.progress ? `\n  now: ${task.progress.text} (${task.progress.at.slice(11, 16)} UTC)` : "";
+					return `${task.id} [${task.status}]${task.failure ? ` (${task.failure})` : ""} ${task.tokens} tokens: ${task.brief.slice(0, 100).replace(/\s+/g, " ")}${progress}`;
+				})
 				.join("\n");
 		case "triggers":
 			if (message.triggers.length === 0) return "No triggers yet.";

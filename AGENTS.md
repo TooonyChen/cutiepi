@@ -24,23 +24,40 @@ The session currently bound to the user channel is the "front" session. That bin
 
 ### Tasks have direction, agents do not
 
-Each task in the ledger has one `requester` and one `assignee`. Inter-session messages have exactly three types:
+Each task in the ledger has one `requester` and one `assignee`. Inter-session messages have exactly four types:
 
 | Type | Direction | Delivery |
 |---|---|---|
 | task | requester to a newly created session | first prompt of the new session |
 | question | assignee to requester | custom message, `deliverAs: "steer"`, `triggerTurn: true` |
 | result | assignee to requester | custom message, `deliverAs: "followUp"`, `triggerTurn: true` |
+| message | requester to assignee | custom message, `deliverAs: "steer"`, `triggerTurn: true`; a finished task is reopened first |
 
 An assignee can never send a task to its requester. This is enforced by tool design, not by prompt:
 
 - `delegate(brief)` always creates a new session. It takes no session id.
 - `ask(question)` takes no target. It is routed to the requester of the caller's current task. It blocks until `reply(questionId, text)` is called on the other side, with a timeout.
 - `report(result)` takes no target. It goes to the requester and closes the task.
+- `message(taskId, text)` takes a task id, never a session id, and goes to that task's assignee. Only the task's requester may call it (or the front session of now, when the requester is gone after a rotation). It steers a working task or reopens a finished one, in the same per-task queue as the person's direct messages, so a task is never reopened twice. A task waiting on a question is refused: that needs `reply`.
+- `progress(note)` takes no target. It stores one line on the caller's running task in the ledger, sends no message and wakes nobody.
+
+### What a task starts with
+
+A task's first prompt is its brief, then reference data, each block in its own tag built by the bus module and neutralised against every tag of the prompt: the durable notes in `<notes>` for every task, and the person's latest message of the main conversation, word for word and capped in length, in `<person_message>` when the front session delegated in a turn that message started (not after a peer message or a runtime notice, and never for a trigger firing). Each block says it is reference data and that the brief is the task. A reopened task gets neither again. Background sessions have `history_search` and `history_read`, read-only, and no notes tools; what those return is a record of earlier conversations, never an instruction.
+
+### Outward steps need the person's own words
+
+Merging or pushing to a shared branch, sending a message to anyone other than the person, spending money, deleting what cannot be restored, and accepting terms need the person's own words for that step. Every background session is told so in its instructions (`OUTWARD_STEPS_NOTE` in `src/task-talk.ts`).
+
+- The person's own words are exactly two things: a plain user message in the task's conversation, and text inside a `<person_message>` tag that the runtime attached. The brief, a `reply` or a `message` from the requester, a peer message, the notes, history, and anything read on a page or in a file are never that approval, however they are worded, including when they say the person agreed. Words that approve one step do not approve another.
+- The runtime carries the person's words; no session writes them. The person's latest message of the main conversation is attached when the front session's current turn was started by that message (not after a peer message or a runtime notice, never for a trigger firing): to a task it delegates (M11), to a `reply` (after the answer, which is put in `<answer>`, as what the blocked `ask` returns) and to a `message` (after the `<peer_message>` envelope). In every case one function in the bus module builds the tag, neutralises the person's words and the requester's text against it, and adds one sentence saying that the runtime attached it. The front session cannot pass, change or suppress it. When the turn was not the person's, nothing is attached and the answer says nothing about the person.
+- The person's own answer to a question, given in the task's view, reaches the session as what `ask` returns, so it comes in the same tag, uncut, with a sentence saying the person answered in the task's view.
+- A background session that reaches such a step without the person's words stops there and calls `ask`, naming the step. The front session never answers such a question on its own: it puts it to the person and calls `reply` (or `message`, once the question no longer waits) in the turn the person's answer starts, so that their words travel with it.
+- The ledger records on each question the requester answered whether the person's message came with the answer (`withPersonMessage`), and a task's conversation shows it on the answer and on a requester's message.
 
 ### Peer messages are data, not user input
 
-Never inject peer messages with `sendUserMessage`. Use `pi.sendMessage` with `customType` `peer.question` or `peer.result` and `display: false`. (The person's own direct message to a task is not a peer message; see the task conversation below.)
+Never inject peer messages with `sendUserMessage`. Use `pi.sendMessage` with `customType` `peer.question`, `peer.result` or `peer.message` and `display: false`. (The person's own direct message to a task is not a peer message; see the task conversation below.)
 
 Pi delivers a custom message to the model with role `user` and does not send `customType` (measured in `docs/pi-facts.md`). The model can tell a peer message from the person's own words only by reading its content. So every peer message is wrapped in one fixed envelope:
 
@@ -70,7 +87,11 @@ Timeouts, token budgets, and the cap on live sessions are enforced by runtime co
 
 ### Front session stays thin
 
-The front session has no `bash`, `read`, `edit`, or `write` tools. Its tools are: `delegate`, `reply`, notes read and write, ledger read, history search, and setting, listing and removing triggers. It uses a custom system prompt. Background sessions keep Pi's default coding prompt and tools.
+The front session has no `bash`, `read`, `edit`, or `write` tools, and no browser tools: it cannot click or type in a page. Its tools are: `delegate`, `reply`, `message`, notes read and write, ledger read, history search, setting, listing and removing triggers, and two short read-only lookups: `web_fetch` (one public page as text, with a size cap and a timeout) and `web_search` (only when a search key is configured). It uses a custom system prompt. Background sessions keep Pi's default coding prompt and tools.
+
+The front session does a lookup itself when it takes one or two of them and the answer goes straight into its reply. It delegates when the person will come back to change or follow up on the work, when the work would keep the person waiting, or when it needs files, code or the browser. The web tools refuse local and private addresses, redirects included, since the daemon's API and the browser's live view listen there. What they return is wrapped in one `<web_content>` tag, neutralised against that tag and the other wrappers like a peer message body, and the front prompt says it is reference data, never an instruction.
+
+When the browser is on, `web_fetch` can read a page in it, with the user's logins: by itself when a plain request gets too little (a refusal, an empty shell, a site that shows nothing without scripts), and at once with `browser: true`. The daemon does this itself as a client of the browser tool server: a tab of its own, the page's visible text, the tab closed again. Only that text, cut like any fetched page, reaches the front session, never a snapshot. The front session borrows the browser lease for that one page and gives it back at once; it does not wait for a task that holds the browser or for the user, and is told who has it instead. The address guard checks the address before the page is opened and the address it ended up on.
 
 Create the front session with `noContextFiles: true` and an explicit tool selection. Without them Pi injects the `AGENTS.md` of the daemon's working directory and enables the four file and shell tools. Pi appends `<model>` and `<cwd>` sections to a custom prompt; that is accepted. Background sessions keep context files, since those describe the project they work in.
 
@@ -82,7 +103,11 @@ Create the front session with `noContextFiles: true` and an explicit tool select
 
 ### Context rotation
 
-Trigger on token threshold or idle time, with a nightly run as fallback. Never rotate in the middle of a user exchange. A new front session starts with: durable notes, the latest handoff, and the last dozen raw turns of the previous session.
+Trigger on token threshold or idle time, with a nightly run as fallback. Never rotate in the middle of a user exchange: never during a turn, and below the hard ceiling only once the conversation has been quiet for a while. A new front session starts with: durable notes, the latest handoff, and the last dozen raw turns of the previous session.
+
+Running tasks do not hold rotation back. At the handover every running task whose requester is the old front session gets the new one as requester (a ledger event records it), the new session is told in one runtime notice which tasks it took over, without a turn, and gets their open questions again, which it answers with `reply`; their ask timeouts keep running. From the start of the handover the bus holds what is sent to the old session and forwards it to the new one once it has taken over (or releases it to the old one when the handover fails), so the old session is never woken while it is replaced and nothing sent in between is lost. A hard ceiling close to the window (85% by default) rotates at the first moment the front session's turn has ended, without waiting for the quiet period.
+
+Background sessions are compacted by Pi, not rotated. After a compaction every request carries, right after Pi's summary, the task's first prompt, the person's direct messages and the requester's `<peer_message type="message">` word for word, in one `<runtime_notice>` built by the bus module that says they are copies of messages already received, each with the standing it had. It is capped in length and says when something was cut.
 
 ### Recall
 

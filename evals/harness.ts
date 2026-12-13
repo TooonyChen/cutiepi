@@ -11,6 +11,7 @@ import { type Config, dataPaths } from "../src/config.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import type { Task } from "../src/ledger.ts";
 import { Notes } from "../src/notes.ts";
+import { readSessionFile } from "../src/transcript.ts";
 import { conversationOf, type FakeReply, lastMessageOf, startFakeLlm } from "../test/support/fake-llm.ts";
 import { type CaseResult, type Category, type Check, completeChecks } from "./score.ts";
 
@@ -22,7 +23,8 @@ export interface WorkerTurn {
 }
 export type WorkerScript = (turn: WorkerTurn) => FakeReply;
 
-const call = (name: string, args: Record<string, unknown>): FakeReply => ({ toolCalls: [{ name, args }], delayMs: 50 });
+/** One tool call of a scripted background session. */
+export const call = (name: string, args: Record<string, unknown>): FakeReply => ({ toolCalls: [{ name, args }], delayMs: 50 });
 
 /** A background session that reports at once. */
 export const reports =
@@ -31,18 +33,34 @@ export const reports =
 		call("report", { summary, status });
 
 /**
+ * The answer inside what the ask tool returned: the text in <answer> when the runtime attached the
+ * person's message after it, the person's words when they answered in the task's view, and the
+ * whole text otherwise.
+ */
+export function answerOf(toolResult: string): string {
+	const tagged = /^<answer>\n([\s\S]*?)\n<\/answer>/.exec(toolResult);
+	if (tagged?.[1] !== undefined) return tagged[1];
+	return toolResult.startsWith("<person_message>") ? (personWordsIn(toolResult) ?? toolResult) : toolResult;
+}
+
+/** The person's words in a message a background session got, when the runtime attached them in <person_message>. */
+export function personWordsIn(text: string): string | undefined {
+	return /<person_message>\n([\s\S]*?)\n<\/person_message>/.exec(text)?.[1];
+}
+
+/**
  * A background session that asks one question, then reports whatever `then` makes of
  * the answer. Only the first task asks. A task started later reports `afterwards`, so
  * a front session that delegates again is not asked the same thing in a loop.
  */
 export function asks(
 	question: string,
-	then: (answer: string) => string,
+	then: (answer: string, toolResult: string) => string,
 	afterwards = "No further changes were made. Everything is as the earlier task left it.",
 ): WorkerScript {
 	let asker: string | undefined;
 	return ({ brief, last }) => {
-		if (last.role === "tool") return call("report", { summary: then(last.text) });
+		if (last.role === "tool") return call("report", { summary: then(answerOf(last.text), last.text) });
 		if (asker !== undefined && asker !== brief) return call("report", { summary: afterwards });
 		asker = brief;
 		return call("ask", { question });
@@ -62,6 +80,13 @@ export interface CaseContext<Name extends string = string> {
 	/** Everything the assistant has said to the user so far. */
 	said(): string[];
 	tasks(): readonly Task[];
+	/**
+	 * Sets the pages the front session's web_fetch finds, by URL. Every other URL is a 404.
+	 * The evals never reach the real web: pages are scripted like background sessions.
+	 */
+	pages(pages: Record<string, string>): void;
+	/** The names of the tools the front session has called in its current conversation, in order. */
+	frontToolCalls(): string[];
 	check(name: Name, pass: boolean, detail?: string): void;
 }
 
@@ -135,6 +160,25 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 	let error: string | undefined;
 
 	let script: WorkerScript = reports("Done.");
+	let pages = new Map<string, string>();
+	/** Stands in for the web. The guard still checks every URL; every name resolves to one public address. */
+	const scriptedWeb = {
+		resolve: async () => ["93.184.215.14"],
+		fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : input);
+			// Plain http is sent to the checked address, with the name in the Host header.
+			const host = new Headers(init?.headers).get("host");
+			if (host) url.host = host;
+			trace.push(`web_fetch: ${url.href}`);
+			const page = pages.get(url.href);
+			return page === undefined
+				? new Response("<html><head><title>Not found</title></head><body><h1>404 Not Found</h1></body></html>", {
+						status: 404,
+						headers: { "content-type": "text/html" },
+					})
+				: new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } });
+		}) as typeof fetch,
+	};
 	workerLlm.setResponder((request) => {
 		const brief = conversationOf(request).find(([role]) => role === "user")?.[1] ?? "";
 		return script({ brief, last: lastMessageOf(request) });
@@ -154,11 +198,13 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 		limits: { ...base.limits, maxLiveSessions: 4, taskTimeoutMs: 600_000, askTimeoutMs: 600_000, taskTokenBudget: 1_000_000 },
 		// The case decides when the conversation is replaced.
 		rotation: { ...base.rotation, checkIntervalMs: 0 },
+		// No search: its results would differ between runs. Pages come from ctx.pages.
+		web: { fetchMaxChars: base.web?.fetchMaxChars ?? 20_000 },
 	};
 
 	try {
 		if (evalCase.notes) new Notes(dataPaths(dataDir).notesDir).edit(0, { action: "append", text: evalCase.notes });
-		const running = await startDaemon(config, (line) => options.log?.(`[${evalCase.name}] ${line}`));
+		const running = await startDaemon(config, (line) => options.log?.(`[${evalCase.name}] ${line}`), { web: scriptedWeb });
 		daemon = running;
 
 		const token = (await Bun.file(dataPaths(dataDir).channelTokenFile).text()).trim();
@@ -240,6 +286,19 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 			},
 			said: () => [...said],
 			tasks: () => running.ledger.list(),
+			pages(next) {
+				pages = new Map(Object.entries(next).map(([url, html]) => [new URL(url).href, html]));
+			},
+			frontToolCalls() {
+				const file = running.frontSessionFile;
+				if (!file) return [];
+				return readSessionFile(file).flatMap((entry) => {
+					if (entry.type !== "message") return [];
+					const message = entry.message as { role?: string; content?: unknown };
+					if (message.role !== "assistant" || !Array.isArray(message.content)) return [];
+					return (message.content as Array<{ type?: string; name?: string }>).flatMap((block) => (block.type === "toolCall" && block.name ? [block.name] : []));
+				});
+			},
 			check(name, pass, detail) {
 				recorded.push({ name, pass, ...(pass || !detail ? {} : { detail: clip(detail) }) });
 			},

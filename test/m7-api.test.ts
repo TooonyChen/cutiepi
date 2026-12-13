@@ -74,6 +74,7 @@ const echo = () =>
 const delegating = (worker: (last: { role: string; text: string }) => FakeReply) =>
 	llm.setResponder((request) => {
 		const last = lastMessageOf(request);
+		if (systemPromptOf(request).startsWith(HANDOFF_WRITER_PROMPT)) return { text: "TITLE: Work\n\n## Decisions\n- Delegated [m1-m2]" };
 		if (!isFront(request)) return worker(last);
 		if (last.role === "tool") return { text: "Started." };
 		if (last.text.includes('type="question"')) return { text: "The task has a question." };
@@ -339,7 +340,8 @@ test("tasks are listed, shown in detail, pushed as they change, and can be stopp
 	// The front session answers, the task goes on and ends.
 	llm.setResponder((request) => {
 		const last = lastMessageOf(request);
-		if (!isFront(request)) return call("report", { summary: `Sorted into ${last.text}.` });
+		// Answered in the person's turn, so the person's message comes after the answer (M15).
+		if (!isFront(request)) return call("report", { summary: `Sorted into ${/^<answer>\n([\s\S]*?)\n<\/answer>/.exec(last.text)?.[1] ?? last.text}.` });
 		if (last.role === "tool") return { text: "Answered." };
 		if (last.text.includes('type="result"')) return { text: "Finished." };
 		return call("reply", { questionId: "q1", text: "Documents" });
@@ -353,7 +355,7 @@ test("tasks are listed, shown in detail, pushed as they change, and can be stopp
 		status: "done",
 		waiting: false,
 		summary: "Sorted into Documents.",
-		questions: [{ id: "q1", text: "Which folder?", answer: "Documents" }],
+		questions: [{ id: "q1", text: "Which folder?", answer: "Documents", answeredBy: "requester", withPersonMessage: true }],
 		result: "Sorted into Documents.\n",
 	});
 	expect(typeof detail.body.task.finishedAt).toBe("string");
@@ -537,14 +539,15 @@ test("a refused new conversation says why with a stable code", async () => {
 	expect(turning.body).toMatchObject({ started: false, code: "turn_in_progress" });
 	await answer;
 
-	// A task reports to this conversation and has not finished.
+	// A task that reports to this conversation and has not finished does not stop it: it is handed over.
 	delegating(() => ({ hang: true }));
 	await client.say("Do something endless.");
 	await waitFor(() => running.ledger.get("t1")?.status === "running", "the task");
 	await waitFor(() => client.said().includes("Started."), "the front turn to end");
-	const busy = await api("/api/v1/session/new", { method: "POST" });
-	expect(busy.status).toBe(409);
-	expect(busy.body).toMatchObject({ started: false, code: "tasks_running" });
+	const handed = await api("/api/v1/session/new", { method: "POST" });
+	expect(handed.status).toBe(200);
+	expect(handed.body).toMatchObject({ started: true });
+	expect(running.ledger.get("t1")?.requester).toBe(running.frontSessionId);
 	client.close();
 });
 

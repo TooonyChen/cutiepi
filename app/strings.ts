@@ -320,8 +320,8 @@ export const s = {
   get refusedTurn() {
     return t("app.refusedTurn");
   },
-  get refusedTasks() {
-    return t("app.refusedTasks");
+  get refusedStarting() {
+    return t("app.refusedStarting");
   },
   get refusedRotation() {
     return t("app.refusedRotation");
@@ -960,8 +960,8 @@ export const s = {
     switch (code) {
       case "turn_in_progress":
         return t("app.refusedTurn");
-      case "tasks_running":
-        return t("app.refusedTasks");
+      case "task_starting":
+        return t("app.refusedStarting");
       case "rotation_in_progress":
         return t("app.refusedRotation");
       case "nothing_to_hand_off":

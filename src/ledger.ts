@@ -14,18 +14,43 @@ export interface Question {
 	answeredAt?: string;
 	/** Who answered: the requester through its reply tool, or the person directly in the task's view. Absent in records from before M9, which were all answered by the requester. */
 	answeredBy?: "requester" | "person";
-	/** The ask tool call that asked it, so a task's conversation can show the question at its place. */
+	/**
+	 * For an answer of the requester: whether the runtime attached the person's latest message of the
+	 * main conversation to it, because the answer was given in a turn that message started. Absent in
+	 * records from before M15 and for the person's own answers.
+	 */
+	withPersonMessage?: boolean;
+		/** The ask tool call that asked it, so a task's conversation can show the question at its place. */
 	toolCallId?: string;
 }
 
 /**
- * Something that happened to a task outside its session: it was closed, or reopened.
+ * Something that happened to a task outside its session: it was closed, reopened, or handed over.
  * `anchor` is the number of entries its session file held at that moment, so a view of
  * the task's conversation can put the event at its place among them.
  */
 export type TaskEvent =
 	| { kind: "closed"; at: string; status: "done" | "failed"; summary?: string; failure?: string; anchor?: number }
-	| { kind: "reopened"; at: string; anchor?: number; /** Set when the result now goes to another session, because the old requester is gone. */ requester?: string };
+	| {
+			kind: "reopened";
+			at: string;
+			anchor?: number;
+			/** Who wrote to the finished task: the person in its view, or its requester with the message tool. Absent in records from before M10, which were all the person. */
+			by?: "person" | "requester";
+			/** Set when the result now goes to another session, because the old requester is gone. */
+			requester?: string;
+	  }
+	/** The running task was given to a new requester: the front session that replaced the old one at a rotation. */
+	| { kind: "handed_over"; at: string; from: string; to: string; anchor?: number };
+
+/** A progress note longer than this is cut. */
+export const MAX_PROGRESS_CHARS = 200;
+
+/** A progress note as the ledger keeps it: one line, whitespace collapsed, cut to MAX_PROGRESS_CHARS. */
+export function progressLine(note: string): string {
+	const line = note.replace(/\s+/g, " ").trim();
+	return line.length > MAX_PROGRESS_CHARS ? `${line.slice(0, MAX_PROGRESS_CHARS - 3)}...` : line;
+}
 
 export interface Task {
 	id: string;
@@ -51,6 +76,8 @@ export interface Task {
 	questions: Question[];
 	/** Closings and reopenings, oldest first. Absent in records from before M9. */
 	events?: TaskEvent[];
+	/** The latest progress note of the running task's session, with its time. Cleared when the task closes. */
+	progress?: { text: string; at: string };
 }
 
 interface LedgerFile {
@@ -140,12 +167,13 @@ export class Ledger {
 		return undefined;
 	}
 
-	answerQuestion(questionId: string, answer: string, by: "requester" | "person" = "requester"): void {
+	answerQuestion(questionId: string, answer: string, by: "requester" | "person" = "requester", options: { withPersonMessage?: boolean } = {}): void {
 		const found = this.findQuestion(questionId);
 		if (!found) throw new Error(`question ${questionId} does not exist`);
 		found.question.answer = answer;
 		found.question.answeredAt = this.now().toISOString();
 		found.question.answeredBy = by;
+		if (by === "requester" && options.withPersonMessage !== undefined) found.question.withPersonMessage = options.withPersonMessage;
 		this.touch(found.task);
 	}
 
@@ -155,6 +183,16 @@ export class Ledger {
 		task.tokens.output += usage.output;
 		this.touch(task);
 		return task;
+	}
+
+	/** Sets the latest progress note of a running task. Returns the line as kept, or undefined when the task is not running. */
+	setProgress(taskId: string, note: string): string | undefined {
+		const task = this.mustGet(taskId);
+		if (task.status !== "running") return undefined;
+		const text = progressLine(note);
+		task.progress = { text, at: this.now().toISOString() };
+		this.touch(task);
+		return text;
 	}
 
 	/**
@@ -169,6 +207,7 @@ export class Ledger {
 		if (outcome.summary !== undefined) task.summary = outcome.summary;
 		if (outcome.status === "failed") task.failure = outcome.failure;
 		task.finishedAt = time;
+		delete task.progress;
 		(task.events ??= []).push({
 			kind: "closed",
 			at: time,
@@ -183,10 +222,10 @@ export class Ledger {
 
 	/**
 	 * Opens a closed task again: same id, same session, same history. What its last closing
-	 * said stays in its events. `requester` is set when the result is to go to another session.
-	 * Returns false when the task is running.
+	 * said stays in its events. `by` says who wrote to it. `requester` is set when the result is
+	 * to go to another session. Returns false when the task is running.
 	 */
-	reopen(taskId: string, options: { anchor: number; requester?: string }): boolean {
+	reopen(taskId: string, options: { anchor: number; by: "person" | "requester"; requester?: string }): boolean {
 		const task = this.mustGet(taskId);
 		if (task.status === "running") return false;
 		const time = this.now().toISOString();
@@ -203,12 +242,27 @@ export class Ledger {
 			});
 		}
 		const moved = options.requester !== undefined && options.requester !== task.requester;
-		events.push({ kind: "reopened", at: time, anchor: options.anchor, ...(moved ? { requester: options.requester } : {}) });
+		events.push({ kind: "reopened", at: time, anchor: options.anchor, by: options.by, ...(moved ? { requester: options.requester } : {}) });
 		if (moved) task.requester = options.requester as string;
 		task.status = "running";
 		delete task.summary;
 		delete task.failure;
 		delete task.finishedAt;
+		delete task.progress;
+		this.touch(task);
+		return true;
+	}
+
+	/**
+	 * Gives a running task a new requester, so that its result and its questions reach that session
+	 * from now on. The event keeps who it was before. Returns false when the task is not running
+	 * or already has that requester.
+	 */
+	handOver(taskId: string, requester: string, anchor?: number): boolean {
+		const task = this.mustGet(taskId);
+		if (task.status !== "running" || task.requester === requester) return false;
+		(task.events ??= []).push({ kind: "handed_over", at: this.now().toISOString(), from: task.requester, to: requester, ...(anchor !== undefined ? { anchor } : {}) });
+		task.requester = requester;
 		this.touch(task);
 		return true;
 	}

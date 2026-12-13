@@ -67,6 +67,13 @@ export interface Config {
 	allowedOrigins: string[];
 	/** Present when background sessions get a browser. */
 	browser?: BrowserConfig;
+	/** The front session's web tools. Absent: the defaults, and no search. */
+	web?: {
+		/** The text of one fetched page is cut at this many characters. */
+		fetchMaxChars: number;
+		/** A Brave Search API key. Without one the front session has no web_search. */
+		braveApiKey?: string;
+	};
 	/** The web build of the app, served at the daemon's address. Absent when no app is served. */
 	appDir?: string;
 	limits: {
@@ -83,9 +90,11 @@ export interface Config {
 		frontTurnTimeoutMs: number;
 	};
 	rotation: {
-		/** Rotate the front session once its context holds this many tokens. */
+		/** Rotate the front session once its context holds this many tokens, at a quiet moment. */
 		atTokens: number;
-		/** Nothing is rotated until the conversation has been quiet for this long. */
+		/** The hard ceiling: from this many tokens on, rotate as soon as the front session's turn has ended. */
+		hardAtTokens: number;
+		/** Nothing is rotated until the conversation has been quiet for this long (the hard ceiling excepted). */
 		quietMs: number;
 		/** Rotate after this much time without any activity. */
 		idleMs: number;
@@ -244,9 +253,14 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 		allowedOrigins: allowedOrigins(env),
 		...telegram(env),
 		...browser(env),
+		web: {
+			fetchMaxChars: integer(env, "CUTIEPI_WEB_FETCH_MAX_CHARS", 20_000, 1000),
+			...optional("braveApiKey", text(env, "BRAVE_SEARCH_API_KEY")),
+		},
 		...(appDir ? { appDir: resolve(appDir) } : {}),
 		rotation: {
 			atTokens: integer(env, "CUTIEPI_ROTATE_AT_TOKENS", Math.round(contextWindow * 0.6)),
+			hardAtTokens: integer(env, "CUTIEPI_ROTATE_HARD_AT_TOKENS", Math.round(contextWindow * 0.85)),
 			quietMs: integer(env, "CUTIEPI_ROTATE_QUIET_S", 120) * 1000,
 			idleMs: integer(env, "CUTIEPI_ROTATE_IDLE_S", 7200) * 1000,
 			nightlyHour: integer(env, "CUTIEPI_ROTATE_NIGHTLY_HOUR", 4, -1),
