@@ -73,11 +73,17 @@ export type TaskEntryView =
 	  }
 	/** What the person said to the task directly. */
 	| { n: number; at: string; kind: "person"; text: string; truncated?: true }
-	/** What the session that gave the task (normally the assistant) wrote to it with the message tool. */
-	| { n: number; at: string; kind: "requester"; text: string; truncated?: true }
+	/**
+	 * What the session that gave the task (normally the assistant) wrote to it with the message tool.
+	 * `withPersonMessage`: the runtime attached the person's latest message of the main conversation to it.
+	 */
+	| { n: number; at: string; kind: "requester"; text: string; truncated?: true; withPersonMessage?: true }
 	| { n: number; at: string; kind: "question"; questionId?: string; text: string }
-	/** `answeredBy`: the requester (normally the assistant, on the person's behalf), the person directly, or nobody (it timed out or the task ended; `text` says why). */
-	| { n: number; at: string; kind: "answer"; questionId?: string; text: string; answeredBy: "requester" | "person" | "nobody" }
+	/**
+	 * `answeredBy`: the requester (normally the assistant, on the person's behalf), the person directly, or nobody (it timed out or the task ended; `text` says why).
+	 * `withPersonMessage`: the requester answered, and the runtime attached the person's latest message of the main conversation to the answer.
+	 */
+	| { n: number; at: string; kind: "answer"; questionId?: string; text: string; answeredBy: "requester" | "person" | "nobody"; withPersonMessage?: true }
 	/** The task closed. */
 	| { n: number; at: string; kind: "result"; status: "done" | "failed"; summary?: string; failure?: string }
 	/** The task had finished and was opened again. `by`: who wrote to it; absent in records from before M10, which were all the person. */
@@ -91,7 +97,7 @@ export type TaskEntryView =
 export interface TaskDetail extends TaskView {
 	/** What the background session reported when it finished. */
 	summary?: string;
-	questions: Array<{ id: string; text: string; askedAt: string; answer?: string; answeredAt?: string }>;
+	questions: Array<{ id: string; text: string; askedAt: string; answer?: string; answeredAt?: string; answeredBy?: "requester" | "person"; withPersonMessage?: boolean }>;
 	/** The full result the session wrote, cut when it is very long. */
 	result?: string;
 	resultTruncated?: boolean;

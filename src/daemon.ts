@@ -43,7 +43,7 @@ import { Timeline, type TimelineEntry } from "./timeline.ts";
 import { Supervisor } from "./supervisor.ts";
 import { pageConversation, redactor, taskConversation } from "./task-conversation.ts";
 import { TaskFeed } from "./task-feed.ts";
-import { HISTORY_TOOLS_NOTE, TALK_REFUSAL_REASONS, TASK_CONVERSATION_NOTE, type TalkResult } from "./task-talk.ts";
+import { HISTORY_TOOLS_NOTE, OUTWARD_STEPS_NOTE, TALK_REFUSAL_REASONS, TASK_CONVERSATION_NOTE, type TalkResult } from "./task-talk.ts";
 import { backgroundModel, mainModel } from "./settings.ts";
 import { SettingsController } from "./settings-controller.ts";
 import { SettingsStore } from "./settings-store.ts";
@@ -326,7 +326,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			workerCalls.set(taskId, calls);
 			const session = await createSession(await sessionDeps("background"), {
 				cwd: config.workspaceDir,
-				appendSystemPrompt: [PEER_PROTOCOL_NOTE, TASK_CONVERSATION_NOTE, HISTORY_TOOLS_NOTE, ...(browser ? [BROWSER_NOTE] : [])].join("\n\n"),
+				appendSystemPrompt: [PEER_PROTOCOL_NOTE, TASK_CONVERSATION_NOTE, OUTWARD_STEPS_NOTE, HISTORY_TOOLS_NOTE, ...(browser ? [BROWSER_NOTE] : [])].join("\n\n"),
 				contextFiles: true,
 				...(resumeFile ? { resumeFile } : {}),
 				// History can be searched and read, not the notes written: the notes come in the task prompt.
@@ -348,9 +348,12 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		// Every new task starts with the notes. One the front session delegates in a turn the person
 		// started also gets the person's latest message, word for word.
 		taskReference: (callerId, origin) => {
-			const personMessage = !origin && callerId === front.session.sessionId && personTurn ? lastPersonMessage : undefined;
+			const personMessage = origin ? undefined : personWords(callerId);
 			return { notes: notes.read().text, ...(personMessage ? { personMessage } : {}) };
 		},
+		// A reply or a message the front session sends in a turn the person started carries the person's
+		// latest message, under the same condition, so a background session gets their words for a step.
+		personMessage: (callerId) => personWords(callerId),
 		// A task delegated by a front session that has since been replaced reports to the front session now.
 		fallbackRequester: () => front.session.sessionId,
 		log,
@@ -390,6 +393,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	 * delegated while it is false was not started by what the person just said.
 	 */
 	let personTurn = false;
+	/** The person's latest message, when `callerId` is the front session and its current turn was started by it. */
+	const personWords = (callerId: string): string | undefined =>
+		callerId === front.session.sessionId && personTurn ? lastPersonMessage : undefined;
 
 	/**
 	 * Creates a front session. It starts with the durable notes, the handoff of the session

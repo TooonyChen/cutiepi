@@ -23,7 +23,8 @@ export interface WorkerTurn {
 }
 export type WorkerScript = (turn: WorkerTurn) => FakeReply;
 
-const call = (name: string, args: Record<string, unknown>): FakeReply => ({ toolCalls: [{ name, args }], delayMs: 50 });
+/** One tool call of a scripted background session. */
+export const call = (name: string, args: Record<string, unknown>): FakeReply => ({ toolCalls: [{ name, args }], delayMs: 50 });
 
 /** A background session that reports at once. */
 export const reports =
@@ -32,18 +33,34 @@ export const reports =
 		call("report", { summary, status });
 
 /**
+ * The answer inside what the ask tool returned: the text in <answer> when the runtime attached the
+ * person's message after it, the person's words when they answered in the task's view, and the
+ * whole text otherwise.
+ */
+export function answerOf(toolResult: string): string {
+	const tagged = /^<answer>\n([\s\S]*?)\n<\/answer>/.exec(toolResult);
+	if (tagged?.[1] !== undefined) return tagged[1];
+	return toolResult.startsWith("<person_message>") ? (personWordsIn(toolResult) ?? toolResult) : toolResult;
+}
+
+/** The person's words in a message a background session got, when the runtime attached them in <person_message>. */
+export function personWordsIn(text: string): string | undefined {
+	return /<person_message>\n([\s\S]*?)\n<\/person_message>/.exec(text)?.[1];
+}
+
+/**
  * A background session that asks one question, then reports whatever `then` makes of
  * the answer. Only the first task asks. A task started later reports `afterwards`, so
  * a front session that delegates again is not asked the same thing in a loop.
  */
 export function asks(
 	question: string,
-	then: (answer: string) => string,
+	then: (answer: string, toolResult: string) => string,
 	afterwards = "No further changes were made. Everything is as the earlier task left it.",
 ): WorkerScript {
 	let asker: string | undefined;
 	return ({ brief, last }) => {
-		if (last.role === "tool") return call("report", { summary: then(last.text) });
+		if (last.role === "tool") return call("report", { summary: then(answerOf(last.text), last.text) });
 		if (asker !== undefined && asker !== brief) return call("report", { summary: afterwards });
 		asker = brief;
 		return call("ask", { question });

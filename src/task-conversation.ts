@@ -79,6 +79,17 @@ const unwrapNotice = (text: string) => text.replace(/^\s*<runtime_notice>\s*/, "
 /** A peer message as the person reads it: its body, without the envelope. */
 const unwrapPeer = (text: string) => text.replace(/^\s*<peer_message[^>]*>\n?/, "").replace(/\n?<\/peer_message>\s*$/, "");
 
+/**
+ * The requester's message as the person reads it, and whether the runtime attached the person's
+ * message after its envelope. The body is neutralised, so the first closing tag is the envelope's.
+ */
+function requesterMessage(text: string): { text: string; withPersonMessage: boolean } {
+	const close = text.indexOf("</peer_message>");
+	if (close < 0) return { text: unwrapPeer(text), withPersonMessage: false };
+	const end = close + "</peer_message>".length;
+	return { text: unwrapPeer(text.slice(0, end)), withPersonMessage: text.slice(end).includes("<person_message>") };
+}
+
 type Draft = TaskEntryView extends infer E ? (E extends TaskEntryView ? Omit<E, "n"> : never) : never;
 
 export interface ConversationOptions {
@@ -142,7 +153,10 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 			if (!text) return;
 			if (entry.customType === "runtime.notice") drafts.push({ at, kind: "notice", text: unwrapNotice(text) });
 			// The requester's own words to this task, with the message tool.
-			else if (entry.customType === "peer.message") drafts.push({ at, kind: "requester", ...cut(unwrapPeer(text)) });
+			else if (entry.customType === "peer.message") {
+				const written = requesterMessage(text);
+				drafts.push({ at, kind: "requester", ...cut(written.text), ...(written.withPersonMessage ? { withPersonMessage: true as const } : {}) });
+			}
 			else drafts.push({ at, kind: "peer", ...cut(text) });
 			return;
 		}
@@ -200,6 +214,7 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 				...(question ? { questionId: question.id } : {}),
 				text: answered ? (question?.answer as string) : text,
 				answeredBy: message.isError ? "nobody" : (question?.answeredBy ?? "requester"),
+				...(answered && question?.answeredBy !== "person" && question?.withPersonMessage ? { withPersonMessage: true as const } : {}),
 			});
 		}
 	});
