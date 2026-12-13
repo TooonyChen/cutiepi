@@ -26,7 +26,13 @@
 // - speech to text is set up with a scripted provider (test/support/fake-asr.ts, the Qwen
 //   style) that answers every recording with the same transcript, so the app's microphone
 //   works end to end; the log says the media type and size of each recording, nothing more.
-// Two triggers and a few notes are seeded at start.
+// - a follow-up check (现在检查 in the app, or one that falls due) lists the workspace, then
+//   finds the delivery (顺丰快递) arrived and every other item unchanged, after a few seconds,
+//   so the item's turning icon shows; the record of the check keeps the step.
+// Two triggers, a few notes and five follow-ups are seeded at start: one that changed (its
+// evidence has markup and a javascript: link, which the app shows as text), one simply watched,
+// one that cannot be checked and backs off, one that ended done and one ended by hand. Each has
+// checks in its history, and the latest ones keep a record of what the check did.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -34,6 +40,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { BrowserConfig } from "../../src/browser.ts";
 import { type Daemon, startDaemon } from "../../src/daemon.ts";
+import { CHECKER_SYSTEM_PROMPT } from "../../src/followup-checker.ts";
+import type { CheckTrace } from "../../src/followups.ts";
 import { FRONT_SYSTEM_PROMPT } from "../../src/front-prompt.ts";
 import { HANDOFF_WRITER_PROMPT } from "../../src/handoff.ts";
 import { type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf } from "../../test/support/fake-llm.ts";
@@ -144,6 +152,9 @@ const REPLY = (text: string) => `好的。关于「${text.slice(0, 24)}」，我
 有其他要补充的吗？`;
 
 function front(last: { role: string; text: string }): FakeReply {
+	if (last.role === "user" && last.text.startsWith("<peer_message") && last.text.includes("followup=")) {
+		return { text: "你让我盯着的事有变化了，详情在活动页的「在留意」里。" };
+	}
 	if (last.role === "user" && last.text.startsWith("<peer_message")) {
 		if (last.text.includes('type="question"')) {
 			const q = last.text.match(/<peer_message[^>]*>\s*([\s\S]*?)\s*<\/peer_message>/)?.[1] ?? "";
@@ -225,6 +236,35 @@ function worker(last: { role: string; text: string }, request: RecordedRequest):
 	return { text: "…" };
 }
 
+/** What a check finds, by the item's title: the delivery arrived; anything else is as it was. */
+function checker(last: { role: string; text: string }, request: RecordedRequest): FakeReply {
+	const messages = (request.body.messages ?? []) as Array<{ role: string; content: unknown }>;
+	const prompt = JSON.stringify(messages.find((m) => m.role === "user")?.content ?? "");
+	const items = [...prompt.matchAll(/<item id=\\?"(f\d+)\\?"[^>]*>\\nTitle: ([^\\]*)/g)].map((m) => ({ id: m[1] as string, title: m[2] as string }));
+	const steps = stepsSinceLastWord(request);
+	if (last.role === "user") return call("ls", { path: "." }, { delayMs: 2500 });
+	if (last.role === "tool" && steps === 1) {
+		return {
+			toolCalls: items.map((item) =>
+				item.title.includes("快递")
+					? {
+							name: "followup_verdict",
+							args: {
+								id: item.id,
+								verdict: "changed",
+								observation: "已到驿站，取件码 6-2-1031",
+								note: "快递到驿站了，取件码 6-2-1031。",
+								evidence: ["https://example.com/track/SF1234", "物流：已到达 <b>菜鸟驿站</b>"],
+							},
+						}
+					: { name: "followup_verdict", args: { id: item.id, verdict: "unchanged", observation: "和上次一样" } },
+			),
+			delayMs: 1500,
+		};
+	}
+	return { text: "All items have their verdict." };
+}
+
 llm.setResponder((request) => {
 	if (systemPromptOf(request).startsWith(HANDOFF_WRITER_PROMPT)) {
 		return {
@@ -232,6 +272,7 @@ llm.setResponder((request) => {
 		};
 	}
 	const last = lastMessageOf(request);
+	if (systemPromptOf(request).startsWith(CHECKER_SYSTEM_PROMPT)) return checker(last, request);
 	return isFront(request) ? front(last) : worker(last, request);
 });
 
@@ -269,6 +310,92 @@ for (const [name, body] of [
 ] as const) {
 	const response = await fetch(`${base}/api/v1/triggers/${name}`, { method: "PUT", headers: auth, body: JSON.stringify(body) });
 	if (!response.ok) console.log(`could not seed trigger ${name}: ${response.status} ${await response.text()}`);
+}
+// Follow-ups with checks in their past, recorded the way the runtime records them (without
+// handing anything to the front session).
+{
+	const store = daemon.followups.store;
+	const minutes = (n: number) => new Date(Date.now() + n * 60_000);
+	const trace = (id: string, steps: CheckTrace["steps"], extra: Partial<CheckTrace> = {}): CheckTrace => ({
+		ended: "finished",
+		ms: 7400,
+		tokens: 4800,
+		items: [id],
+		steps,
+		...extra,
+	});
+	const added = (title: string, goal: string, check: string, endWhen: string, everyMinutes: number, createdAgo: number) =>
+		store.add({ title, goal, check, endWhen, everyMinutes, createdBy: "person" }, minutes(-createdAgo)).id;
+
+	const fare = added("大阪机票 3 月 2 日", "3 月 2 日上海飞大阪的经济舱价格；降到 2000 元以下用户就订。", "https://example.com/fares/sha-kix", "订好了，或者降到 2000 元以下。", 360, 3 * 1440);
+	store.record(fare, { verdict: "unchanged", observation: "经济舱最低 2380 元", reason: "due" }, minutes(-900), 3);
+	store.record(fare, { verdict: "unchanged", observation: "经济舱最低 2380 元", reason: "idle" }, minutes(-540), 3);
+	store.record(
+		fare,
+		{
+			verdict: "changed",
+			observation: "经济舱最低 1980 元",
+			note: "大阪机票降到 1980 元了，比上次低 400 元。",
+			evidence: ["https://example.com/fares/sha-kix?date=0302", '<b>最低 1980 元</b> <a href="javascript:alert(1)">立即预订</a>', "javascript:alert(document.cookie)"],
+			reason: "due",
+			trace: trace(fare, [
+				{ tool: "web_fetch", summary: "https://example.com/fares/sha-kix", status: "ok", output: '<h1>上海 - 大阪</h1>\n<a href="javascript:alert(4)">预订</a> 经济舱 1980 元' },
+				{ tool: "read", summary: "notes/fares.txt", status: "ok", output: "上次 2380 元" },
+			]),
+		},
+		minutes(-180),
+		3,
+	);
+	store.change(fare, { firstCheckAt: minutes(180) }, minutes(-180));
+
+	const parcel = added("顺丰快递 SF1234", "用户的快递 SF1234，到了驿站就告诉用户。", "在快递查询页查 SF1234 的物流状态。", "签收了，或者到了驿站。", 1440, 1440);
+	store.record(
+		parcel,
+		{
+			verdict: "unchanged",
+			observation: "已到上海转运中心",
+			reason: "due",
+			trace: trace(parcel, [{ tool: "web_fetch", summary: "https://example.com/track/SF1234", status: "ok", output: "12-13 10:02 已到达上海转运中心" }]),
+		},
+		minutes(-120),
+		3,
+	);
+	const tomorrow8 = new Date();
+	tomorrow8.setDate(tomorrow8.getDate() + 1);
+	tomorrow8.setHours(8, 0, 0, 0);
+	store.change(parcel, { firstCheckAt: tomorrow8 }, minutes(-120));
+
+	const tickets = added("演唱会退票", "周六演唱会有没有退票放出来。", "https://tickets.example.com/show/42", "买到票，或者演唱会开始。", 720, 4 * 1440);
+	store.record(tickets, { verdict: "unchanged", observation: "没有余票", reason: "due" }, minutes(-3 * 1440), 3);
+	for (const [ago, why] of [[2 * 1440, "页面打不开"], [1440, "页面打不开"], [1000, "页面打不开"], [600, "页面打不开"], [180, "页面要登录才能看"]] as const) {
+		store.record(
+			tickets,
+			{
+				verdict: "unknown",
+				observation: why,
+				reason: "due",
+				...(ago === 180
+					? {
+							trace: trace(tickets, [{ tool: "web_fetch", summary: "https://tickets.example.com/show/42", status: "error", output: "The page asks to sign in." }], {
+								ended: "timed_out",
+								ms: 300_000,
+								tokens: 41_200,
+							}),
+						}
+					: {}),
+			},
+			minutes(-ago),
+			3,
+		);
+	}
+
+	const passport = added("护照续办进度", "护照续办的进度。", "出入境网站的办理进度页。", "可以去取了。", 1440, 10 * 1440);
+	store.record(passport, { verdict: "unchanged", observation: "审批中", reason: "due" }, minutes(-4 * 1440), 3);
+	store.record(passport, { verdict: "done", observation: "已制证，可以领取", note: "护照办好了，可以去取。", evidence: ["办理进度：已制证"], reason: "due" }, minutes(-3 * 1440), 3);
+
+	const camera = added("二手相机", "二手 X100V 有没有 6000 元以下的。", "二手平台搜 X100V。", "买到了。", 1440, 6 * 1440);
+	store.record(camera, { verdict: "unchanged", observation: "最低 6800 元", reason: "due" }, minutes(-2 * 1440), 3);
+	store.end(camera, "cancelled", "ended by the person", minutes(-1440));
 }
 let notes = daemon.notes.read();
 for (const line of ["住在上海。吃素，不吃肉和鱼。", "所有报告用英文写。回答要短，先说结论。"]) {

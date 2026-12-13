@@ -48,8 +48,8 @@ stays acceptable when nothing else works.
 | `strings.ts`, `locales/app.yml` | Every word the app shows, in Chinese and English: the text is in `locales/app.yml` (nsh/i18n's format) and `strings.ts` reads it with `t()`; screens only use `strings.ts` |
 | `locales/ui.yml` | shadcn-nsh's own words (close, more, ...), trimmed to Chinese and English |
 | `nsh-ui.json`, `lib/ui/`, `components/ui/`, `themes/` | shadcn-nsh 0.19.0, copied in (see `PORTING.md`) |
-| `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `daemonSettings.ts` (the daemon's own settings: models, search, Telegram, quiet hours), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations in words), `taskConversation.ts` (one task's own conversation while its page is open: entries by number, older pages, live entries and text over the socket, catching up after a reconnect, messages to the task), `taskThread.ts` (how a task's conversation reads: runs of steps folded, the open question, the step it is on), `route.ts` (the open task in the web page's address), `voice.ts` (speech to text: record, stop by hand or before the daemon's limits, transcribe, hand the text back), `recorder.ts` (what a recorder is, the format to record in, WAV from PCM), `webRecorder.ts` (the browser's microphone on the web target), `types.ts` |
-| `screens/` | `Main` (shell, sidebar, header status, 更多 menu, the questions, the Toaster), `AccountMenu` (the account row and its menu, `DisconnectConfirm`), `ChatPage`, `BrowserBlock`, `ActivityPage`, `TaskPage` (one task's own page), `toastRoom.ts` (a bottom composer moves up while a toast shows), `voice.tsx` (the microphone of a composer: the PromptBar's dictation button, the recording row, the text into the field), `MemoryPage`, `ConnectForm`, `settings/` (the settings window, its sections, and `common.tsx`: the pieces they share) |
+| `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up, follow-ups and the checks asked for here), `followups.ts` (a follow-up's state, ended or not, the links an evidence line may offer), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `daemonSettings.ts` (the daemon's own settings: models, search, Telegram, quiet hours), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations, how long ago and when next in words), `taskConversation.ts` (one task's own conversation while its page is open: entries by number, older pages, live entries and text over the socket, catching up after a reconnect, messages to the task), `taskThread.ts` (how a task's conversation reads: runs of steps folded, the open question, the step it is on), `route.ts` (the open task or follow-up in the web page's address), `voice.ts` (speech to text: record, stop by hand or before the daemon's limits, transcribe, hand the text back), `recorder.ts` (what a recorder is, the format to record in, WAV from PCM), `webRecorder.ts` (the browser's microphone on the web target), `types.ts` |
+| `screens/` | `Main` (shell, sidebar, header status, 更多 menu, the questions, the Toaster), `AccountMenu` (the account row and its menu, `DisconnectConfirm`), `ChatPage`, `BrowserBlock`, `ActivityPage`, `TaskPage` (one task's own page), `FollowupPage` (one follow-up's own page), `followups.tsx` (what the follow-up screens share: state and verdict icons, the rows), `toastRoom.ts` (a bottom composer moves up while a toast shows), `voice.tsx` (the microphone of a composer: the PromptBar's dictation button, the recording row, the text into the field), `MemoryPage`, `ConnectForm`, `settings/` (the settings window, its sections, and `common.tsx`: the pieces they share) |
 | `components/` | The kit: one component per file, plus `icons.ts` (the app's icon names, each a lucide icon) |
 | `package.json`, `bun.lock` | The app's one package, `lucide` at an exact version (the icon nodes); `bun install` in `app/` |
 | `theme/` | Design tokens, fonts, motion |
@@ -101,7 +101,12 @@ the fake model of `test/support/fake-llm.ts` scripted so the app has something t
 获取模型 lists three models with what a real gateway says about them: `fake-chat` (low, medium, high, ultra),
 `fake-chat-2` (none, low, high) and `fake-small` (no thinking levels), with their context windows and output limits.
 Two triggers and two notes are seeded at start; one trigger has a title and the other does not, so both ways of
-naming a trigger show. With `--browser` it uses the Camoufox and voxl builds named by
+naming a trigger show. Five follow-ups are seeded through the daemon's own store, with checks recorded the way the
+runtime records them: one that changed three hours ago (its evidence holds markup and `javascript:` links, which the
+app shows as text, and an https address it offers as a link), one simply watched, one that cannot be checked and
+backs off to every 2 days, one that ended done and one ended by hand; the latest checks keep a record of their
+steps. 现在检查 runs the real checker against the fake model, which lists the workspace and after a few seconds finds
+the delivery (顺丰快递) arrived and anything else unchanged, so the turning icon and the live update show. With `--browser` it uses the Camoufox and voxl builds named by
 `DEV_CAMOUFOX` and `DEV_VOXL`, which it needs (there are no defaults), on X display 97. With `--app` the daemon
 serves the web build (`nsh package . --target web` writes `app/.nsh/out/cutiepi`), so the app is same-origin and its
 first run asks only for the token. A real model and API
@@ -110,7 +115,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 153 headless tests
+nsh test .                                          # 170 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -119,6 +124,20 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   message, a sent message settled by its echo, sending over HTTP while disconnected, task events, a refused token,
   the memory search's debounce, the refusal code of 整理上下文.
 - `tests/names.test.tsx`: what triggers and triggered tasks are called, with and without a title.
+- `tests/followups.test.tsx`: follow-ups on the fake daemon, which answers their routes (list, a check's record,
+  check now with each refusal, end, delete) and pushes `followups_changed` (the harness's `followupControls` make the
+  assistant add one, a check end, one go elsewhere, a check be refused): 在留意's two groups and the count, each state
+  as an icon named for screen readers (in the list and the sidebar), times in words, the last thing seen as text, the
+  ended ones folded; a follow-up's page (goal, check, end, interval, checks newest first); a changed check's sentence,
+  observation and evidence as literal text with only the https address offered as a link (markup and `javascript:`
+  links in several forms are neither rendered nor offered); a check's record in the task page's three levels with its
+  output as text and its time and tokens, a record no longer kept (404) showing nothing; the back-off in words; 现在检查
+  turning the item in the page, the list and the sidebar until the check is recorded, and each refusal code in the
+  app's words; 结束跟进 and 删除 asking first, a no changing nothing, 删除 only once ended; the list kept live (one added,
+  one deleted elsewhere, its open page saying so); a daemon without follow-ups (404: nothing new, triggers as before,
+  a page opened anyway saying so) and one without check records (no steps, no back-off); the empty state; the
+  sidebar's rows; an address naming a follow-up; English; a phone. `tests/format.test.tsx` checks the times in both
+  languages.
 - `tests/settings.test.tsx`: the account row, its menu (设置, Ctrl+, and 断开连接 asking first), the name, language
   and appearance kept across a restart, the connection section (the token never in a field or the tree, and its
   断开连接 asking the same question as the menu, a no keeping the connection), the sections (the active one selected,
@@ -185,11 +204,35 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
 - **Names**: a trigger is shown by its `title`, or by the start of its brief when it has none; a task a trigger
   started is shown by that trigger's title while the trigger exists (`data/names.ts`). This holds in the sidebar's
   在留意, on the activity page and in the conversation.
-- **活动**: 正在做 (running tasks, with 停止), 在留意 (triggers with their schedule in words, 立即运行, and 删除 after
-  a confirmation; what 立即运行 came to shows as a toast), 已完成 (newest first, 20 at a time). Each heading has its count
+- **活动**: 正在做 (running tasks, with 停止), 在留意 (see below), 已完成 (newest first, 20 at a time). Each heading has its count
   in a pill. A task's state is its row's icon (a turning ring at work, a clock while it waits for you) and the amount
   how long, not a word. A task's row opens the task's page (on a daemon without task pages, its detail, with 停止); a
   trigger's row opens to its detail.
+- **在留意** holds two kinds of things, under two plain headings, so the difference shows without a word of jargon:
+  **按时做的事** (triggers: work run on a schedule, which reports every time; their schedule in words, 立即运行, and
+  删除 after a confirmation; what 立即运行 came to shows as a toast) and **盯着的事** (follow-ups: a state watched,
+  which is heard of only when it changes). A follow-up's row (a shadcn-nsh Item on a card) has its state as an icon
+  named for screen readers (an eye while watched, a ringing bell for a change in the last day, an alert when it cannot
+  be checked, a turning loader while a check asked for here runs, a check or a stop sign once ended), its title, when
+  it was looked at and when it will be ("2 小时前看过，明天 08:00 再看"; for one that backs off "查不到，改为每 2 天看一次"),
+  and the last thing seen in one line, as text. Ended ones are folded at the end of the group ("已结束的 2 件"), since
+  已完成 holds tasks. With no follow-up, one line says how to get one: there is no way to add or edit one in the app,
+  the person asks cutiepi. The count in the heading is the triggers and the active follow-ups. The sidebar's 在留意
+  lists the triggers (a clock) and then the follow-ups being watched (their state icon); a follow-up's row opens its
+  page, a trigger's the activity page. A daemon without follow-ups (404) shows 在留意 as before: triggers only, no
+  headings, no icons.
+- **跟进页** (a follow-up's own page, like a task's: in place of the main window's content, with 返回): its title and
+  state icon; 现在检查 (a toast says it started, or why not by the daemon's `code` in the app's words; the item turns
+  until the daemon's `followups_changed` records the check, or for six minutes at most, since the API says nothing
+  while a check runs) and 结束跟进 (asking first) for an active item, 删除 (asking first) only for an ended one, so a
+  watched item is ended before it is deleted; 这件事 (what is watched, how it is checked, when it ends, how often, how
+  it ended), 最近看到的 (the last observation and when), and 最近几次检查 newest first: when and why it ran, the verdict
+  as an icon named for screen readers, the observation, for a change or an end the sentence and the evidence. A check
+  whose record the daemon keeps shows what the check session did as a task's steps (the same three levels, with
+  TaskPage's own `Steps`), and how long it took, what it spent, how it ended when it did not finish and what it was
+  checked with, in a muted line. Observations, notes, evidence and step output came from web pages: literal text,
+  never markup; only an http or https address in the evidence is a link, a button under its line, opened when pressed
+  and never fetched by the app. On the web the address names it (`#followup=f1`).
 - **任务页** (a task's own page, in place of the main window's content; the sidebar stays, and on a phone it fills the
   screen under the bar): a header with 返回 (back to the page it was opened from), the task's name, its state as an icon
   (named for screen readers), a reopened mark with the count, and 停止 while it runs (asking first). Then its
