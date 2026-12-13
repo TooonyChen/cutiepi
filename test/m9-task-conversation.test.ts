@@ -541,14 +541,14 @@ test("small pieces: call summaries, redaction, paging, and the ledger's record o
 
 	const ledger = new Ledger(join(dataDir, "ledger.json"));
 	ledger.createTask({ id: "t1", requester: "front", assignee: "s1", brief: "b", resultPath: "/r" });
-	expect(ledger.reopen("t1", { anchor: 3 })).toBe(false);
+	expect(ledger.reopen("t1", { anchor: 3, by: "person" })).toBe(false);
 	ledger.finish("t1", { status: "failed", failure: "killed: cancelled by the user" }, 4);
-	expect(ledger.reopen("t1", { anchor: 4, requester: "front-2" })).toBe(true);
+	expect(ledger.reopen("t1", { anchor: 4, by: "person", requester: "front-2" })).toBe(true);
 	expect(ledger.get("t1")).toMatchObject({ status: "running", requester: "front-2" });
 	expect(ledger.get("t1")?.failure).toBeUndefined();
 	expect(ledger.get("t1")?.events).toEqual([
 		{ kind: "closed", at: expect.any(String), status: "failed", failure: "killed: cancelled by the user", anchor: 4 },
-		{ kind: "reopened", at: expect.any(String), anchor: 4, requester: "front-2" },
+		{ kind: "reopened", at: expect.any(String), anchor: 4, by: "person", requester: "front-2" },
 	]);
 });
 

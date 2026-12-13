@@ -25,7 +25,16 @@ export interface Question {
  */
 export type TaskEvent =
 	| { kind: "closed"; at: string; status: "done" | "failed"; summary?: string; failure?: string; anchor?: number }
-	| { kind: "reopened"; at: string; anchor?: number; /** Set when the result now goes to another session, because the old requester is gone. */ requester?: string };
+	| {
+			kind: "reopened";
+			at: string;
+			anchor?: number;
+			/** Who wrote to the finished task: the person in its view, or its requester with the message tool. Absent in records from before M10, which were all the person. */
+			by?: "person" | "requester";
+			/** Set when the result now goes to another session, because the old requester is gone. */
+			requester?: string;
+	  };
+
 
 export interface Task {
 	id: string;
@@ -183,10 +192,10 @@ export class Ledger {
 
 	/**
 	 * Opens a closed task again: same id, same session, same history. What its last closing
-	 * said stays in its events. `requester` is set when the result is to go to another session.
-	 * Returns false when the task is running.
+	 * said stays in its events. `by` says who wrote to it. `requester` is set when the result is
+	 * to go to another session. Returns false when the task is running.
 	 */
-	reopen(taskId: string, options: { anchor: number; requester?: string }): boolean {
+	reopen(taskId: string, options: { anchor: number; by: "person" | "requester"; requester?: string }): boolean {
 		const task = this.mustGet(taskId);
 		if (task.status === "running") return false;
 		const time = this.now().toISOString();
@@ -203,7 +212,7 @@ export class Ledger {
 			});
 		}
 		const moved = options.requester !== undefined && options.requester !== task.requester;
-		events.push({ kind: "reopened", at: time, anchor: options.anchor, ...(moved ? { requester: options.requester } : {}) });
+		events.push({ kind: "reopened", at: time, anchor: options.anchor, by: options.by, ...(moved ? { requester: options.requester } : {}) });
 		if (moved) task.requester = options.requester as string;
 		task.status = "running";
 		delete task.summary;

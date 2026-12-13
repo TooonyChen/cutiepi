@@ -342,6 +342,17 @@ Placing the ledger's events (closed, reopened) among the session's entries: `ses
 
 A notice written into a resumed, idle session with `pi.sendMessage(..., { triggerTurn: false })` is appended at once, so it comes before the person's message that starts the run (`deliverAs: "nextTurn"` would put it after). The front session's record of a direct exchange uses the same call: written at once when the front session is idle, after its turn when it is in one (`sendCustomMessage` keeps it in `_pendingCustomMessages` until the turn ends), and it never starts a turn.
 
+## Facts added while building M10 (the requester writes to a task)
+
+Measured with the fake model server in `test/m10-task-message.test.ts`, and read from the installed 1.10.0 sources (`dist/core/agent-session.js`, `sendCustomMessage`) and `docs/extensions.md` (`pi.sendMessage`).
+
+The requester's message is a custom message (`peer.message`), sent with `pi.sendMessage(..., { deliverAs: "steer", triggerTurn: true })`, never with `prompt`.
+
+- While the session streams, `sendCustomMessage` puts it on the agent's steering queue (`agent.steer`), as `prompt` with `streamingBehavior: "steer"` does for a user text. Measured: during a running tool the tool finishes, its result is appended, and the message comes right after it before the next model request: `[tool "measured"], [user "<peer_message type=\"message\" ...>"]`. It reaches the model as a `user` message with the envelope as its text, as the M0 section found for every custom message.
+- While the session is idle (a resumed session of a reopened task), `triggerTurn: true` starts a run with the message (`_startRun` with `messageType: "custom"`). A notice written just before it with `triggerTurn: false` is appended at once, so the request ends `[user REOPENED_BY_REQUESTER_NOTICE], [user "<peer_message type=\"message\" ...>"]`. Inside `agent_settled` the call is deferred until the event has been handled (`_deferredSettledActions`).
+- `session.getSteeringMessages()` lists only queued user texts, so it does not show a queued custom message. The supervisor counts the requester's messages it delivered and counts one as read at its `message_start` event (role `custom`, `customType` `peer.message`), which Pi emits when the message enters the conversation, from the queue or as the start of a run. `report` refuses while that count is not zero, as it does for the person's queued text. Measured: with that check removed, the test in which a message arrives while `report` is being called fails.
+- An error while starting that run is caught inside Pi (`pi.sendMessage` does not return a promise), so a reopened task whose run cannot start is ended by its time limit, not at once as with the person's `prompt`.
+
 ## Facts added for the thinking effort (settings)
 
 Measured with `bun run spike/thinking-level.ts` against the fake model server (it prints each line below), and read from the installed 1.10.0 sources (`dist/core/agent-session.js`, `dist/core/sdk.js`, `dist/core/defaults.js`, `pi-ai/dist/models.js`, `pi-ai/dist/api/openai-completions.js`) and `docs/models-configuration.md`, `docs/extensions.md` ("pi.setThinkingLevel").

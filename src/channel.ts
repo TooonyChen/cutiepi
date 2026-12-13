@@ -38,7 +38,7 @@ export interface TaskView {
 	trigger?: string;
 	/** The background session has asked something and is waiting for the answer. */
 	waiting: boolean;
-	/** How often the person reopened the task after it had finished. Absent when never. */
+	/** How often the task was reopened after it had finished, by the person or by its requester. Absent when never. */
 	reopened?: number;
 }
 
@@ -71,13 +71,15 @@ export type TaskEntryView =
 	  }
 	/** What the person said to the task directly. */
 	| { n: number; at: string; kind: "person"; text: string; truncated?: true }
+	/** What the session that gave the task (normally the assistant) wrote to it with the message tool. */
+	| { n: number; at: string; kind: "requester"; text: string; truncated?: true }
 	| { n: number; at: string; kind: "question"; questionId?: string; text: string }
 	/** `answeredBy`: the requester (normally the assistant, on the person's behalf), the person directly, or nobody (it timed out or the task ended; `text` says why). */
 	| { n: number; at: string; kind: "answer"; questionId?: string; text: string; answeredBy: "requester" | "person" | "nobody" }
 	/** The task closed. */
 	| { n: number; at: string; kind: "result"; status: "done" | "failed"; summary?: string; failure?: string }
-	/** The task had finished and was opened again. */
-	| { n: number; at: string; kind: "reopened" }
+	/** The task had finished and was opened again. `by`: who wrote to it; absent in records from before M10, which were all the person. */
+	| { n: number; at: string; kind: "reopened"; by?: "person" | "requester" }
 	/** Something the runtime told the session, or a model request that failed. */
 	| { n: number; at: string; kind: "notice"; text: string }
 	/** A message from another session: the result of, or a question from, a task this one delegated. */
