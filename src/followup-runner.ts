@@ -51,8 +51,12 @@ export interface CheckRun {
 export interface FollowupRunnerDeps {
 	store: FollowupStore;
 	limits: FollowupLimits;
-	/** Runs one check session over these items. Resolves when it has ended. */
-	runCheck(items: FollowupToCheck[], label: string): Promise<CheckRun>;
+	/**
+	 * Runs one check session over these items. Resolves when it has ended. Calls `started` once the
+	 * session exists, after it got its place under the cap on live sessions; never for a check that
+	 * was refused before it started.
+	 */
+	runCheck(items: FollowupToCheck[], label: string, started: () => void): Promise<CheckRun>;
 	/** Whether the front session is in a turn or being replaced. */
 	frontBusy(): boolean;
 	/** When the person last wrote in the main conversation. */
@@ -126,6 +130,9 @@ export class FollowupRunner {
 	private stopped = false;
 	/** The last reason checks waited, so the log says it once and not on every tick. */
 	private lastWait: string | undefined;
+	/** The items a check session that really started is looking at now. Runtime state only: empty after a restart. */
+	private readonly checkingIds = new Set<string>();
+	private readonly checkingListeners = new Set<() => void>();
 
 	constructor(private readonly deps: FollowupRunnerDeps) {
 		this.now = deps.now ?? (() => new Date());
@@ -143,6 +150,27 @@ export class FollowupRunner {
 	/** Whether a check session is running now. */
 	get busy(): boolean {
 		return this.checking !== undefined;
+	}
+
+	/** Whether a check session that really started is looking at this item now. */
+	isChecking(id: string): boolean {
+		return this.checkingIds.has(id);
+	}
+
+	/** Called when items start or stop being checked. Returns a function that removes the listener. */
+	onCheckingChange(listener: () => void): () => void {
+		this.checkingListeners.add(listener);
+		return () => this.checkingListeners.delete(listener);
+	}
+
+	private setChecking(ids: readonly string[], on: boolean): void {
+		const changed = ids.filter((id) => this.checkingIds.has(id) !== on);
+		if (changed.length === 0) return;
+		for (const id of changed) {
+			if (on) this.checkingIds.add(id);
+			else this.checkingIds.delete(id);
+		}
+		for (const listener of this.checkingListeners) listener();
 	}
 
 	/** Findings waiting for the front session to be free. */
@@ -236,10 +264,20 @@ export class FollowupRunner {
 		const ids = entries.map(({ item }) => item.id);
 		const label = `follow-up check ${ids.join(",")}`;
 		this.deps.log?.(`follow-ups: checking ${entries.map(({ item, reason }) => `${item.id} (${reason})`).join(", ")}`);
-		const result = await this.deps.runCheck(
-			entries.map(({ item, reason }) => toCheck(item, reason)),
-			label,
-		);
+		try {
+			const result = await this.deps.runCheck(
+				entries.map(({ item, reason }) => toCheck(item, reason)),
+				label,
+				() => this.setChecking(ids, true),
+			);
+			this.record(entries, result);
+		} finally {
+			// Once the verdicts are recorded, or the check ended without any.
+			this.setChecking(ids, false);
+		}
+	}
+
+	private record(entries: Array<{ item: Followup; reason: CheckReason }>, result: CheckRun): void {
 		if (result.ended === "refused") {
 			// It never ran. The items stay due and the next tick tries again; it does not count against the cap.
 			this.deps.log?.(`follow-ups: the check did not start: ${result.detail ?? "refused"}`);

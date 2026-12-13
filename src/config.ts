@@ -33,13 +33,14 @@ export interface ModelDraft {
 	maxTokens: number;
 }
 
-/** The background model from the environment. A missing endpoint or key is the main model's. */
-export interface BackgroundDraft {
+/** The background or checker model from the environment. A missing endpoint or key is the model's it follows. */
+export interface FollowerDraft {
 	id: string;
 	baseUrl?: string;
 	apiKey?: string;
-	contextWindow: number;
-	maxTokens: number;
+	/** Absent: the followed model's. The background model always has them (the environment's defaults). */
+	contextWindow?: number;
+	maxTokens?: number;
 }
 
 export interface Config {
@@ -51,7 +52,9 @@ export interface Config {
 	/** The settings saved from the app (see settings.ts) win over this. */
 	model: ModelDraft;
 	/** The model background sessions run on. The front session's model when absent. */
-	backgroundModel?: BackgroundDraft;
+	backgroundModel?: FollowerDraft;
+	/** The model follow-up checks run on. The background model's (or the main model's) when absent. */
+	checkerModel?: FollowerDraft;
 	/** Append every outgoing model request to <dataDir>/logs/requests.jsonl. */
 	logRequests: boolean;
 	/** Directory background sessions work in. */
@@ -149,18 +152,36 @@ function searchModel(env: Record<string, string | undefined>): string {
 
 /** Set CUTIEPI_BACKGROUND_MODEL to run background sessions on another model, by default at the same endpoint. */
 function backgroundModel(env: Record<string, string | undefined>, contextWindow: number): Pick<Config, "backgroundModel"> {
-	const id = text(env, "CUTIEPI_BACKGROUND_MODEL");
-	if (!id) return {};
-	const baseUrl = text(env, "CUTIEPI_BACKGROUND_BASE_URL");
-	const apiKey = text(env, "CUTIEPI_BACKGROUND_API_KEY");
+	const model = followerDraft(env, "CUTIEPI_BACKGROUND", { contextWindow, maxTokens: integer(env, "CUTIEPI_MAX_TOKENS", 8192) });
+	return model ? { backgroundModel: model } : {};
+}
+
+/**
+ * Set CUTIEPI_CHECKER_MODEL to run follow-up checks on another model, by default at the background
+ * model's endpoint. A context window or output limit it is not given follows the background model's.
+ */
+function checkerModel(env: Record<string, string | undefined>): Pick<Config, "checkerModel"> {
+	const model = followerDraft(env, "CUTIEPI_CHECKER");
+	return model ? { checkerModel: model } : {};
+}
+
+/**
+ * `<prefix>_MODEL`, `_BASE_URL`, `_API_KEY`, `_CONTEXT_WINDOW` and `_MAX_TOKENS`. Undefined without a
+ * model name. Without `defaults` a missing context window or output limit stays missing (followed).
+ */
+function followerDraft(env: Record<string, string | undefined>, prefix: string, defaults?: { contextWindow: number; maxTokens: number }): FollowerDraft | undefined {
+	const id = text(env, `${prefix}_MODEL`);
+	if (!id) return undefined;
+	const baseUrl = text(env, `${prefix}_BASE_URL`);
+	const apiKey = text(env, `${prefix}_API_KEY`);
+	const contextWindow = defaults ? integer(env, `${prefix}_CONTEXT_WINDOW`, defaults.contextWindow) : env[`${prefix}_CONTEXT_WINDOW`]?.trim() ? integer(env, `${prefix}_CONTEXT_WINDOW`, 0, 1024) : undefined;
+	const maxTokens = defaults ? integer(env, `${prefix}_MAX_TOKENS`, defaults.maxTokens) : env[`${prefix}_MAX_TOKENS`]?.trim() ? integer(env, `${prefix}_MAX_TOKENS`, 0, 16) : undefined;
 	return {
-		backgroundModel: {
-			id,
-			...(baseUrl ? { baseUrl } : {}),
-			...(apiKey ? { apiKey } : {}),
-			contextWindow: integer(env, "CUTIEPI_BACKGROUND_CONTEXT_WINDOW", contextWindow),
-			maxTokens: integer(env, "CUTIEPI_BACKGROUND_MAX_TOKENS", integer(env, "CUTIEPI_MAX_TOKENS", 8192)),
-		},
+		id,
+		...(baseUrl ? { baseUrl } : {}),
+		...(apiKey ? { apiKey } : {}),
+		...(contextWindow !== undefined ? { contextWindow } : {}),
+		...(maxTokens !== undefined ? { maxTokens } : {}),
 	};
 }
 
@@ -296,6 +317,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 			frontTurnTimeoutMs: integer(env, "CUTIEPI_FRONT_TURN_TIMEOUT_S", 600, 0) * 1000,
 		},
 		...backgroundModel(env, contextWindow),
+		...checkerModel(env),
 		searchModel: searchModel(env),
 		quietHours: quietHours(env),
 		allowedOrigins: allowedOrigins(env),

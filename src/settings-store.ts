@@ -34,6 +34,8 @@ export interface StoredSettings {
 		main?: StoredModel;
 		/** `null`: background sessions use the main model, whatever the environment says. */
 		background?: StoredModel | null;
+		/** `null`: follow-up checks use the background model (or the main model), whatever the environment says. */
+		checker?: StoredModel | null;
 	};
 	search?: { model?: string };
 	telegram?: { token?: string | null; chatId?: number | null };
@@ -68,7 +70,8 @@ export function cleanSettings(raw: unknown): StoredSettings {
 	if (isObject(raw.models)) {
 		const main = cleanModel(raw.models.main);
 		const background = raw.models.background === null ? null : cleanModel(raw.models.background);
-		settings.models = { ...(main ? { main } : {}), ...(background !== undefined ? { background } : {}) };
+		const checker = raw.models.checker === null ? null : cleanModel(raw.models.checker);
+		settings.models = { ...(main ? { main } : {}), ...(background !== undefined ? { background } : {}), ...(checker !== undefined ? { checker } : {}) };
 	}
 	if (isObject(raw.search) && typeof raw.search.model === "string") settings.search = { model: raw.search.model };
 	if (isObject(raw.telegram)) {

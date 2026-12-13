@@ -6,7 +6,8 @@
 import { createHash } from "node:crypto";
 import type { AgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ModelConfig } from "./config.ts";
-import { BACKGROUND_PROVIDER_ID, createModel, type ModelHandle, PROVIDER_ID, providerConfig, thinkingLevelOf } from "./model.ts";
+import type { ModelSlot } from "./settings.ts";
+import { BACKGROUND_PROVIDER_ID, CHECKER_PROVIDER_ID, createModel, type ModelHandle, PROVIDER_ID, providerConfig, thinkingLevelOf } from "./model.ts";
 
 /**
  * Stands in while no model is configured, so a session can exist and Pi does not pick a
@@ -26,6 +27,7 @@ const fingerprint = (config: ModelConfig) => createHash("sha256").update(JSON.st
 export class LiveModels {
 	private main: ModelConfig | undefined;
 	private background: ModelConfig | undefined;
+	private checker: ModelConfig | undefined;
 	/** Which model each runtime was last given. */
 	private readonly given = new WeakMap<ModelRuntime, string>();
 	private generation = 0;
@@ -33,10 +35,11 @@ export class LiveModels {
 
 	constructor(private readonly piAgentDir: string) {}
 
-	/** `background` undefined: background sessions run on the main model. */
-	set(main: ModelConfig | undefined, background: ModelConfig | undefined): void {
+	/** `background` undefined: background sessions run on the main model. `checker` undefined: checks run on the background model. */
+	set(main: ModelConfig | undefined, background: ModelConfig | undefined, checker?: ModelConfig): void {
 		this.main = main;
 		this.background = background;
+		this.checker = checker;
 	}
 
 	/** A main model is configured. */
@@ -44,14 +47,21 @@ export class LiveModels {
 		return this.main !== undefined;
 	}
 
-	private target(which: "main" | "background"): ModelConfig {
-		return (which === "background" ? (this.background ?? this.main) : this.main) ?? PLACEHOLDER_MODEL;
+	/** The model a kind of session runs on: the checker falls back to the background model, which falls back to the main model. */
+	private resolve(which: ModelSlot): { config: ModelConfig; provider: string } {
+		if (which === "checker" && this.checker) return { config: this.checker, provider: CHECKER_PROVIDER_ID };
+		if (which !== "main" && this.background) return { config: this.background, provider: BACKGROUND_PROVIDER_ID };
+		return { config: this.main ?? PLACEHOLDER_MODEL, provider: PROVIDER_ID };
 	}
 
-	/** The model for a new session, on a runtime of its own. */
-	async create(which: "main" | "background"): Promise<ModelHandle> {
-		const config = this.target(which);
-		const handle = await createModel(config, this.piAgentDir, which === "background" && this.background ? BACKGROUND_PROVIDER_ID : PROVIDER_ID);
+	private target(which: ModelSlot): ModelConfig {
+		return this.resolve(which).config;
+	}
+
+	/** The model for a new session, on a runtime of its own. A session keeps it until it ends (the front session is moved by sync). */
+	async create(which: ModelSlot): Promise<ModelHandle> {
+		const { config, provider } = this.resolve(which);
+		const handle = await createModel(config, this.piAgentDir, provider);
 		this.given.set(handle.modelRuntime, fingerprint(config));
 		return handle;
 	}

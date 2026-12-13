@@ -279,3 +279,32 @@ test("the request shape comes from CUTIEPI_ENDPOINT_SEARCH_SHAPE and is options 
 	expect(loadConfig({ CUTIEPI_ENDPOINT_SEARCH_SHAPE: "tool" }).web?.endpointSearchShape).toBe("tool");
 	expect(() => loadConfig({ CUTIEPI_ENDPOINT_SEARCH_SHAPE: "body" })).toThrow(/options or tool/);
 });
+
+test("the background model's view says which fields follow the main model, so a value set to the same is told from one inherited", () => {
+	const follows = applySettingsPatch({}, { models: { main: { webSearch: "endpoint", effort: "high" }, background: { id: "small" } } }, context);
+	if (!follows.ok) throw new Error(follows.error);
+	const inherited = settingsView(resolveSettings(config, follows.next), { state: "off", waiting: [] }, []).models.background;
+	expect(inherited).toMatchObject({ webSearch: "endpoint", effort: "high", inherited: ["baseUrl", "apiKey", "contextWindow", "maxTokens", "effort", "webSearch"] });
+
+	// The same values, set on the background model itself: no longer inherited.
+	const own = applySettingsPatch(follows.next, { models: { background: { webSearch: "endpoint", effort: "high", baseUrl: "https://e.example/v1", apiKey: "bg-key-5678", contextWindow: 64_000, maxTokens: 4096 } } }, context);
+	if (!own.ok) throw new Error(own.error);
+	const set = settingsView(resolveSettings(config, own.next), { state: "off", waiting: [] }, []).models.background;
+	expect(set).toMatchObject({ webSearch: "endpoint", effort: "high", inherited: [] });
+
+	// null follows the main model again.
+	const back = applySettingsPatch(own.next, { models: { background: { webSearch: null, effort: null } } }, context);
+	if (!back.ok) throw new Error(back.error);
+	expect(settingsView(resolveSettings(config, back.next), { state: "off", waiting: [] }, []).models.background?.inherited).toEqual(["effort", "webSearch"]);
+
+	// A model the endpoint says has no thinking levels has its own answer for the effort: none.
+	const none = applySettingsPatch(follows.next, { models: { background: { efforts: [] } } }, context);
+	if (!none.ok) throw new Error(none.error);
+	const noEffort = settingsView(resolveSettings(config, none.next), { state: "off", waiting: [] }, []).models.background;
+	expect(noEffort?.effort).toBeNull();
+	expect(noEffort?.inherited).not.toContain("effort");
+
+	// Values from the environment's CUTIEPI_BACKGROUND_* are the background model's own.
+	const env = loadConfig({ OPENAI_BASE_URL: "https://e.example/v1", OPENAI_API_KEY: "main-key-1234", CUTIEPI_MODEL: "big", CUTIEPI_BACKGROUND_MODEL: "small", CUTIEPI_BACKGROUND_BASE_URL: "https://b.example/v1" });
+	expect(settingsView(resolveSettings(env, {}), { state: "off", waiting: [] }, []).models.background?.inherited).toEqual(["apiKey", "effort", "webSearch"]);
+});

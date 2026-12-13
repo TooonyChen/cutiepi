@@ -19,6 +19,8 @@ export const thinkingLevelOf = (config: ModelConfig): ThinkingLevel => (config.e
 export const PROVIDER_ID = "cutiepi";
 /** Background sessions may run on another model, registered under its own provider name. */
 export const BACKGROUND_PROVIDER_ID = "cutiepi-background";
+/** And follow-up checks on a model of their own, under another. */
+export const CHECKER_PROVIDER_ID = "cutiepi-checker";
 
 /**
  * Pi reads `$NAME` as an environment reference and a leading `!` as a command.

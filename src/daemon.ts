@@ -45,7 +45,7 @@ import { Supervisor } from "./supervisor.ts";
 import { pageConversation, redactor, taskConversation } from "./task-conversation.ts";
 import { TaskFeed } from "./task-feed.ts";
 import { HISTORY_TOOLS_NOTE, OUTWARD_STEPS_NOTE, TALK_REFUSAL_REASONS, TASK_CONVERSATION_NOTE, type TalkResult } from "./task-talk.ts";
-import { backgroundModel, mainModel, searchTarget } from "./settings.ts";
+import { backgroundModel, checkerModel, mainModel, type ModelSlot, searchTarget } from "./settings.ts";
 import { SettingsController } from "./settings-controller.ts";
 import { SettingsStore } from "./settings-store.ts";
 import { TelegramLink } from "./telegram-lifecycle.ts";
@@ -58,7 +58,6 @@ import { ENDPOINT_SEARCH_CAPS, SearchRouter } from "./search-router.ts";
 import { DEFAULT_FOLLOWUP_LIMITS } from "./followup-runner.ts";
 import { type Followups, startFollowups } from "./followup-service.ts";
 import { createFollowupTools } from "./followup-tools.ts";
-import { followupView } from "./followups.ts";
 import { describeVerdict, type GuardVerdict, RETRY_NOTICE, silenceVerdict, turnVerdict } from "./turn-guard.ts";
 import { type Trigger, TriggerRunner, TriggerStore } from "./triggers.ts";
 import { ensureChannelToken, startWsChannel } from "./ws-channel.ts";
@@ -221,8 +220,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		config,
 		new SettingsStore(paths.settingsFile, log),
 		{
-			applyModels: (main, background) => {
-				models.set(main, background);
+			applyModels: (main, background, checker) => {
+				models.set(main, background, checker);
 				syncFrontModel();
 			},
 			// The index reads the search model on every update.
@@ -241,9 +240,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	// Speech to text reads the settings for every recording, so a change applies to the next one.
 	const voice = new VoiceService({ settings: () => settings.effective.voice, log });
 	const models = new LiveModels(paths.piAgentDir);
-	models.set(mainModel(settings.effective), backgroundModel(settings.effective));
+	models.set(mainModel(settings.effective), backgroundModel(settings.effective), checkerModel(settings.effective));
 	/** Every session gets a model of its own, so a change of model reaches each one separately. */
-	const sessionDeps = async (which: "main" | "background"): Promise<SessionFactoryDeps> => ({
+	const sessionDeps = async (which: ModelSlot): Promise<SessionFactoryDeps> => ({
 		model: await models.create(which),
 		piAgentDir: paths.piAgentDir,
 		sessionsDir: paths.sessionsDir,
@@ -267,19 +266,14 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		log,
 	});
 	/** The endpoint a session's searches go to first, read at every search: the switch and the model can change while it runs. */
-	const endpointFor = (which: "main" | "background") => () => searchTarget(settings.effective, which);
+	const endpointFor = (which: ModelSlot) => () => searchTarget(settings.effective, which);
 	/**
 	 * What a session's web_search searches with, or undefined when it has no search: its model's
-	 * own search switched off and no search API key. `endpointOnly`: no web_search unless the
-	 * model's own search is on (background tasks, which never had the search API).
+	 * own search switched off and no search API key. Every kind of session gets it the same way.
 	 */
-	const searchToolFor = (
-		which: "main" | "background",
-		use: Pick<WebSearchToolOptions, "per" | "charge" | "withFetch"> & { calls: ModelLog },
-		endpointOnly = false,
-	): WebSearchToolOptions | undefined => {
+	const searchToolFor = (which: ModelSlot, use: Pick<WebSearchToolOptions, "per" | "charge" | "withFetch"> & { calls: ModelLog }): WebSearchToolOptions | undefined => {
 		const target = endpointFor(which);
-		if (endpointOnly ? target() === undefined : !searchRouter.available(target())) return undefined;
+		if (!searchRouter.available(target())) return undefined;
 		return {
 			router: searchRouter,
 			target,
@@ -384,8 +378,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			const peer = createPeerTools(supervisor);
 			const calls = modelLog(taskId);
 			workerCalls.set(taskId, calls);
-			// web_search only while the background model's own search is on; its call's tokens count against the task.
-			const search = searchToolFor("background", { per: "task", charge: (usage) => supervisor.chargeTask(taskId, usage), withFetch: false, calls }, true);
+			// web_search whenever a search is available to the background model; an endpoint search's tokens count against the task.
+			const search = searchToolFor("background", { per: "task", charge: (usage) => supervisor.chargeTask(taskId, usage), withFetch: false, calls });
 			const session = await createSession(await sessionDeps("background"), {
 				cwd: config.workspaceDir,
 				appendSystemPrompt: [
@@ -443,6 +437,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			channelToken,
 			effective.main.apiKey,
 			effective.background?.apiKey,
+			effective.checker?.apiKey,
 			effective.telegram.token,
 			effective.voice.apiKey,
 			viewToken,
@@ -462,11 +457,12 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		limits: config.followups ?? DEFAULT_FOLLOWUP_LIMITS,
 		supervisor,
 		bus,
-		sessionDeps: () => sessionDeps("background"),
+		// Checks run on the checker model: its own, or the background model's, or the main model's.
+		sessionDeps: () => sessionDeps("checker"),
 		// The checker reads pages plainly, never in the browser with the person's logins.
 		web: webBase,
 		// It searches with the background model's endpoint when that model's search is on; the search counts against the check's budget.
-		search: ({ charge, calls }) => searchToolFor("background", { per: "check", charge, withFetch: true, calls }),
+		search: ({ charge, calls }) => searchToolFor("checker", { per: "check", charge, withFetch: true, calls }),
 		calls: modelLog,
 		requestLog,
 		front: () => ({ sessionId: front.session.sessionId, busy: front.session.isStreaming || rotating }),
@@ -821,7 +817,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				respond({ type: "triggers", triggers: triggerViews() });
 				break;
 			case "list_followups":
-				respond({ type: "followups", followups: followups.store.list().map(followupView) });
+				respond({ type: "followups", followups: followups.store.list().map(followups.view) });
 				break;
 			case "browser_view": {
 				const link = browser?.viewLink();
@@ -982,14 +978,14 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			return "handoff" in outcome ? { title: outcome.handoff.title } : outcome;
 		},
 		followups: {
-			list: () => followups.store.list().map(followupView),
+			list: () => followups.store.list().map(followups.view),
 			get: (id) => {
 				const item = followups.store.get(id);
-				return item ? followupView(item) : undefined;
+				return item ? followups.view(item) : undefined;
 			},
 			end: (id, reason) => {
 				const ended = followups.store.end(id, "cancelled", reason, new Date());
-				return ended ? followupView(ended) : undefined;
+				return ended ? followups.view(ended) : undefined;
 			},
 			remove: (id) => followups.store.remove(id),
 			check: (id, n) => followups.store.checkOf(id, n),
@@ -1021,7 +1017,10 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		userChannel.send({ type: "task", task: taskView(task) });
 		feed.changed(task.id);
 	});
-	followups.store.onChange(() => userChannel.send({ type: "followups_changed", followups: followups.store.list().map(followupView) }));
+	const followupsChanged = () => userChannel.send({ type: "followups_changed", followups: followups.store.list().map(followups.view) });
+	followups.store.onChange(followupsChanged);
+	// A check starting or ending changes what the list shows, though nothing in the store changed.
+	followups.runner.onCheckingChange(followupsChanged);
 	browserLease.onChange(() => {
 		const view = browserView(false);
 		userChannel.send({ type: "browser", control: view.control, ...(view.task ? { task: view.task } : {}) });

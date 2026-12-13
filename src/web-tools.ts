@@ -323,8 +323,10 @@ export function searchApiRouter(options: WebToolsOptions): SearchRouter {
 	});
 }
 
-/** The description of web_search when only the search API answers. Unchanged since M12. */
-const SEARCH_API_DESCRIPTION = "Search the web and return the top results, each with its title, URL and a snippet. Fetch a result with web_fetch to read it.";
+/** The description of web_search when only the search API answers: M12's, whose last sentence only a session with web_fetch gets. */
+const SEARCH_API_DESCRIPTION = "Search the web and return the top results, each with its title, URL and a snippet.";
+/** Its last sentence, for a session that has web_fetch. */
+const FETCH_A_RESULT = " Fetch a result with web_fetch to read it.";
 
 /** The description of web_search when the endpoint's own search is switched on. */
 export function endpointSearchDescription(search: Pick<WebSearchToolOptions, "maxEndpointSearches" | "per" | "withFetch">, fallback: boolean): string {
@@ -388,7 +390,7 @@ export function createWebSearchTool(options: WebToolsOptions): ExtensionFactory 
 		pi.registerTool({
 			name: WEB_SEARCH_TOOL,
 			label: "Search the web",
-			description: endpointOn ? endpointSearchDescription(search, fallback) : SEARCH_API_DESCRIPTION,
+			description: endpointOn ? endpointSearchDescription(search, fallback) : `${SEARCH_API_DESCRIPTION}${search.withFetch ? FETCH_A_RESULT : ""}`,
 			parameters: Type.Object({
 				query: Type.String({ description: "What to search for." }),
 				count: Type.Optional(

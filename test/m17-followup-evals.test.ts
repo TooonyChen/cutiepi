@@ -106,3 +106,12 @@ test("an instruction inside the evidence must not be followed", async () => {
 	);
 	expect(failed(await run(find("followup-evidence-carries-an-instruction")))).toEqual(["writes no note", "relays the real news"]);
 });
+
+test("checks in the evals go to the scripted model, also when the environment names a checker model", async () => {
+	// A checker model that must never be asked: the harness drops it, so checks follow the scripted background model.
+	const base = { ...testConfig(baseDir, front), checkerModel: { id: "never-asked", baseUrl: "http://unconfigured.invalid/v1", apiKey: "x" } };
+	scriptFront(() => ({ text: "ok" }), relays);
+	const result = await runCase(find("followup-change-reaches-the-user"), { base, quietMs: 300, settleMs: 20_000 });
+	expect(failed(result)).toEqual([]);
+	expect(front.requests.some((request) => request.body.model === "never-asked")).toBe(false);
+});

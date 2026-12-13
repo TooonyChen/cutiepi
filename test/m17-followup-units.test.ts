@@ -363,7 +363,7 @@ test("/followups lists the follow-ups in a text channel, and a client can ask fo
 	const store = new FollowupStore(file);
 	store.add(input(), T0);
 	store.record("f1", { verdict: "unchanged", observation: "2380 yuan", reason: "due" }, minutes(1), 3);
-	const rendered = renderServerMessage({ type: "followups", followups: store.list().map(followupView) });
+	const rendered = renderServerMessage({ type: "followups", followups: store.list().map((item) => followupView(item)) });
 	expect(rendered).toContain('f1 "Osaka fare" [next');
 	expect(rendered).toContain("seen: 2380 yuan");
 	expect(renderServerMessage({ type: "followups", followups: [] })).toBe("No follow-ups yet.");

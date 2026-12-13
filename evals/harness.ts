@@ -238,8 +238,10 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 		return script({ brief, last: lastMessageOf(request) });
 	});
 
-	// The evals judge the front session. They need neither Telegram nor a browser.
-	const { telegram: _noTelegram, browser: _noBrowser, ...base } = options.base;
+	// The evals judge the front session. They need neither Telegram nor a browser. A checker model
+	// from the environment is dropped too, so follow-up checks fall back to the scripted background model
+	// below (the data directory is new, so no saved checker model either).
+	const { telegram: _noTelegram, browser: _noBrowser, checkerModel: _noChecker, ...base } = options.base;
 	const config: Config = {
 		...base,
 		dataDir,

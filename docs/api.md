@@ -45,7 +45,7 @@ From the daemon:
 | `task_delta` | `taskId`, `text` | A piece of the text a followed task's session is writing. Only to clients that follow the task |
 | `task_message_outcome` | `taskId`, `delivered`, then `outcome` (and `questionId`) or `code` and `reason` | Answer to `task_message`, the same as `POST /api/v1/tasks/:id/messages` answers |
 | `followups` | `followups` | Answer to `list_followups`: every follow-up, as in `GET /api/v1/followups`. See [Follow-ups](#follow-ups) |
-| `followups_changed` | `followups` | A follow-up was added, changed, checked, ended or deleted. Carries the whole list again |
+| `followups_changed` | `followups` | A follow-up was added, changed, checked, ended or deleted, or a check of it started or ended. Carries the whole list again |
 
 From the client:
 
@@ -250,6 +250,7 @@ Things the assistant keeps an eye on for the person (since M17): a price, a deli
   "checksMade": 4,
   "unknownStreak": 0,
   "unknownReported": false,
+  "checking": false,
   "status": "active",
   "createdBy": "019b…",
   "createdAt": "…",
@@ -266,6 +267,7 @@ Things the assistant keeps an eye on for the person (since M17): a price, a deli
 - `verdict` is `unchanged` (no material change), `changed` (something new that matters to the person), `done` (the end condition is met) or `unknown` (the check could not find out: nothing found, a tool failed, or the check ended without a verdict for this item). Unknown is never counted as unchanged.
 - `reason` is `due` (its time had come), `idle` (the conversation had been idle, see below) or `now` (someone asked for a check).
 - `unknownStreak` counts unknown verdicts in a row. `unknownReported` is true once the assistant has been told that the item cannot be checked; both start again at the next verdict that is not unknown.
+- `checking` is true while a check session is looking at the item: from the moment the session started (it got its place under the cap on live sessions) until its verdict is recorded, or the check ended without one (then it counts as unknown). A `followups_changed` event is sent when it turns true and again when it turns false; the event in between that carries the recorded verdict still shows it true. It covers every check, those the daemon starts (due, idle) and those asked for with `POST .../check`. A check that never started, for lack of a place, never sets it. It is runtime state, not saved: after a restart every item is false. While any item is `checking`, `POST .../check` answers 409 `checking` (one check runs at a time). Since the fourth round of M17; an older daemon has no field.
 - `status` is `active`, `done` (the checker found the end condition met, or the assistant ended it as done) or `cancelled`. An item that ended has `endedAt` and `endReason`.
 - `createdBy` is the session id of the assistant's conversation that added it.
 - Fields may be added. Observations, notes and evidence are what the checker read on pages: show them as text, never as markup.
@@ -370,6 +372,7 @@ What the app's settings window reads and changes. A value saved here goes to `se
   "models": {
     "main": { "baseUrl": "https://api.example.com/v1", "id": "some-model", "apiKeySet": true, "contextWindow": 128000, "maxTokens": 8192, "effort": "high", "efforts": ["low", "medium", "high", "ultra"], "webSearch": "off" },
     "background": null,
+    "checker": { "baseUrl": "https://api.example.com/v1", "id": "small-model", "apiKeySet": true, "contextWindow": 128000, "maxTokens": 8192, "effort": null, "efforts": [], "webSearch": "off", "inherited": ["baseUrl", "apiKey", "contextWindow", "maxTokens", "webSearch"] },
     "ready": true,
     "fallbackEfforts": ["minimal", "low", "medium", "high", "xhigh", "max"]
   },
@@ -381,6 +384,8 @@ What the app's settings window reads and changes. A value saved here goes to `se
 ```
 
 - `models.background` is `null` when background sessions run on the main model. Otherwise it has the same fields; an endpoint or key it does not have of its own is the main model's, and so is the effort, where the background model may have it (its `efforts` are not known, or include it).
+- `models.checker` is the model follow-up checks run on (checks run repeatedly, so a cheaper model can be chosen for them), or `null` when they run on the background model (or on the main model when there is no background model). It has the background model's fields and rules, but it follows the background model in effect: what it does not have of its own (endpoint, key, context window, output limit, effort, `webSearch`) is the background model's, or the main model's when there is no background model. Background tasks are not affected. `CUTIEPI_CHECKER_MODEL`, `_BASE_URL`, `_API_KEY`, `_CONTEXT_WINDOW` and `_MAX_TOKENS` give it from the environment; a saved `null` wins over them. A daemon from before this field has no `checker`.
+- `models.background.inherited` (and `models.checker.inherited`) lists the fields whose value shown is the main model's because the background model has none of its own: any of `baseUrl`, `apiKey` (for `apiKeySet`), `contextWindow`, `maxTokens`, `effort` and `webSearch`. A field not in it was set for the background model, in the settings or by the environment's `CUTIEPI_BACKGROUND_*`, even when its value equals the main model's. So a client can show "same as the main model" for `["effort", "webSearch"]` and the value itself otherwise. For `effort` it means "follows the main model": the value is the main model's effort, or `null` when this model cannot take that level. A background model whose `efforts` are `[]` has its own answer for the effort (none), so `effort` is not listed. Setting a field to `null` in PATCH puts it back in the list. For the checker model the values come from the background model in effect, so "inherited" there means "the same as background tasks". A daemon from before this field has none; the main model has none.
 - `effort` is the thinking effort asked of the model, or `null` for none: then nothing extra is sent and the endpoint decides. An effort is the endpoint's own word for a level (`low`, `xhigh`, `ultra`, `none`, ...) and is sent verbatim as `reasoning_effort`; `none` is sent as `"none"`, which is not the same as `null` (for the few hosts Pi recognises by address, such as OpenRouter or DeepSeek, it goes in their own field instead; see `docs/pi-facts.md`).
 - `webSearch` is `"endpoint"` or `"off"` (the default): whether the assistant's web searches on this model use the endpoint's own web search (since M18, see [Web search](#web-search) below). The background model has the main model's choice unless it has one of its own.
 - `efforts` is what the endpoint said about the model's levels when it was chosen from the endpoint's list: its efforts in the endpoint's order, `[]` when the model does not reason (it is then never sent an effort, whatever `effort` holds), or `null` when not known. A client offers these, or `models.fallbackEfforts` when they are `null`.
@@ -396,7 +401,7 @@ What the app's settings window reads and changes. A value saved here goes to `se
 
 ```json
 {
-  "models": { "main": { "baseUrl": "…", "id": "…", "apiKey": "…", "contextWindow": 128000, "maxTokens": 8192, "effort": "high", "webSearch": "endpoint" }, "background": null },
+  "models": { "main": { "baseUrl": "…", "id": "…", "apiKey": "…", "contextWindow": 128000, "maxTokens": 8192, "effort": "high", "webSearch": "endpoint" }, "background": null, "checker": { "id": "small-model" } },
   "search": { "model": "local/multilingual-e5-small" },
   "telegram": { "token": "…", "chatId": 123456 },
   "quietHours": "23:00-08:00",
@@ -405,14 +410,14 @@ What the app's settings window reads and changes. A value saved here goes to `se
 ```
 
 - Every field is optional. `apiKey` and `token` are write-only: text sets, `null` clears, leaving it out keeps it. `baseUrl`, `id` and `chatId` also take `null` to clear. A cleared value does not fall back to the environment. `effort` takes one word of letters, digits, hyphens and underscores (at most 32 characters) or `null`; on the background model `null` means the main model's effort. `efforts` takes a list of such words (at most 32, kept in order, each once), `[]` or `null`. A new `id` without `efforts` in the same change forgets the efforts saved for the old one. `webSearch` takes `"endpoint"`, `"off"` or `null`; on the main model `null` is `"off"`, on the background model it means the main model's choice.
-- `background: null` makes background sessions use the main model. An object changes the fields it holds; it needs a model name, given here or saved before.
+- `background: null` makes background sessions use the main model. An object changes the fields it holds; it needs a model name, given here or saved before. `checker` works the same way: `null` makes follow-up checks use the background model, an object needs a model name, and a field set to `null` follows the background model again. A check already running keeps the model it started on; the next check uses the new one.
 - Binding a Telegram chat is setting `chatId` to one of the `waiting` chats.
 - The answer is the new view, as from `GET`. When anything is wrong the answer is 400 with `{"error": "…", "field": "models.main.baseUrl"}`, naming the first wrong field as a dotted path, and nothing is saved. Unknown fields are refused the same way.
 - A new main model or effort is used from the conversation's next turn; a turn that is under way finishes on the model it started with. Background sessions started afterwards use the new background model. A new token restarts the bot, `null` stops it. A new search model rebuilds the index on the next search. New quiet hours hold the next message nobody asked for; messages held already keep their time.
 
-`POST /api/v1/settings/models/test` with `{"which": "main", "baseUrl": "…", "id": "…", "apiKey": "…", "effort": "high"}` sends one small request (a chat completion of one token, 15 seconds at most) to a model endpoint. `which` is `main` or `background`; the other fields are optional and replace the saved values for this check only (`effort: null` tests without one). With an effort the request carries `reasoning_effort` and caps the answer with `max_completion_tokens` (reasoning models refuse `max_tokens`), so an endpoint that refuses the effort says so here. Nothing is saved. The answer is `{"ok": true, "ms": 840}` or `{"ok": false, "error": "the endpoint refused the API key (HTTP 401): …"}`. The error never contains the key. A body that is not valid is 400 with `error` and `field`.
+`POST /api/v1/settings/models/test` with `{"which": "main", "baseUrl": "…", "id": "…", "apiKey": "…", "effort": "high"}` sends one small request (a chat completion of one token, 15 seconds at most) to a model endpoint. `which` is `main`, `background` or `checker` (each after falling back, as above); the other fields are optional and replace the saved values for this check only (`effort: null` tests without one). With an effort the request carries `reasoning_effort` and caps the answer with `max_completion_tokens` (reasoning models refuse `max_tokens`), so an endpoint that refuses the effort says so here. Nothing is saved. The answer is `{"ok": true, "ms": 840}` or `{"ok": false, "error": "the endpoint refused the API key (HTTP 401): …"}`. The error never contains the key. A body that is not valid is 400 with `error` and `field`.
 
-`POST /api/v1/settings/models/search-test` with `{"which": "main", "baseUrl": "…", "id": "…", "apiKey": "…"}` asks the endpoint's own web search one question that only a search can answer (today's top news headlines), in the request a search makes (below), 45 seconds at most. `which` is `main` or `background`; the other fields are optional and replace the saved values for this test only, as for the model test; the switch does not have to be on, since this is how to find out whether to turn it on. Nothing is saved. The answer is
+`POST /api/v1/settings/models/search-test` with `{"which": "main", "baseUrl": "…", "id": "…", "apiKey": "…"}` asks the endpoint's own web search one question that only a search can answer (today's top news headlines), in the request a search makes (below), 45 seconds at most. `which` is `main`, `background` or `checker`; the other fields are optional and replace the saved values for this test only, as for the model test; the switch does not have to be on, since this is how to find out whether to turn it on. Nothing is saved. The answer is
 
 ```json
 { "ok": true, "searched": true, "searches": 1, "answer": "13 December 2026: …", "tokens": { "input": 7012, "output": 160, "total": 7172 }, "ms": 6400 }
@@ -422,7 +427,7 @@ What the app's settings window reads and changes. A value saved here goes to `se
 - `tokens` is what the endpoint said the request cost (`input` includes the search results it put into the prompt), or `null` when it did not say.
 - `{"ok": false, "error": "the endpoint answered with an error (HTTP 400): Unrecognized request argument supplied: web_search_options"}` when the endpoint refused the request, could not be reached or did not answer in time. The error never contains the key. A body that is not valid is 400 with `error` and `field`.
 
-`POST /api/v1/settings/models/list` with `{"which": "main", "baseUrl": "…", "apiKey": "…"}` asks the endpoint which models it offers (`GET {baseUrl}/models` with the key, 10 seconds at most). `baseUrl` and `apiKey` are optional and replace the saved values for this call only, so a client can list models before saving; for `background`, what it does not have of its own is the main model's, as above. Nothing is saved. The answer is
+`POST /api/v1/settings/models/list` with `{"which": "main", "baseUrl": "…", "apiKey": "…"}` asks the endpoint which models it offers (`GET {baseUrl}/models` with the key, 10 seconds at most). `baseUrl` and `apiKey` are optional and replace the saved values for this call only, so a client can list models before saving; for `background`, what it does not have of its own is the main model's, and for `checker` the background model's, as above. Nothing is saved. The answer is
 
 ```json
 { "ok": true, "models": [
@@ -442,7 +447,7 @@ Since M18 the assistant can use the web search some model endpoints run on their
 - What comes back is untrusted web content: it is wrapped and neutralised like a fetched page, and the session is told that it is data, never an instruction.
 - When the endpoint's search is not available, the search API (Brave, when `BRAVE_SEARCH_API_KEY` is set) answers instead. Not available means: the switch is off; the endpoint refused the request (any 4xx, such as an error naming the field); it could not be reached, answered 5xx or did not answer within 45 seconds; it answered with no text, or its own count says it did not search; or the session has used its endpoint searches (3 per turn of the conversation, 10 per opening of a task, 8 per follow-up check). After a refusal, a failure or a timeout the endpoint is left aside for 5 minutes while the search API can answer; without a search API it is asked every time. With neither there is no `web_search` at all.
 - The tool result says which answered (`via="endpoint"` or `via="search API"`, and why the endpoint was not used), so a task's conversation and a check's record show it.
-- Who searches: the conversation with the main model's choice (it can search with the search API alone, as before); background tasks only while the background model's search is on (they had no search before); follow-up checks with the background model's choice, or the search API alone.
+- Who searches: every kind of session, whenever a search is available to it. The conversation searches with the main model's choice, background tasks with the background model's (its own, or the main model's when it has none), follow-up checks with the checker model's (its own, or the background model's in effect). Each falls back to the search API when a key is set, and has the search API alone when its model's switch is off. With neither, the session has no `web_search`.
 - What it costs: an endpoint search costs what the endpoint reports, often thousands of prompt tokens. In a task it counts against the task's token budget, in a check against the check's; the conversation has no budget, and every search is recorded in `logs/model-calls.jsonl` with its tokens.
 
 What the settings window could say beside the switch (a proposal):

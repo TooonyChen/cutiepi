@@ -271,9 +271,29 @@ test("a task whose searches take it past its token budget is stopped by the runt
 	expect(searchRequests()).toHaveLength(1);
 });
 
-test("with the switch off a background task has no web_search, also with a search API key, as before", async () => {
+test("with the switch off and a search API key a background task gets web_search on the search API, described without web_fetch", async () => {
+	llm.setWebSearch("searches");
 	delegateAndSearch();
-	await start({ web: { fetchMaxChars: 20_000, braveApiKey: "brave-key" } });
+	const seen: string[] = [];
+	await start({ web: { fetchMaxChars: 20_000, braveApiKey: "brave-key" } }, { web: { fetch: braveFetch(seen) } });
+	const client = await connect(running().port, channelToken(dataDir));
+	await client.say("What is new in Bun?");
+	await waitFor(() => running().ledger.get("t1")?.status === "done", "the task to finish");
+	const first = workerRequests()[0] as RecordedRequest;
+	expect(toolNamesOf(first)).toContain("web_search");
+	expect(toolNamesOf(first)).not.toContain("web_fetch");
+	const tool = ((first.body.tools ?? []) as Array<{ function: { name: string; description: string } }>).find((entry) => entry.function.name === "web_search");
+	expect(tool?.function.description).toBe("Search the web and return the top results, each with its title, URL and a snippet.");
+	expect(systemPromptOf(first)).toContain(WEB_SEARCH_NOTE);
+	// The search API answered; the endpoint was never asked.
+	expect(searchRequests()).toHaveLength(0);
+	expect(seen.filter((url) => url.startsWith(BRAVE_SEARCH_URL))).toHaveLength(1);
+	expect(toolTexts(workerRequests().at(-1) as RecordedRequest)[0]).toStartWith('<web_content source="search" via="search API" query="bun news">');
+});
+
+test("with neither the endpoint's search nor a search API key a background task has no web_search and no note about it", async () => {
+	delegateAndSearch();
+	await start();
 	const client = await connect(running().port, channelToken(dataDir));
 	await client.say("What is new in Bun?");
 	await waitFor(() => workerRequests().length > 0, "the task's first request");

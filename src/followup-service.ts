@@ -8,7 +8,7 @@ import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { type Bus, renderFollowupCheck } from "./bus.ts";
 import { checkerSessionSpec, VerdictCollector } from "./followup-checker.ts";
 import { type CheckRun, type FollowupLimits, FollowupRunner } from "./followup-runner.ts";
-import { followupsFile, FollowupStore } from "./followups.ts";
+import { type Followup, followupsFile, FollowupStore, type FollowupView, followupView } from "./followups.ts";
 import { traceRecorder } from "./followup-trace.ts";
 import type { ModelLog } from "./model-log.ts";
 import { createSession, type SessionFactoryDeps } from "./session-factory.ts";
@@ -27,7 +27,7 @@ export interface FollowupServiceDeps {
 	limits: FollowupLimits;
 	supervisor: Supervisor;
 	bus: Bus;
-	/** A model for one check session: the background model. */
+	/** A model for one check session: the checker model (or the background model, or the main model). */
 	sessionDeps: () => Promise<SessionFactoryDeps>;
 	/** The web tools' options, without the browser. */
 	web: Omit<WebToolsOptions, "browserRead" | "search">;
@@ -55,13 +55,15 @@ export interface Followups {
 	runner: FollowupRunner;
 	/** How long a second message about this item counts as a duplicate in the outbox: half its interval. */
 	duplicateWindowMs(id: string): number;
+	/** An item as a client sees it, with whether a check is looking at it now. */
+	view(item: Followup): FollowupView;
 }
 
 export function startFollowups(deps: FollowupServiceDeps): Followups {
 	const now = deps.now ?? (() => new Date());
 	const store = new FollowupStore(followupsFile(deps.dataDir), deps.log);
 
-	async function runCheck(items: Parameters<typeof renderFollowupCheck>[0], label: string): Promise<CheckRun> {
+	async function runCheck(items: Parameters<typeof renderFollowupCheck>[0], label: string, started: () => void): Promise<CheckRun> {
 		const collector = new VerdictCollector(items.map((item) => item.id));
 		const calls = deps.calls(label);
 		const trace = traceRecorder(deps.redact);
@@ -83,6 +85,8 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 				);
 				calls.attach(session);
 				trace.attach(session);
+				// The session exists and holds its place under the cap: the items are being checked.
+				started();
 				return session;
 			},
 			prompt: renderFollowupCheck(items, localTime(now())),
@@ -122,5 +126,6 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 		store,
 		runner,
 		duplicateWindowMs: (id) => (store.get(id)?.everyMinutes ?? 60) * 30_000,
+		view: (item) => followupView(item, runner.isChecking(item.id)),
 	};
 }

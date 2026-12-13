@@ -491,10 +491,14 @@ function isFollowup(raw: unknown): raw is Followup {
 /** A check as the list shows it: without its trace, which is fetched on its own. */
 export type FollowupCheckView = Omit<FollowupCheck, "trace"> & { hasTrace: boolean };
 
-/** An item as a client sees it: its state and its recent checks, without their traces. Nothing in it is secret. */
-export type FollowupView = Omit<Followup, "history"> & { history: FollowupCheckView[] };
+/**
+ * An item as a client sees it: its state and its recent checks, without their traces, and whether a
+ * check session is looking at it right now (runtime state, never saved). Nothing in it is secret.
+ */
+export type FollowupView = Omit<Followup, "history"> & { history: FollowupCheckView[]; checking: boolean };
 
-export const followupView = (item: Followup): FollowupView => ({
+export const followupView = (item: Followup, checking = false): FollowupView => ({
 	...copy(item),
+	checking,
 	history: item.history.map((check) => ({ ...withoutTrace(copyCheck(check)), hasTrace: check.trace !== undefined })),
 });

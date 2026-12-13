@@ -179,7 +179,18 @@ test("GET shows the settings in effect and no secret; PATCH saves, and secrets n
 	expect(saved.status).toBe(200);
 	expect(saved.body.models).toEqual({
 		main: { baseUrl: `${llm.url}/v1`, id: "fake-chat", apiKeySet: true, contextWindow: 128_000, maxTokens: 2048, effort: null, efforts: null, webSearch: "off" },
-		background: { baseUrl: `${llm.url}/v1`, id: "fake-small", apiKeySet: true, contextWindow: 128_000, maxTokens: 2048, effort: null, efforts: null, webSearch: "off" },
+		background: {
+			baseUrl: `${llm.url}/v1`,
+			id: "fake-small",
+			apiKeySet: true,
+			contextWindow: 128_000,
+			maxTokens: 2048,
+			effort: null,
+			efforts: null,
+			webSearch: "off",
+			inherited: ["baseUrl", "contextWindow", "maxTokens", "effort", "webSearch"],
+		},
+		checker: null,
 		ready: true,
 		fallbackEfforts: ["minimal", "low", "medium", "high", "xhigh", "max"],
 	});
