@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { launchOptions } from "camoufox";
+import { McpClient, McpToolError } from "./mcp-client.ts";
 
 export interface BrowserConfig {
 	/** The Camoufox binary. Without it the build installed by `bunx camoufox fetch` is used. */
@@ -39,10 +40,108 @@ export interface Browser {
 	readonly mcpUrl: string;
 	/** The link the user opens to watch and operate the browser. Undefined without voxl. */
 	viewLink(): string | undefined;
+	/** Opens a page in a tab of its own, returns what it shows as text, and closes the tab. The caller holds the lease. */
+	readPage(url: string, signal?: AbortSignal): Promise<PageText>;
 	stop(): Promise<void>;
 }
 
 export class BrowserError extends Error {}
+
+/** A page as the browser shows it: where it ended up after redirects, its title and its visible text. */
+export interface PageText {
+	url: string;
+	title: string;
+	text: string;
+}
+
+/** The lease holder name of the front session, which borrows the browser for one page at a time. */
+export const FRONT_BROWSER_HOLDER = "front";
+
+/**
+ * Runs in the page. A page that builds itself with scripts is given a few seconds: its
+ * text is taken once it has stopped growing. It must return well within the tool server's
+ * limit for one action (5 seconds; measured: a function that runs longer gets an empty
+ * answer). Only the beginning is returned, since the caller cuts it anyway.
+ */
+const READ_PAGE_FUNCTION = `async () => {
+	let last = -1;
+	for (let i = 0; i < 7; i++) {
+		const size = document.body ? document.body.innerText.length : 0;
+		if (size === last && (size > 200 || i >= 3)) break;
+		last = size;
+		await new Promise((resolve) => setTimeout(resolve, 500));
+	}
+	return { url: location.href, title: document.title, text: (document.body ? document.body.innerText : "").slice(0, 200000) };
+}`;
+
+/** What a browser_evaluate result holds between its "### Result" heading and the next one. */
+export function parseEvaluateResult(result: string): unknown {
+	const body = result.match(/### Result\n([\s\S]*?)(?:\n### |$)/)?.[1];
+	if (body === undefined) throw new BrowserError("the browser returned no result");
+	let value: unknown = JSON.parse(body);
+	// A function that returns a string comes back as a JSON string of it.
+	if (typeof value === "string") {
+		try {
+			value = JSON.parse(value);
+		} catch {
+			// It was a plain string.
+		}
+	}
+	return value;
+}
+
+/** The first line of a tool error that says something, without its heading, colour codes and call log. */
+function toolErrorLine(message: string): string {
+	const lines = message
+		.replace(/\u001b\[[0-9;]*m/g, "")
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line && !line.startsWith("###"));
+	return (lines[0] ?? "unknown error").replace(/^Error:\s*/, "").slice(0, 300);
+}
+
+/**
+ * How the front session reads a page in the browser: it borrows the browser for that one
+ * page and gives it back at once. It never waits long, because a task that holds the
+ * browser keeps it until the task ends, and it never waits for the user.
+ */
+export function frontPageReader(lease: BrowserLease, readPage: (url: string, signal?: AbortSignal) => Promise<PageText>, waitMs: number) {
+	return async (url: string, signal?: AbortSignal): Promise<PageText> => {
+		if (lease.userHasControl()) throw new BrowserError("The user is operating the browser right now. Try again when they have handed it back.");
+		if (!(await lease.acquire(FRONT_BROWSER_HOLDER, waitMs))) {
+			throw new BrowserError(`The browser is in use by task ${lease.holder() ?? "another task"}. Try again when it has finished, or delegate.`);
+		}
+		try {
+			return await readPage(url, signal);
+		} finally {
+			lease.release(FRONT_BROWSER_HOLDER);
+		}
+	};
+}
+
+type CallTool = (name: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<string>;
+
+/**
+ * Reads one page through the browser tool server: a new tab, the page, its text, and the
+ * tab closed again, so the tab that was current before is current after. Every client of
+ * the tool server shares the current tab, so the caller must hold the browser lease.
+ */
+export async function readPageWith(call: CallTool, url: string, signal?: AbortSignal): Promise<PageText> {
+	await call("browser_tabs", { action: "new" }, signal);
+	try {
+		try {
+			await call("browser_navigate", { url }, signal);
+		} catch (error) {
+			if (!(error instanceof McpToolError)) throw error;
+			throw new BrowserError(`The browser could not open the page: ${toolErrorLine(error.message)}`);
+		}
+		const value = parseEvaluateResult(await call("browser_evaluate", { function: READ_PAGE_FUNCTION }, signal)) as Partial<PageText> | null;
+		return { url: String(value?.url ?? url), title: String(value?.title ?? ""), text: String(value?.text ?? "") };
+	} finally {
+		// Without the signal: the tab is closed also when the read was given up.
+		await call("browser_tabs", { action: "close" }).catch(() => {});
+	}
+}
 
 /** Added to the instructions of a background session that has the browser tools. */
 export const BROWSER_NOTE = `You have a real web browser: the tools whose names start with mcp__browser__. Use it for pages that need JavaScript or a login, or that refuse a plain HTTP request. It keeps its cookies and logins from one task to the next.
@@ -54,7 +153,9 @@ export const BROWSER_NOTE = `You have a real web browser: the tools whose names 
 /** Added to the front session's instructions when the browser is on. */
 export const FRONT_BROWSER_NOTE = `# The browser
 
-Background sessions can use a real web browser that keeps the user's logins. Delegate anything that needs a page opened in it: a login, a page that refuses a plain fetch, or anything to click or fill in.
+Background sessions can use a real web browser that keeps the user's logins. Your web_fetch can read one page in that browser too: it does so by itself when a plain request gets nothing, and at once with browser set to true. Use that to read a single page, such as a post on X. Delegate anything that needs the page operated: a login, something to click or fill in, or many pages.
+
+The browser is shared. When a background session or the user is using it, web_fetch says so: tell the user, try again later, or delegate.
 
 The user can watch that browser and operate it themselves in a live view. When a background session asks for something only the user can do there (log in, solve a captcha), this is theirs to do: tell them what is needed and that the command /browser gives them the link to the live view. When they say it is done, call reply. Never ask the user to send you a password.`;
 
@@ -299,7 +400,9 @@ export async function startBrowser(config: BrowserConfig, paths: BrowserPaths, l
 		}
 
 		log(`browser: ready on display :${config.display}${link ? `, live view on port ${config.viewPort}` : ""}`);
-		return { mcpUrl, viewLink: () => link, stop };
+		const client = new McpClient(mcpUrl);
+		const readPage = (url: string, signal?: AbortSignal) => readPageWith((name, args, s) => client.callTool(name, args, s), url, signal);
+		return { mcpUrl, viewLink: () => link, readPage, stop };
 	} catch (error) {
 		await stop();
 		throw error;

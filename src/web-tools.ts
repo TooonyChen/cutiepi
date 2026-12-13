@@ -8,7 +8,7 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { FRONT_WRAPPER_TAGS, neutraliseTags } from "./bus.ts";
-import { BlockedUrlError, type GuardOptions, guardedFetch } from "./web-guard.ts";
+import { BlockedUrlError, checkUrl, type GuardOptions, guardedFetch } from "./web-guard.ts";
 import { capText, decodeEntities, htmlToText } from "./web-text.ts";
 
 export const WEB_TAG = "web_content";
@@ -17,6 +17,8 @@ export const DEFAULT_FETCH_MAX_CHARS = 20_000;
 const DEFAULT_TIMEOUT_MS = 15_000;
 /** Bytes read from a response body. Enough for any article; the rest is not read. */
 const DEFAULT_MAX_BYTES = 2_000_000;
+/** How long the real browser gets to open a page and show its text. */
+const BROWSER_READ_TIMEOUT_MS = 45_000;
 const SEARCH_DEFAULT_COUNT = 5;
 const SEARCH_MAX_COUNT = 10;
 const USER_AGENT = "Mozilla/5.0 (compatible; cutiepi)";
@@ -30,6 +32,31 @@ export interface WebToolsOptions extends GuardOptions {
 	maxBytes?: number;
 	/** Defaults to the global fetch. */
 	fetch?: typeof fetch;
+	/**
+	 * Reads a page in the real browser, with the user's logins. Present when the browser is on.
+	 * Throws with a short reason when the browser cannot be had right now.
+	 */
+	browserRead?: ((url: string, signal?: AbortSignal) => Promise<{ url: string; title: string; text: string }>) | undefined;
+}
+
+/** Sites that show nothing to a plain request. They are opened in the browser at once when there is one. */
+export const BROWSER_FIRST_HOSTS = ["x.com", "twitter.com"];
+
+const browserFirst = (url: string) => {
+	try {
+		const host = new URL(url).hostname.toLowerCase();
+		return BROWSER_FIRST_HOSTS.some((name) => host === name || host.endsWith(`.${name}`));
+	} catch {
+		return false;
+	}
+};
+
+/** Whether a plain fetch got so little that the page is worth opening in the browser. */
+export function plainFetchFellShort(page: { status: number; html: boolean; text: string }): boolean {
+	if ([401, 403, 429, 503].includes(page.status)) return true;
+	if (!page.html) return false;
+	if (page.text.length < 300) return true;
+	return page.text.length < 3000 && /enable javascript|javascript is (not available|disabled|required)|requires javascript/i.test(page.text);
 }
 
 export const WEB_FETCH_TOOL = "web_fetch";
@@ -106,8 +133,66 @@ function timeoutSignal(timeoutMs: number, signal: AbortSignal | undefined): Abor
 	return signal ? AbortSignal.any([timeout, signal]) : timeout;
 }
 
-/** One page as the text web_fetch returns, already wrapped. Throws with a short reason when it cannot. */
-export async function fetchPageText(url: string, options: WebToolsOptions = {}, signal?: AbortSignal): Promise<string> {
+/** The address holds something that is not text. */
+class NotTextError extends Error {}
+
+/** What a plain fetch of one page got, before it is wrapped. */
+interface PlainPage {
+	wrapped: string;
+	status: number;
+	html: boolean;
+	text: string;
+}
+
+/**
+ * One page as the text web_fetch returns, already wrapped. A plain request is tried first.
+ * When that gets too little, or `browser` asks for it, and the real browser is on, the page
+ * is read there. Throws with a short reason when the page cannot be read.
+ */
+export async function fetchPageText(url: string, options: WebToolsOptions = {}, signal?: AbortSignal, choice: { browser?: boolean } = {}): Promise<string> {
+	const read = options.browserRead;
+	if (choice.browser && !read) throw new Error("The browser is not turned on, so the page can only be fetched plainly. Call web_fetch without browser.");
+	if (read && (choice.browser || browserFirst(url))) return browserPageText(url, read, options, signal);
+	let plain: PlainPage;
+	try {
+		plain = await plainPageText(url, options, signal);
+	} catch (error) {
+		// A refused address stays refused, and a file that is not text is none in the browser either.
+		// Anything else may be a site that turns plain requests away.
+		if (!read || error instanceof BlockedUrlError || error instanceof NotTextError) throw error;
+		return browserPageText(url, read, options, signal);
+	}
+	if (!read || !plainFetchFellShort(plain)) return plain.wrapped;
+	try {
+		return await browserPageText(url, read, options, signal);
+	} catch (error) {
+		if (error instanceof BlockedUrlError) throw error;
+		// What the plain request got is better than nothing, with the reason the browser did not help.
+		return `${plain.wrapped}\n\nThe page was not opened in the browser: ${error instanceof Error ? error.message : String(error)}`;
+	}
+}
+
+/** The page as the real browser shows it, already wrapped. The address is checked before and after. */
+async function browserPageText(url: string, read: NonNullable<WebToolsOptions["browserRead"]>, options: WebToolsOptions, signal?: AbortSignal): Promise<string> {
+	await checkUrl(url, options);
+	let page: { url: string; title: string; text: string };
+	try {
+		page = await read(url, timeoutSignal(BROWSER_READ_TIMEOUT_MS, signal));
+	} catch (error) {
+		if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+			throw new Error(`The browser did not show ${url} within ${Math.round(BROWSER_READ_TIMEOUT_MS / 1000)} seconds.`);
+		}
+		throw error;
+	}
+	// The browser follows redirects itself. A page that ended on a local or private address is not handed on.
+	const final = (await checkUrl(page.url, options)).url;
+	const capped = capText(page.text.trim(), options.maxChars ?? DEFAULT_FETCH_MAX_CHARS);
+	const body = [page.title ? `Title: ${page.title}` : "", capped.text || "(the page has no text)"].filter(Boolean).join("\n\n");
+	const redirected = final.href !== new URL(url).href;
+	return wrapWebContent({ url: final.href, via: "browser", ...(redirected ? { requested: url } : {}) }, body);
+}
+
+async function plainPageText(url: string, options: WebToolsOptions, signal?: AbortSignal): Promise<PlainPage> {
 	const maxChars = options.maxChars ?? DEFAULT_FETCH_MAX_CHARS;
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	let response: Response;
@@ -128,7 +213,7 @@ export async function fetchPageText(url: string, options: WebToolsOptions = {}, 
 	const contentType = response.headers.get("content-type") ?? "";
 	if (contentType && !isTextContentType(contentType)) {
 		await response.body?.cancel().catch(() => {});
-		throw new Error(`${finalUrl.href} is ${contentType.split(";")[0]}, not text, so it was not read. Delegate if its content is needed.`);
+		throw new NotTextError(`${finalUrl.href} is ${contentType.split(";")[0]}, not text, so it was not read. Delegate if its content is needed.`);
 	}
 	let read: { bytes: Uint8Array; cut: boolean };
 	try {
@@ -136,9 +221,10 @@ export async function fetchPageText(url: string, options: WebToolsOptions = {}, 
 	} catch (error) {
 		throw new Error(`Reading ${finalUrl.href} failed: ${error instanceof Error ? error.message : String(error)}`);
 	}
-	if (!contentType && read.bytes.subarray(0, 1024).includes(0)) throw new Error(`${finalUrl.href} is not text, so it was not read.`);
+	if (!contentType && read.bytes.subarray(0, 1024).includes(0)) throw new NotTextError(`${finalUrl.href} is not text, so it was not read.`);
 	const raw = decode(read.bytes, contentType);
-	const page = isHtml(contentType, raw) ? htmlToText(raw, finalUrl.href) : { text: raw.trim() };
+	const html = isHtml(contentType, raw);
+	const page = html ? htmlToText(raw, finalUrl.href) : { text: raw.trim() };
 	const capped = capText(page.text, maxChars);
 	const notes = [
 		response.ok ? "" : `The server answered ${response.status} ${response.statusText}.`,
@@ -146,7 +232,7 @@ export async function fetchPageText(url: string, options: WebToolsOptions = {}, 
 	].filter(Boolean);
 	const body = [page.title ? `Title: ${page.title}` : "", ...notes, capped.text || "(the page has no text)"].filter(Boolean).join("\n\n");
 	const redirected = finalUrl.href !== new URL(url).href;
-	return wrapWebContent({ url: finalUrl.href, ...(redirected ? { requested: url } : {}) }, body);
+	return { wrapped: wrapWebContent({ url: finalUrl.href, ...(redirected ? { requested: url } : {}) }, body), status: response.status, html, text: page.text };
 }
 
 interface BraveResult {
@@ -203,11 +289,17 @@ export function createWebTools(options: WebToolsOptions = {}): ExtensionFactory 
 		pi.registerTool({
 			name: WEB_FETCH_TOOL,
 			label: "Fetch a web page",
-			description:
-				"GET one public http or https page and return its readable text, cut to a size. For a quick look at a page whose answer goes straight into your reply. It cannot log in, run scripts or click: delegate pages that need that. Local and private addresses are refused.",
-			parameters: Type.Object({ url: Type.String({ description: "The full URL, starting with http:// or https://." }) }),
+			description: options.browserRead
+				? "Read one public http or https page and return its readable text, cut to a size. For a quick look at a page whose answer goes straight into your reply. A plain request is tried first; a page that refuses it or needs scripts is opened in the real browser, which has the user's logins. Set browser to true to open it there at once. It only reads: it cannot click, type or log in, so delegate pages that need that. Local and private addresses are refused."
+				: "GET one public http or https page and return its readable text, cut to a size. For a quick look at a page whose answer goes straight into your reply. It cannot log in, run scripts or click: delegate pages that need that. Local and private addresses are refused.",
+			parameters: Type.Object({
+				url: Type.String({ description: "The full URL, starting with http:// or https://." }),
+				...(options.browserRead
+					? { browser: Type.Optional(Type.Boolean({ description: "True opens the page in the real browser without trying a plain request first. Use it for a page that needs a login or shows nothing without scripts." })) }
+					: {}),
+			}),
 			async execute(_toolCallId, params, signal) {
-				return text(await fetchPageText(params.url, options, signal));
+				return text(await fetchPageText(params.url, options, signal, { browser: (params as { browser?: boolean }).browser === true }));
 			},
 		});
 

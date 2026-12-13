@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { type AgentSession, createMcpExtension, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { API_VERSION, createApi, type NewSessionRefusal } from "./api.ts";
 import { createAppFiles, openAppDir } from "./app-files.ts";
-import { BROWSER_NOTE, type Browser, BrowserLease, FRONT_BROWSER_NOTE, liveViewOrigin, startBrowser } from "./browser.ts";
+import { BROWSER_NOTE, type Browser, BrowserLease, FRONT_BROWSER_HOLDER, FRONT_BROWSER_NOTE, frontPageReader, liveViewOrigin, startBrowser } from "./browser.ts";
 import { Bus, renderTaskTalkRecord, type TaskTalkRecord } from "./bus.ts";
 import {
 	type BrowserView,
@@ -185,6 +185,9 @@ function taskDetail(task: Task): TaskDetail {
 
 const messageView = (entry: TimelineEntry): MessageView => ({ id: entry.id, at: entry.at, role: entry.role, text: entry.text });
 
+/** How long the front session waits for the browser when a task is using it. */
+const FRONT_BROWSER_WAIT_MS = 3000;
+
 /** What tests and the evals replace. Nothing in normal use. */
 export interface DaemonOptions {
 	/** How the front session's web tools resolve, connect and fetch: a test reaches a local server, an eval serves scripted pages. */
@@ -247,15 +250,22 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const browserLease = new BrowserLease();
 	const browserWaitMs = config.browser?.waitMs ?? 0;
 	const browserView = (withLink: boolean): BrowserView => {
-		const task = browserLease.holder();
+		// The front session holds the browser for one page at a time. That is the assistant, but no task.
+		const holder = browserLease.holder();
+		const task = holder === FRONT_BROWSER_HOLDER ? undefined : holder;
 		const viewLink = withLink ? browser?.viewLink() : undefined;
 		return {
 			enabled: browser !== undefined,
 			...(viewLink ? { viewLink } : {}),
-			control: browserLease.userHasControl() ? "user" : task ? "assistant" : "nobody",
+			control: browserLease.userHasControl() ? "user" : holder ? "assistant" : "nobody",
 			...(task ? { task } : {}),
 		};
 	};
+	/**
+	 * The front session reads one page in the browser. It borrows the browser for that page
+	 * only and never waits long: a task that holds it keeps it until the task ends.
+	 */
+	const frontBrowserRead: WebToolsOptions["browserRead"] = browser ? frontPageReader(browserLease, browser.readPage, FRONT_BROWSER_WAIT_MS) : undefined;
 	/** The user operates the browser themselves. Browser calls of tasks wait until it is handed back. */
 	const takeOverBrowser = (): boolean =>
 		browserLease.takeOver(config.browser?.takeoverMaxMs ?? 0, () => {
@@ -419,7 +429,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				peer.extension,
 				createMemoryTools({ notes, index, sessionsDir: paths.sessionsDir, seededFromSession: latest?.session, log }),
 				createTriggerTools(() => triggers),
-				createWebTools({ ...(config.web ? { maxChars: config.web.fetchMaxChars, braveApiKey: config.web.braveApiKey } : {}), ...options.web }),
+				createWebTools({
+					...(config.web ? { maxChars: config.web.fetchMaxChars, braveApiKey: config.web.braveApiKey } : {}),
+					...(frontBrowserRead ? { browserRead: frontBrowserRead } : {}),
+					...options.web,
+				}),
 				calls.extension,
 				noticeExtension,
 				...requestLog("front"),
