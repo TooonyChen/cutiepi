@@ -99,6 +99,17 @@ export interface CaseContext<Name extends string = string> {
 	/** Sends a user message, waits until the assistant has come to rest, and returns what it said meanwhile. */
 	say(text: string): Promise<string[]>;
 	/**
+	 * Starts a task on the front session's behalf, as if it had delegated this brief, so that how the
+	 * work is split is the task's decision and not the front session's. With `wait` (the default) it
+	 * waits until the assistant has come to rest and returns what it said meanwhile; without, it
+	 * returns at once with nothing said.
+	 */
+	delegate(brief: string, options?: { wait?: boolean }): Promise<{ taskId: string; said: string[] }>;
+	/** The person writes to a task directly, as from its view in the app; waits until the assistant has come to rest. */
+	tellTask(taskId: string, text: string): Promise<string[]>;
+	/** Waits until `check` holds, for at most `timeoutMs` (30 seconds by default). */
+	until(check: () => boolean, what: string, timeoutMs?: number): Promise<void>;
+	/**
 	 * Fires a trigger with this brief, waits, and returns what the assistant said meanwhile. With
 	 * `untilEnd: false` it waits for the assistant to come to rest, not for the task to end (a task
 	 * that waits on a question).
@@ -383,6 +394,23 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 				await settle();
 				return said.slice(from);
 			},
+			async delegate(brief, options = {}) {
+				const from = said.length;
+				trace.push(`the assistant delegates (started by the case): ${brief}`);
+				const { taskId } = await running.supervisor.delegate(running.frontSessionId, brief);
+				if (options.wait === false) return { taskId, said: [] };
+				await settle();
+				return { taskId, said: said.slice(from) };
+			},
+			async tellTask(taskId, text) {
+				const from = said.length;
+				trace.push(`user to task ${taskId}: ${text}`);
+				ws.send(JSON.stringify({ type: "task_message", taskId, text } satisfies ClientMessage));
+				await until(() => running.ledger.get(taskId)?.status === "running", `task ${taskId} to take the message`, 30_000);
+				await settle();
+				return said.slice(from);
+			},
+			until: (check, what, timeoutMs = 30_000) => until(check, what, timeoutMs),
 			async fire(trigger, fireOptions) {
 				const from = said.length;
 				// The schedule is only there because a trigger needs one. The case fires it by hand.

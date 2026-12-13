@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import { type Bus, type Endpoint, renderAnswer } from "./bus.ts";
+import { type Bus, carriesPersonWords, type Endpoint, renderAnswer } from "./bus.ts";
 import type { Ledger, Task } from "./ledger.ts";
 import type { PeerOps, SendPeerMessage } from "./peer-tools.ts";
 import {
@@ -21,6 +21,11 @@ import {
 } from "./task-talk.ts";
 import {
 	DELEGATE_WITHOUT_TASK,
+	notYourSubtask,
+	STOP_REASON_CHARS,
+	STOP_WITHOUT_SUBTASKS,
+	stopNeedsPerson,
+	stoppedByParent,
 	stoppedWithParent,
 	subtaskCapRefusal,
 	subtaskDepthRefusal,
@@ -71,6 +76,15 @@ interface Worker {
 	unreadMessages: number;
 	/** Results of the task's subtasks delivered to the session and not read by it yet. */
 	unreadResults: number;
+	/** True until the task prompt of a new task has entered the session: that first user message is the brief, not the person. */
+	awaitingPrompt: boolean;
+	/**
+	 * Whether the session's latest input is the person's own words, which the runtime carried: a
+	 * direct message from the person, a requester's message with the runtime's <person_message>,
+	 * or an answer to its question that holds the person's words. Any other input after it (a
+	 * peer message, a runtime notice) clears it. The rule of the front session's turn (M15).
+	 */
+	personWords: boolean;
 	/**
 	 * Tokens the task and its subtasks had spent before this opening, and the task alone. The
 	 * budget applies to each opening, and a subtask's spending counts against its parent's.
@@ -348,11 +362,14 @@ export class Supervisor implements PeerOps {
 			disposed: false,
 			unreadMessages: 0,
 			unreadResults: 0,
+			awaitingPrompt: !this.deps.ledger.get(taskId)?.events?.some((event) => event.kind === "reopened"),
+			personWords: false,
 			spentBefore,
 			retired,
 			markRetired,
 		};
 		worker.unsubscribe = peer.session.subscribe((event) => {
+			if (event.type === "message_end") this.notePersonWords(worker, event.message);
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				this.recordSpend(worker, event.message.usage);
 			} else if (event.type === "message_start" && event.message.role === "custom" && event.message.customType === "peer.message") {
@@ -366,6 +383,27 @@ export class Supervisor implements PeerOps {
 		});
 		this.workers.set(taskId, worker);
 		return worker;
+	}
+
+	/** Keeps track of whether a session's latest input is the person's own words. See `Worker.personWords`. */
+	private notePersonWords(worker: Worker, message: Extract<AgentSessionEvent, { type: "message_end" }>["message"]): void {
+		const text = (content: unknown) =>
+			typeof content === "string"
+				? content
+				: Array.isArray(content)
+					? content.map((block: { type?: string; text?: string }) => (block.type === "text" ? (block.text ?? "") : "")).join("\n")
+					: "";
+		if (message.role === "user") {
+			// The first user message of a new task is its prompt, written by the runtime from the brief.
+			if (worker.awaitingPrompt) {
+				worker.awaitingPrompt = false;
+				worker.personWords = false;
+			} else worker.personWords = true;
+		} else if (message.role === "custom") {
+			worker.personWords = message.customType === "peer.message" && carriesPersonWords("message", text(message.content));
+		} else if (message.role === "toolResult" && message.toolName === "ask" && !message.isError) {
+			worker.personWords = carriesPersonWords("answer", text(message.content));
+		}
 	}
 
 	/** Whether the task's session is running in this daemon right now. */
@@ -680,6 +718,26 @@ export class Supervisor implements PeerOps {
 		return this.deps.ledger.setProgress(task.id, note) as string;
 	}
 
+	/**
+	 * A parent stops one of its running subtasks, which only the person can decide: the runtime
+	 * carries it out only while the parent's latest input is the person's own words, which the
+	 * runtime carried (see `Worker.personWords`). No agent decides whether another lives; the
+	 * person does, and the parent carries it out. The subtask is cancelled as the person's cancel
+	 * would; its result is recorded for the parent without waking it.
+	 */
+	async stopSubtask(callerId: string, taskId: string, reason: string): Promise<{ taskId: string }> {
+		const own = this.ownTask(callerId);
+		if (!own || own.parent) throw new Error(STOP_WITHOUT_SUBTASKS);
+		const task = this.deps.ledger.get(taskId);
+		if (!task || task.parent !== own.id) throw new Error(notYourSubtask(taskId, own.id));
+		if (task.status !== "running") throw new Error(`Subtask ${taskId} is not running any more, so there is nothing to stop.`);
+		if (!this.workers.get(own.id)?.personWords) throw new Error(stopNeedsPerson(taskId));
+		const line = reason.replace(/\s+/g, " ").trim() || "no reason given";
+		const short = line.length > STOP_REASON_CHARS ? `${line.slice(0, STOP_REASON_CHARS - 3)}...` : line;
+		await this.fail(taskId, stoppedByParent(own.id, short), { stoppedByParent: true });
+		return { taskId };
+	}
+
 	// ---------- supervision ----------
 
 	/** Ends a running task from the outside and stops its session. Returns false if it was not running. */
@@ -706,8 +764,8 @@ export class Supervisor implements PeerOps {
 		return worker && !worker.disposed ? worker.session.sessionManager.getEntryCount() : sessionEntryCount(task.transcript);
 	}
 
-	private async fail(taskId: string, failure: string): Promise<boolean> {
-		const closed = this.close(taskId, { status: "failed", failure });
+	private async fail(taskId: string, failure: string, options: { stoppedByParent?: true } = {}): Promise<boolean> {
+		const closed = this.close(taskId, { status: "failed", failure, ...options }, options.stoppedByParent ? { wake: false } : {});
 		const worker = this.workers.get(taskId);
 		if (worker) await this.retire(worker, true);
 		return closed;
@@ -720,8 +778,8 @@ export class Supervisor implements PeerOps {
 	 */
 	private close(
 		taskId: string,
-		outcome: { status: "done"; summary: string } | { status: "failed"; failure: string; summary?: string },
-		{ notify = true }: { notify?: boolean } = {},
+		outcome: { status: "done"; summary: string } | { status: "failed"; failure: string; summary?: string; stoppedByParent?: true },
+		{ notify = true, wake = true }: { notify?: boolean; wake?: boolean } = {},
 	): boolean {
 		const { ledger, bus } = this.deps;
 		const open = ledger.get(taskId);
@@ -753,21 +811,25 @@ export class Supervisor implements PeerOps {
 		}
 		if (!notify) return true;
 		// A subtask's result wakes its parent's session: new input, so it may be reminded to report once more.
-		const parent = task.parent ? this.workers.get(task.parent) : undefined;
+		// A subtask the parent stopped itself is recorded without a wake: the parent knows, and need not read it before it reports.
+		const parent = task.parent && wake ? this.workers.get(task.parent) : undefined;
 		if (parent) {
 			parent.nudged = false;
 			parent.unreadResults++;
 		}
-		const sent = bus.send({
-			type: "result",
-			taskId,
-			from: task.assignee,
-			to: task.requester,
-			status: outcome.status,
-			summary,
-			resultPath: task.resultPath,
-			...(task.origin && !reopened ? { trigger: task.origin } : {}),
-		});
+		const sent = bus.send(
+			{
+				type: "result",
+				taskId,
+				from: task.assignee,
+				to: task.requester,
+				status: outcome.status,
+				summary,
+				resultPath: task.resultPath,
+				...(task.origin && !reopened ? { trigger: task.origin } : {}),
+			},
+			{ wake },
+		);
 		if (parent && !sent) parent.unreadResults--;
 		return true;
 	}

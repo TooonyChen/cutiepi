@@ -7,6 +7,7 @@
 
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { STOP_SUBTASK_DESCRIPTION, subtaskStopped } from "./subtasks.ts";
 
 /** What the tools need from the runtime. The caller is always identified by its own session id. */
 export interface PeerOps {
@@ -19,6 +20,8 @@ export interface PeerOps {
 	message(callerId: string, taskId: string, text: string): Promise<{ outcome: "steered" | "reopened" }>;
 	/** Sets the latest progress note of the caller's running task. Returns the line as stored. */
 	progress(callerId: string, note: string): string;
+	/** Stops a running subtask of the caller's task, which the runtime does only on the person's own words. */
+	stopSubtask(callerId: string, taskId: string, reason: string): Promise<{ taskId: string }>;
 }
 
 /** Explains the envelope to a session. Shared by the front prompt and background sessions. */
@@ -36,7 +39,12 @@ const text = (value: string) => ({ content: [{ type: "text" as const, text: valu
 /** The tools a subtask's session gets: the ones that serve its own task. */
 export const SUBTASK_PEER_TOOLS = ["ask", "report", "progress"] as const;
 
-export function createPeerTools(ops: PeerOps, options: { subtask?: boolean } = {}): { extension: ExtensionFactory; sendMessage: SendPeerMessage } {
+/**
+ * `subtask`: the session works on a subtask and gets only SUBTASK_PEER_TOOLS. `stopsSubtasks`: the
+ * session works on a task that may start subtasks, and also gets stop_subtask; the front session
+ * and subtasks never do.
+ */
+export function createPeerTools(ops: PeerOps, options: { subtask?: boolean; stopsSubtasks?: boolean } = {}): { extension: ExtensionFactory; sendMessage: SendPeerMessage } {
 	let pi: ExtensionAPI | undefined;
 
 	const extension: ExtensionFactory = (pi_) => {
@@ -151,6 +159,23 @@ export function createPeerTools(ops: PeerOps, options: { subtask?: boolean } = {
 				return text(`Progress noted: ${line}`);
 			},
 		});
+
+		if (options.stopsSubtasks && !options.subtask) {
+			api.registerTool({
+				name: "stop_subtask",
+				label: "Stop subtask",
+				description: STOP_SUBTASK_DESCRIPTION,
+				promptSnippet: "Stop a subtask you started, when the person has just asked you to drop that part",
+				parameters: Type.Object({
+					taskId: Type.String({ description: "The subtask's id, for example t5." }),
+					reason: Type.String({ description: "One short line: which part the person dropped." }),
+				}),
+				async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+					await ops.stopSubtask(ctx.sessionManager.getSessionId(), params.taskId, params.reason);
+					return text(subtaskStopped(params.taskId));
+				},
+			});
+		}
 
 		api.registerTool({
 			name: "tasks",

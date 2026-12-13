@@ -32,6 +32,7 @@ export function taskView(ledger: Ledger, task: Task): TaskView {
 		...(reopenings(task) > 0 ? { reopened: reopenings(task) } : {}),
 		...(task.status === "running" && task.progress ? { progress: { ...task.progress } } : {}),
 		...(task.parent ? { parent: task.parent } : {}),
+		...(task.stoppedByParent ? { stoppedByParent: true as const } : {}),
 		...(subtasks.length > 0 ? { subtasks: subtasks.map(subtaskView), tokensWithSubtasks: ledger.treeTokens(task.id) } : {}),
 	};
 }
@@ -42,6 +43,7 @@ function subtaskView(task: Task): SubtaskView {
 		status: task.status,
 		brief: task.brief.length > SUBTASK_BRIEF_CHARS ? `${task.brief.slice(0, SUBTASK_BRIEF_CHARS - 3)}...` : task.brief,
 		waiting: waitingOf(task),
+		...(task.stoppedByParent ? { stoppedByParent: true as const } : {}),
 	};
 }
 

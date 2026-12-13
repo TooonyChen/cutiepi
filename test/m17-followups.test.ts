@@ -97,9 +97,13 @@ async function checkerSession(options: { mistake?: boolean; search?: WebSearchTo
 			describeTasks: () => "",
 			message: async () => ({ outcome: "steered" }),
 			progress: (_caller, note) => note,
+			stopSubtask: async (_caller, taskId) => {
+				delegated.push(`stop ${taskId}`);
+				return { taskId };
+			},
 		};
-		spec.tools = [...(spec.tools ?? []), "bash", "write", "edit", "delegate", "report"];
-		spec.extensions = [createPeerTools(ops).extension, ...(spec.extensions ?? [])];
+		spec.tools = [...(spec.tools ?? []), "bash", "write", "edit", "delegate", "stop_subtask", "report"];
+		spec.extensions = [createPeerTools(ops, { stopsSubtasks: true }).extension, ...(spec.extensions ?? [])];
 	}
 	const session = await createSession({ model, piAgentDir: join(dir, "agent"), sessionsDir: join(dir, "sessions") }, spec);
 	sessions.push(session);
@@ -133,6 +137,7 @@ test("a checker cannot write a file, run a command or call a peer tool, even whe
 				["bash", { command: `touch ${join(workspace, "ran.txt")}` }],
 				["edit", { path: "notes.txt", edits: [{ oldText: "INSIDE", newText: "CHANGED" }] }],
 				["delegate", { brief: "send an email" }],
+				["stop_subtask", { taskId: "t2", reason: "the person said so" }],
 			);
 		}
 		if (request.seq === 2) return calls(["read", { path: "../secret.txt" }], ["read", { path: join(dir, "secret.txt") }], ["ls", { path: "~" }]);
@@ -142,10 +147,10 @@ test("a checker cannot write a file, run a command or call a peer tool, even whe
 	await session.prompt("check f1", { expandPromptTemplates: false });
 
 	// The mistake really was attached: the model was offered bash and write.
-	expect(toolNamesOf(llm.requests[0] as RecordedRequest)).toEqual(expect.arrayContaining(["bash", "write", "delegate"]));
+	expect(toolNamesOf(llm.requests[0] as RecordedRequest)).toEqual(expect.arrayContaining(["bash", "write", "delegate", "stop_subtask"]));
 	// And each call was refused at the call.
 	const refused = toolTexts(llm.requests[1] as RecordedRequest);
-	expect(refused).toHaveLength(4);
+	expect(refused).toHaveLength(5);
 	for (const text of refused) expect(text).toContain("is not available: the follow-up checker can only read");
 	expect(existsSync(join(workspace, "written.txt"))).toBe(false);
 	expect(existsSync(join(workspace, "ran.txt"))).toBe(false);
@@ -173,7 +178,7 @@ test("a checker with the endpoint's search gets only web_search on top, which re
 
 	const checkerRequests = llm.requests.filter((request) => !request.asksSearch);
 	// The checker's own tool list: the read-only set with web_search, plus what was attached by mistake. Nothing else came in.
-	expect(toolNamesOf(checkerRequests[0] as RecordedRequest).sort()).toEqual([...checkerTools({ search: true }), "bash", "write", "edit", "delegate", "report"].sort());
+	expect(toolNamesOf(checkerRequests[0] as RecordedRequest).sort()).toEqual([...checkerTools({ search: true }), "bash", "write", "edit", "delegate", "stop_subtask", "report"].sort());
 	// The search went to the endpoint as one separate call: the query only, no function tools, so the endpoint's search can reach nothing of ours.
 	const searches = llm.requests.filter((request) => request.asksSearch);
 	expect(searches).toHaveLength(1);

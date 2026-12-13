@@ -202,6 +202,23 @@ export function renderAnswer(answer: Answer): string {
 	return `<answer>\n${text}\n</answer>\n${personMessageBlock(said, "answer")}`;
 }
 
+/**
+ * Whether a text this module built carries the person's own words, attached by the runtime: a
+ * requester's message with a <person_message> after its envelope, or an answer to a question
+ * that holds one (the person's direct answer, or the requester's with the person's message
+ * after it). The bodies are neutralised against these tags, so only the runtime can have
+ * written them where they are looked for.
+ */
+export function carriesPersonWords(kind: "message" | "answer", text: string): boolean {
+	if (kind === "message") {
+		const close = text.indexOf("</peer_message>");
+		return text.startsWith("<peer_message ") && close >= 0 && text.slice(close + "</peer_message>".length).startsWith("\n<person_message>\n");
+	}
+	if (text.startsWith("<person_message>\n")) return true;
+	const close = text.indexOf("\n</answer>\n");
+	return text.startsWith("<answer>\n") && close >= 0 && text.slice(close + "\n</answer>\n".length).startsWith("<person_message>\n");
+}
+
 export function renderPeerMessage(message: PeerMessage): string {
 	switch (message.type) {
 		case "task": {

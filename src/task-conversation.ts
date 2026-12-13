@@ -166,6 +166,7 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 					status: event.status,
 					...(event.summary !== undefined ? { summary: event.summary } : {}),
 					...(event.failure !== undefined ? { failure: event.failure } : {}),
+					...(event.stoppedByParent ? { stoppedByParent: true as const } : {}),
 				};
 	const placeEvents = (position: number) => {
 		while (events[0] && (events[0].anchor ?? Number.POSITIVE_INFINITY) <= position) drafts.push(eventDraft(events.shift() as (typeof events)[number]));
@@ -219,6 +220,13 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 				const started = tool === "delegate" ? subtasks.find((subtask) => subtask.callId === block.id) : undefined;
 				if (started) {
 					drafts.push({ at, kind: "subtask_started", taskId: started.id, ...cut(started.brief) });
+					continue;
+				}
+				// A stop the runtime carried out shows as the subtask's stop. One that was refused stays a step, with its error.
+				const stopped = tool === "stop_subtask" ? results.get(block.id) : undefined;
+				const stoppedId = typeof args.taskId === "string" ? args.taskId : "";
+				if (stopped && !stopped.message.isError && subtaskIds.has(stoppedId)) {
+					drafts.push({ at, kind: "subtask_stopped", taskId: stoppedId, text: oneLine(typeof args.reason === "string" ? args.reason : "", 200) });
 					continue;
 				}
 				const result = results.get(block.id);

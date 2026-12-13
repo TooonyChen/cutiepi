@@ -384,7 +384,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		spawn: async (taskId, resumeFile, place) => {
 			if (!models.ready) throw new Error("no model is configured yet");
 			const subtask = place?.subtask === true;
-			const peer = createPeerTools(supervisor, { subtask });
+			const peer = createPeerTools(supervisor, { subtask, stopsSubtasks: !subtask });
 			const calls = modelLog(taskId);
 			workerCalls.set(taskId, calls);
 			// web_search whenever a search is available to the background model; an endpoint search's tokens count against the task.

@@ -49,6 +49,8 @@ export interface TaskView {
 	progress?: { text: string; at: string };
 	/** On a subtask: the id of the task that started it, which gets its result and its questions. */
 	parent?: string;
+	/** On a failed subtask: its parent stopped it, at the person's request. `failure` says why. Gone when it is reopened. */
+	stoppedByParent?: true;
 	/** On a task that started subtasks: each of them, oldest first. */
 	subtasks?: SubtaskView[];
 	/** On a task that started subtasks: its own tokens plus all of its subtasks', over all openings. The token budget is measured against this. */
@@ -61,6 +63,8 @@ export interface SubtaskView {
 	status: "running" | "done" | "failed";
 	brief: string;
 	waiting: boolean;
+	/** Its parent stopped it, at the person's request. */
+	stoppedByParent?: true;
 }
 
 /**
@@ -103,8 +107,8 @@ export type TaskEntryView =
 	 * `withPersonMessage`: the requester answered, and the runtime attached the person's latest message of the main conversation to the answer.
 	 */
 	| { n: number; at: string; kind: "answer"; questionId?: string; text: string; answeredBy: "requester" | "person" | "nobody"; withPersonMessage?: true }
-	/** The task closed. */
-	| { n: number; at: string; kind: "result"; status: "done" | "failed"; summary?: string; failure?: string }
+	/** The task closed. `stoppedByParent`: it was a subtask, and its parent stopped it at the person's request. */
+	| { n: number; at: string; kind: "result"; status: "done" | "failed"; summary?: string; failure?: string; stoppedByParent?: true }
 	/** The task had finished and was opened again. `by`: who wrote to it; absent in records from before M10, which were all the person. */
 	| { n: number; at: string; kind: "reopened"; by?: "person" | "requester" }
 	/** Something the runtime told the session, or a model request that failed. */
@@ -113,6 +117,8 @@ export type TaskEntryView =
 	| { n: number; at: string; kind: "subtask_started"; taskId: string; text: string; truncated?: true }
 	/** A subtask asked this task something and waits; this task answers with its reply tool. */
 	| { n: number; at: string; kind: "subtask_question"; taskId: string; questionId: string; text: string; truncated?: true }
+	/** This task stopped a subtask at the person's request, with its stop_subtask tool. `text` is the short reason it gave. */
+	| { n: number; at: string; kind: "subtask_stopped"; taskId: string; text: string }
 	/** A subtask's result reached this task. `text` is its summary, or why it failed. */
 	| { n: number; at: string; kind: "subtask_result"; taskId: string; status: "done" | "failed"; text: string; truncated?: true }
 	/** A message from another session that is none of the above. */

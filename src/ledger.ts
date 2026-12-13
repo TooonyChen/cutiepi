@@ -30,7 +30,16 @@ export interface Question {
  * the task's conversation can put the event at its place among them.
  */
 export type TaskEvent =
-	| { kind: "closed"; at: string; status: "done" | "failed"; summary?: string; failure?: string; anchor?: number }
+	| {
+			kind: "closed";
+			at: string;
+			status: "done" | "failed";
+			summary?: string;
+			failure?: string;
+			anchor?: number;
+			/** Set when the task was a subtask that its parent stopped at the person's request (M20). */
+			stoppedByParent?: true;
+	  }
 	| {
 			kind: "reopened";
 			at: string;
@@ -67,6 +76,8 @@ export interface Task {
 	summary?: string;
 	/** Why the task failed. */
 	failure?: string;
+	/** Set while the task's latest closing was a stop by its parent task, at the person's request. Cleared when it is reopened. */
+	stoppedByParent?: true;
 	/** Name of the trigger that started the task. Absent when a session delegated it. */
 	origin?: string;
 	/**
@@ -93,7 +104,7 @@ interface LedgerFile {
 	tasks: Task[];
 }
 
-export type TaskOutcome = { status: "done"; summary: string } | { status: "failed"; failure: string; summary?: string };
+export type TaskOutcome = { status: "done"; summary: string } | { status: "failed"; failure: string; summary?: string; stoppedByParent?: true };
 
 export class Ledger {
 	private data: LedgerFile = { nextTask: 1, nextQuestion: 1, tasks: [] };
@@ -158,9 +169,13 @@ export class Ledger {
 		return this.data.tasks.filter((task) => task.requester === requester);
 	}
 
-	/** The subtasks a task started, oldest first. */
+	/**
+	 * The subtasks a task started, oldest first: in the order their delegate calls were made, which
+	 * is the order of their ids. Delegate calls run at once, so they may be recorded in another order.
+	 */
 	subtasksOf(taskId: string): Task[] {
-		return this.data.tasks.filter((task) => task.parent === taskId);
+		const n = (task: Task) => Number(task.id.slice(1));
+		return this.data.tasks.filter((task) => task.parent === taskId).sort((a, b) => n(a) - n(b));
 	}
 
 	/**
@@ -227,6 +242,7 @@ export class Ledger {
 		task.status = outcome.status;
 		if (outcome.summary !== undefined) task.summary = outcome.summary;
 		if (outcome.status === "failed") task.failure = outcome.failure;
+		if (outcome.status === "failed" && outcome.stoppedByParent) task.stoppedByParent = true;
 		task.finishedAt = time;
 		delete task.progress;
 		(task.events ??= []).push({
@@ -236,6 +252,7 @@ export class Ledger {
 			...(outcome.summary !== undefined ? { summary: outcome.summary } : {}),
 			...(outcome.status === "failed" ? { failure: outcome.failure } : {}),
 			...(anchor !== undefined ? { anchor } : {}),
+			...(outcome.status === "failed" && outcome.stoppedByParent ? { stoppedByParent: true as const } : {}),
 		});
 		this.touch(task);
 		return true;
@@ -268,6 +285,7 @@ export class Ledger {
 		task.status = "running";
 		delete task.summary;
 		delete task.failure;
+		delete task.stoppedByParent;
 		delete task.finishedAt;
 		delete task.progress;
 		this.touch(task);
