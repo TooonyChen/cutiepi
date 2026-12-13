@@ -25,6 +25,8 @@ import { hasPersonWords } from "./person-words.ts";
 import { WEB_TAG } from "./web-tools.ts";
 
 export const CONNECTOR_TAG = "connector_content";
+/** How long a task's session stays after its connectors were unregistered, for Pi to start closing them. */
+const CLOSE_WAIT_MS = 200;
 const CONNECTOR_NEUTRALISED_TAGS = [CONNECTOR_TAG, WEB_TAG, ...ALL_WRAPPER_TAGS];
 
 const escapeAttribute = (value: string) => value.replace(/[^\w.:-]/g, "");
@@ -177,6 +179,28 @@ export class ConnectorSessions {
 	sync(): void {
 		const desired = this.desired();
 		for (const session of this.live.values()) this.syncSession(session, desired);
+	}
+
+	/**
+	 * Disconnects a task's connectors before its session is disposed: Pi's `dispose()` does not tell
+	 * the MCP extension, which would leave a local server running after the task. The browser's
+	 * server is left alone (its tool server closes the browser when its last client goes).
+	 */
+	async close(taskId: string): Promise<void> {
+		const session = this.live.get(taskId);
+		if (!session) return;
+		this.live.delete(taskId);
+		const names = [...session.registered.keys()];
+		session.registered.clear();
+		for (const name of names) {
+			try {
+				session.api.unregisterMcpServer(name);
+			} catch {
+				// The session is gone.
+			}
+		}
+		// Pi closes the connections in its handler of the change, which needs the session alive to start.
+		if (names.length > 0) await Bun.sleep(CLOSE_WAIT_MS);
 	}
 
 	/** Drops and registers a connector again in every running task, so each connects anew. */

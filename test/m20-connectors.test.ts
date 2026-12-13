@@ -336,7 +336,7 @@ test("a local connector runs the program with its own variables and without the 
 	try {
 		script((step) => (step === 0 ? call("mcp__files__search_threads", { query: "x" }) : undefined));
 		await start();
-		const added = await api("POST", "/connectors", { name: "files", kind: "local", command: process.execPath, args: [join(import.meta.dir, "support", "fake-mcp-stdio.ts")], env: { FAKE_MCP_LOG: log, FAKE_MCP_SECRET: "env-secret-91" } });
+		const added = await api("POST", "/connectors", { name: "files", kind: "local", command: process.execPath, args: [join(import.meta.dir, "support", "fake-mcp-stdio.ts"), `cutiepi-marker=${dataDir}`], env: { FAKE_MCP_LOG: log, FAKE_MCP_SECRET: "env-secret-91" } });
 		expect(added.json.connector.env).toEqual([
 			{ name: "FAKE_MCP_LOG", set: true },
 			{ name: "FAKE_MCP_SECRET", set: true },
@@ -347,6 +347,9 @@ test("a local connector runs the program with its own variables and without the 
 		await waitFor(() => running().ledger.get("t1")?.status === "done", "the task to finish");
 		const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
 		expect(calls).toEqual([expect.objectContaining({ tool: "search_threads", secret: "env-secret-91", sawDaemonEnv: false })]);
+		// The task's session is gone, and so is the program it started: Pi's MCP extension stops it on session_shutdown.
+		const alive = () => Bun.spawnSync(["pgrep", "-f", `cutiepi-marker=${dataDir}`]).stdout.toString().trim() !== "";
+		await waitFor(() => !alive(), "the local server to be stopped with the task", 10_000);
 	} finally {
 		delete process.env.CUTIEPI_FAKE_DAEMON_SECRET;
 	}

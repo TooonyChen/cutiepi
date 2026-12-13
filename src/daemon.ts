@@ -436,6 +436,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				// Pi compacts a long task. What the task must keep word for word is carried past it.
 				...(options.backgroundCompaction ? { compaction: options.backgroundCompaction } : {}),
 				...(resumeFile ? { resumeFile } : {}),
+				// A local connector's program ends with the task.
+				beforeDispose: () => connectors.sessions.close(taskId),
 				// History can be searched and read, not the notes written: the notes come in the task prompt.
 				extensions: [
 					peer.extension,
