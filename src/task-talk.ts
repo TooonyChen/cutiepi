@@ -20,7 +20,8 @@ export type TalkRefusal =
 	| "no_model"
 	| "live_sessions_full"
 	| "transcript_missing"
-	| "reopen_failed";
+	| "reopen_failed"
+	| "parent_not_running";
 
 export type TalkResult = TalkOutcome | { refused: TalkRefusal; detail?: string };
 
@@ -33,6 +34,7 @@ export const TALK_REFUSAL_REASONS: Record<TalkRefusal, string> = {
 	live_sessions_full: "As many background sessions are running as the limit allows. Wait for one to finish, or stop one, and try again.",
 	transcript_missing: "The task's session file is gone, so the task cannot be continued.",
 	reopen_failed: "The task's session could not be started again.",
+	parent_not_running: "This task is a subtask, and the task that started it has finished. A subtask runs only while its parent task runs: write to the parent task instead, which can continue its subtask.",
 };
 
 /** Added to the instructions of every background session. */

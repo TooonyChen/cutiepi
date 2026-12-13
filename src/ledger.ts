@@ -69,6 +69,13 @@ export interface Task {
 	failure?: string;
 	/** Name of the trigger that started the task. Absent when a session delegated it. */
 	origin?: string;
+	/**
+	 * The task whose session started this one with its delegate tool: this task is a subtask of it.
+	 * Absent for a task the front session or a trigger started. There is one level: a subtask has no subtasks.
+	 */
+	parent?: string;
+	/** For a subtask: the delegate tool call in the parent's session that started it, so the parent's conversation can show it there. */
+	callId?: string;
 	createdAt: string;
 	updatedAt: string;
 	finishedAt?: string;
@@ -107,7 +114,7 @@ export class Ledger {
 		return id;
 	}
 
-	createTask(input: Pick<Task, "id" | "requester" | "assignee" | "brief" | "resultPath"> & { transcript?: string; origin?: string }): Task {
+	createTask(input: Pick<Task, "id" | "requester" | "assignee" | "brief" | "resultPath"> & { transcript?: string; origin?: string; parent?: string; callId?: string }): Task {
 		if (this.get(input.id)) throw new Error(`task ${input.id} already exists`);
 		const time = this.now().toISOString();
 		const task: Task = {
@@ -149,6 +156,20 @@ export class Ledger {
 
 	requestedBy(requester: string): Task[] {
 		return this.data.tasks.filter((task) => task.requester === requester);
+	}
+
+	/** The subtasks a task started, oldest first. */
+	subtasksOf(taskId: string): Task[] {
+		return this.data.tasks.filter((task) => task.parent === taskId);
+	}
+
+	/**
+	 * Tokens a task and all its subtasks have spent, over all openings: what its token budget is
+	 * measured against, since a subtask's spending counts against its parent's budget.
+	 */
+	treeTokens(taskId: string): number {
+		const own = (task: Task) => task.tokens.input + task.tokens.output;
+		return own(this.mustGet(taskId)) + this.subtasksOf(taskId).reduce((sum, task) => sum + own(task), 0);
 	}
 
 	addQuestion(taskId: string, text: string, toolCallId?: string): Question {

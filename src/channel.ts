@@ -34,6 +34,7 @@ export interface TaskView {
 	status: "running" | "done" | "failed";
 	brief: string;
 	failure?: string;
+	/** Tokens this task's own session spent, over all openings. A parent's subtasks are not in it: see `tokensWithSubtasks`. */
 	tokens: number;
 	createdAt: string;
 	updatedAt: string;
@@ -46,6 +47,20 @@ export interface TaskView {
 	reopened?: number;
 	/** The latest progress note of a running task: one line its session wrote, and when. Absent once the task has closed. */
 	progress?: { text: string; at: string };
+	/** On a subtask: the id of the task that started it, which gets its result and its questions. */
+	parent?: string;
+	/** On a task that started subtasks: each of them, oldest first. */
+	subtasks?: SubtaskView[];
+	/** On a task that started subtasks: its own tokens plus all of its subtasks', over all openings. The token budget is measured against this. */
+	tokensWithSubtasks?: number;
+}
+
+/** A subtask as its parent's view lists it. `brief` is cut at 200 characters, enough for a label. */
+export interface SubtaskView {
+	id: string;
+	status: "running" | "done" | "failed";
+	brief: string;
+	waiting: boolean;
 }
 
 /**
@@ -94,7 +109,13 @@ export type TaskEntryView =
 	| { n: number; at: string; kind: "reopened"; by?: "person" | "requester" }
 	/** Something the runtime told the session, or a model request that failed. */
 	| { n: number; at: string; kind: "notice"; text: string }
-	/** A message from another session: the result of, or a question from, a task this one delegated. */
+	/** The task started a subtask with its delegate tool. `text` is the subtask's brief. */
+	| { n: number; at: string; kind: "subtask_started"; taskId: string; text: string; truncated?: true }
+	/** A subtask asked this task something and waits; this task answers with its reply tool. */
+	| { n: number; at: string; kind: "subtask_question"; taskId: string; questionId: string; text: string; truncated?: true }
+	/** A subtask's result reached this task. `text` is its summary, or why it failed. */
+	| { n: number; at: string; kind: "subtask_result"; taskId: string; status: "done" | "failed"; text: string; truncated?: true }
+	/** A message from another session that is none of the above. */
 	| { n: number; at: string; kind: "peer"; text: string; truncated?: true };
 
 /** Everything about one task, for a detail view. */

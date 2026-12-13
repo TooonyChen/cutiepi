@@ -1,0 +1,56 @@
+// A ledger entry as the person sees it: in the task list, in a task's detail, and in the
+// `task` and `tasks` events. A subtask names its parent; a parent lists its subtasks and
+// the tokens it spent with them. No Pi imports here.
+
+import { existsSync, readFileSync } from "node:fs";
+import type { SubtaskView, TaskDetail, TaskView } from "./channel.ts";
+import type { Ledger, Task } from "./ledger.ts";
+
+/** A result longer than this is cut in the detail view. The file has all of it. */
+const RESULT_VIEW_CHARS = 100_000;
+
+/** A subtask's brief is cut to this in its parent's list: enough for a label. */
+export const SUBTASK_BRIEF_CHARS = 200;
+
+const reopenings = (task: Task) => task.events?.filter((event) => event.kind === "reopened").length ?? 0;
+
+const waitingOf = (task: Task) => task.status === "running" && task.questions.some((question) => question.answer === undefined);
+
+export function taskView(ledger: Ledger, task: Task): TaskView {
+	const subtasks = ledger.subtasksOf(task.id);
+	return {
+		id: task.id,
+		status: task.status,
+		brief: task.brief,
+		...(task.failure ? { failure: task.failure } : {}),
+		tokens: task.tokens.input + task.tokens.output,
+		createdAt: task.createdAt,
+		updatedAt: task.updatedAt,
+		...(task.finishedAt ? { finishedAt: task.finishedAt } : {}),
+		...(task.origin ? { trigger: task.origin } : {}),
+		waiting: waitingOf(task),
+		...(reopenings(task) > 0 ? { reopened: reopenings(task) } : {}),
+		...(task.status === "running" && task.progress ? { progress: { ...task.progress } } : {}),
+		...(task.parent ? { parent: task.parent } : {}),
+		...(subtasks.length > 0 ? { subtasks: subtasks.map(subtaskView), tokensWithSubtasks: ledger.treeTokens(task.id) } : {}),
+	};
+}
+
+function subtaskView(task: Task): SubtaskView {
+	return {
+		id: task.id,
+		status: task.status,
+		brief: task.brief.length > SUBTASK_BRIEF_CHARS ? `${task.brief.slice(0, SUBTASK_BRIEF_CHARS - 3)}...` : task.brief,
+		waiting: waitingOf(task),
+	};
+}
+
+export function taskDetail(ledger: Ledger, task: Task): TaskDetail {
+	const result = existsSync(task.resultPath) ? readFileSync(task.resultPath, "utf8") : undefined;
+	return {
+		...taskView(ledger, task),
+		...(task.summary ? { summary: task.summary } : {}),
+		questions: task.questions.map((question) => ({ ...question })),
+		...(result !== undefined ? { result: result.slice(0, RESULT_VIEW_CHARS), ...(result.length > RESULT_VIEW_CHARS ? { resultTruncated: true } : {}) } : {}),
+	};
+}

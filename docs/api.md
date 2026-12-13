@@ -36,7 +36,7 @@ From the daemon:
 | `assistant_delta` | `text` | A piece of the reply being written. Not part of the history |
 | `assistant_message` | `id`, `at`, `text` | A finished message. Replaces the deltas shown so far |
 | `error` | `id`, `at`, `message` | Something the user has to know about, for example a model that stopped answering |
-| `task` | `task` | One task changed: started, asked something, was answered, spent tokens, ended |
+| `task` | `task` | One task changed: started, asked something, was answered, spent tokens, ended. When a subtask changes, its parent's `task` follows at once, with its `subtasks` and `tokensWithSubtasks` brought up to date (see [Subtasks](#subtasks)) |
 | `browser` | `control`, `task` | Who operates the browser changed: `nobody`, `assistant` (with the task) or `user` |
 | `settings` | | The settings changed, or the Telegram bot's state or its waiting list did. Fetch `GET /api/v1/settings` again |
 | `tasks`, `triggers`, `notice` | | Answers to the commands below |
@@ -110,7 +110,35 @@ Since M9 a task in these answers may also carry `reopened`: how often it was reo
 
 Since M15 a question the requester answered carries `withPersonMessage`: `true` when the daemon attached the person's latest message of the main conversation to the answer, because the assistant answered in a turn that message started, and `false` otherwise. Only the person's own words approve an outward step (merging, sending, paying, deleting, accepting terms), so a client can show "answered by the assistant, with your message". It is absent for the person's own answers and in records from before M15.
 
+Since M20 a task may be part of a tree; see [Subtasks](#subtasks) below.
+
 Since M10 a running task may carry `progress`: `{"text": "Read 40 of 120 invoices.", "at": "…"}`, the latest line its session noted about where it stands, and when. It is one line, at most 200 characters. It is absent until the session notes something, and gone once the task has closed. A change of it comes as a `task` event like any other change; it does not wake the assistant. `/tasks` in a text channel shows it under the task.
+
+#### Subtasks
+
+Since M20 a background task that the assistant (or a trigger) started may split its work: each `delegate` call of its session starts a subtask. There is one level: a subtask cannot start tasks of its own. A subtask's result and questions go to the task that started it (its parent), never to the assistant or the person, and the parent reports the combined result as usual. In `GET /api/v1/tasks`, `GET /api/v1/tasks/:id`, the `task` and `tasks` events and the `task` of `GET /api/v1/tasks/:id/messages`:
+
+```json
+{ "id": "t4", "status": "running", "brief": "Total the invoices and list the January renewals.", "tokens": 3120, "tokensWithSubtasks": 41877, "waiting": false,
+  "subtasks": [{ "id": "t5", "status": "done", "brief": "Total the 2025 invoices in invoices/2025.", "waiting": false },
+               { "id": "t6", "status": "running", "brief": "List the contracts in contracts/ that renew in January.", "waiting": true }], "createdAt": "…", "updatedAt": "…" }
+{ "id": "t5", "status": "done", "parent": "t4", "brief": "Total the 2025 invoices in invoices/2025.", "tokens": 20511, "waiting": false, "createdAt": "…", "updatedAt": "…" }
+```
+
+| Field | On | Meaning |
+|---|---|---|
+| `parent` | a subtask | The id of the task that started it. Absent on every other task |
+| `subtasks` | a task that started subtasks | Each subtask, oldest first: `id`, `status` (`running`, `done`, `failed`), `brief` (cut at 200 characters; a client makes its label from it as from any brief) and `waiting` (it waits for an answer to a question). Absent when the task started none. A subtask never has `subtasks` |
+| `tokens` | every task | The tokens this task's own session spent, over all its openings. A parent's `tokens` leave its subtasks out |
+| `tokensWithSubtasks` | a task that started subtasks | Its own `tokens` plus every subtask's `tokens`, over all openings. The token budget is measured against this: in each opening of the parent, what the parent and its subtasks spend together may not pass the budget |
+
+The rules, which the daemon enforces:
+
+- Budget and time. A subtask's tokens count against its parent's budget as they are spent. When the parent's budget runs out, the parent fails with `failure` `killed: token budget of N exceeded (M spent, K of it by its subtasks)`, and its running subtasks stop with it. A parent's time limit keeps running while it waits for its subtasks.
+- No subtask outlives its parent. When a parent ends for any reason (cancelled, failed, timed out, out of budget), its running subtasks fail with `failure` `stopped with its parent task t4, which failed: <the parent's failure>`. Cancelling a subtask alone (`POST /api/v1/tasks/t5/cancel`) leaves the parent running; the parent gets the failed result like any other and goes on.
+- The cap on live sessions is shared: each running subtask takes a place, and a parent that finds no free place is told so and carries on itself.
+- A finished subtask is reopened only while its parent runs. Once the parent has finished, a message to the subtask is refused with `parent_not_running`; write to the parent, which can continue its subtask. A reopened parent keeps its subtasks and may reopen them.
+- The assistant does not see subtasks in its own task list and cannot write to them.
 
 ### Task conversations
 
@@ -153,11 +181,16 @@ Each entry has `n`, `at` (when it was written) and `kind`:
 | `answer` | `questionId`, `text`, `answeredBy`, `withPersonMessage` | The answer it got. `answeredBy` is `requester` (normally the assistant, on the person's behalf), `person`, or `nobody`: the question timed out or the task ended, and `text` says so. `withPersonMessage` is `true` when the requester answered and the daemon attached the person's latest message to the answer (since M15; absent otherwise) |
 | `result` | `status`, `summary`, `failure` | The task closed: `done` or `failed`, with what it reported or why it failed |
 | `reopened` | `by` | The task had finished, and a message opened it again. `by` is `person` or `requester` (since M10; absent in older records, which were all the person) |
-| `notice` | `text` | Something the runtime told the session (a reminder to report, that the task was reopened), or a model request that failed |
-| `peer` | `text` | A message from another session: the result of, or a question from, a task this one delegated itself |
+| `notice` | `text` | Something the runtime told the session (a reminder to report, that the task was reopened, what the person said to one of its subtasks), or a model request that failed |
+| `subtask_started` | `taskId`, `text` | The task started a subtask (since M20). `taskId` is the subtask's id, `text` its brief. Placed where the session called `delegate` |
+| `subtask_question` | `taskId`, `questionId`, `text` | A subtask asked this task something and waits (since M20). The task answers with its `reply` tool, which shows as a `step` with tool `reply`; the person can answer it in the subtask's own conversation instead |
+| `subtask_result` | `taskId`, `status`, `text` | A subtask's result reached this task (since M20). `status` is `done` or `failed`; `text` is what the subtask reported, or `The task failed: <failure>.` with what it reported after that |
+| `peer` | `text` | A message from another session that is none of the above, for example in tasks from before M20 |
 
-- `text` of `brief`, `assistant`, `person`, `requester` and `peer` is cut at 20,000 characters, with `truncated: true`.
+- `text` of `brief`, `assistant`, `person`, `requester`, `subtask_started`, `subtask_question`, `subtask_result` and `peer` is cut at 20,000 characters, with `truncated: true`.
 - A client shows the steps in a compact form and the `assistant`, `person`, `question` and `answer` entries as the conversation. `ask` and `report` calls are not steps: they show as `question` and `answer`, and as `result`.
+- A `delegate` call that started a subtask is not a step: it shows as `subtask_started`. While the subtask is being created it is a `step` with tool `delegate` and `status` `running`; once the subtask exists the entry comes again with the same `n` as `subtask_started`. A `delegate` call that was refused (the cap on live sessions was full) stays a `step` with `status` `error`, and its `output` says why.
+- The conversation of a parent shows its tree in order: each `subtask_started`, then each `subtask_question` and `subtask_result` as they arrived, between the parent's own entries. A client links `taskId` to that subtask's own conversation. A subtask's conversation is that of any task: its `question` entries are the questions it asked its parent, and an `answer` with `answeredBy` `requester` came from the parent task (never with `withPersonMessage`: the daemon attaches the person's words only to what the assistant sends).
 - The daemon's own secrets (the channel token, the keys and the bot token in the settings, webhook secrets, the live view's token) are replaced by `[redacted]` wherever they appear, also when a session came across one while it worked.
 - Fields may be added. A client ignores what it does not know, and shows an entry of an unknown `kind` as nothing, or as a plain line.
 
@@ -194,6 +227,7 @@ The answer is 202 with `{"delivered": true, "outcome": "steered"}` (and `questio
 | `task_busy` | The task's session is just closing, or the conversation with the assistant was being handed over for too long. Try again in a moment. |
 | `task_not_live` | The ledger says running, but no session runs it in this daemon. |
 | `reopen_failed` | The session could not be started again. |
+| `parent_not_running` | The task is a subtask whose parent has finished, so it cannot be reopened on its own (since M20). Write to the parent task instead. |
 | `shutting_down` | The daemon is stopping. |
 
 New codes may be added; a client treats an unknown one like a generic refusal. An empty `text` is 400.
@@ -204,6 +238,7 @@ What stays the same:
 - The person's words never enter the main conversation's history (`GET /messages`) and are not searched by `GET /memory/search`. The assistant keeps a record of each exchange, which does not start a turn: it knows that the person told the task something, or answered its question, and what.
 - A reopened task that a trigger started reports as work the person asked for: the assistant always passes its result on.
 - When the conversation was replaced since the task started, a reopened task reports to the conversation of now.
+- A subtask is talked to like any task: the person's words answer its question, steer it, or reopen it (while its parent runs). The record of the exchange goes to the parent task's session, not to the assistant, and starts no turn there; the parent hears what the person said and folds it into its own result. A reopened subtask reports to its parent again.
 
 ### Triggers
 

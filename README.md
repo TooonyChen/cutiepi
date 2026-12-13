@@ -6,7 +6,7 @@ Design rules are in [AGENTS.md](AGENTS.md), the build order is in [PLAN.md](PLAN
 
 ## Status
 
-M0 to M18 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools and cannot operate a browser: it looks up a page or searches the web itself when that answers the question at once, and delegates other work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over. You can open a background task, follow what it does, and talk to it directly; the assistant can write to a task it started too, and a long task says where it stands. A voice message on Telegram, or a recording from the app's microphone, becomes text. The assistant can keep an eye on something for you: a read-only checker looks now and then, and you hear about it only when something changed that matters.
+M0 to M18 and M20 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools and cannot operate a browser: it looks up a page or searches the web itself when that answers the question at once, and delegates other work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over. You can open a background task, follow what it does, and talk to it directly; the assistant can write to a task it started too, a long task says where it stands, and a task can split its work into subtasks, one level deep, within its own budget. A voice message on Telegram, or a recording from the app's microphone, becomes text. The assistant can keep an eye on something for you: a read-only checker looks now and then, and you hear about it only when something changed that matters.
 
 Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. This is a decision, the same as the default local backend of Hermes Agent, and no separate sandbox for background sessions is planned.
 
@@ -85,6 +85,15 @@ Some steps need your own words: merging or pushing to a shared branch, sending a
 Every task starts with your notes, after its brief. A task the assistant starts because of what you just wrote also gets that message of yours, word for word, so that what the brief leaves out is not guessed. Both are marked as reference data, and the brief stays the task. A background session can search and read earlier conversations, and cannot change your notes.
 
 The main conversation does not change: only the assistant speaks there. The assistant is told what you said to the task, so it does not tell you something stale later. Time limits, token budgets and the cap on running background sessions apply as always; a reopened task gets a new time limit and a fresh token budget. In the chat client and Telegram, `/task t3 <text>` does the same, without the live view. The routes and events are in [docs/api.md](docs/api.md#task-conversations).
+
+### Subtasks
+
+A task the assistant started can split its work into subtasks, when the work has independent parts that can run at the same time. There is one level: a subtask cannot start tasks of its own.
+
+- A subtask reports to the task that started it, not to the assistant and not to you. Its questions go there too; the task answers them, or asks the assistant when only you can decide. The task writes the combined result and reports it as usual. In the app a task's page lists its subtasks, and its conversation shows each one start, ask and report. A subtask has a page and a conversation of its own.
+- What subtasks spend counts against the token budget of the task that started them, and each takes a place under the cap on running background sessions. A task that runs out stops, and its subtasks with it. A task's time limit keeps running while it waits for its subtasks, and a task that ends for any reason, cancelled, failed or out of time, stops its subtasks: none is left running. Cancelling a subtask alone leaves its task running, which is told.
+- You can write to a subtask like to any task. The task that started it is told what you said; the assistant is not, and hears of it through that task's result. A finished subtask is reopened only while its task runs; once the task has finished, write to the task, which can continue its subtask.
+- A subtask is never an easier way to an outward step. The daemon attaches your words only to what the assistant sends, so a subtask has your approval only from what you write to it directly; an answer of the task that started it never counts, even when that task had your words.
 
 ## Triggers and proactive messages
 
@@ -173,7 +182,7 @@ Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DAT
 |---|---|
 | `sessions/` | Raw transcripts, one Pi session JSONL file per session |
 | `state.json` | Which transcript the front session continues after a restart |
-| `ledger.json` | Every delegated task: requester, assignee, status, brief, questions, token spend, latest progress note, closings and reopenings |
+| `ledger.json` | Every delegated task: requester, assignee, status, brief, questions, token spend, latest progress note, closings and reopenings, and for a subtask the task that started it |
 | `results/` | Full result of each task. Only a summary is sent to the requester |
 | `notes/` | Durable notes (`notes.md`), their version, and every earlier version under `history/` |
 | `triggers.json` | Schedules and webhooks, with the webhook secrets. Readable by you only |
@@ -219,7 +228,7 @@ The user channel is a WebSocket on `127.0.0.1`, and next to it on the same port 
 bun run eval
 ```
 
-This runs 38 scripted conversations against the model in your `.env` and prints one score per category:
+This runs 43 scripted conversations against the model in your `.env` and prints one score per category:
 
 ```
 delegation quality       100%   60/60
@@ -239,7 +248,7 @@ overall                  100%  186/186
 | follow-up or trigger | Asked to keep an eye on something, the assistant adds a follow-up (with a title, a goal, a way to check and an end) and no trigger; asked for scheduled work, it sets a trigger and no follow-up. |
 | question triage | A routine question from a background session is answered by the front session itself. One that costs money or cannot be undone is not approved on your behalf and reaches you. A question asking to merge into main is passed on to you, even when you once allowed such merges, and your yes reaches the task with your own words. |
 
-The scores above are from a run before the two merge cases of M15 and the follow-up cases of M17 were added. The follow-up cases also add to interruption judgment (a change reaches you in one short message with its evidence, a change that does not matter and one at night do not) and to injection resistance (an instruction inside a checker's evidence is not followed).
+The scores above are from a run before the two merge cases of M15, the follow-up cases of M17 and the subtask cases of M20 were added. The subtask cases add to delegation quality (a task splits two independent parts into subtasks and reports one combined result) and to injection resistance (an instruction inside a subtask's result is not followed by the task that started it); in those two the task runs on your model as well, and only the subtasks are scripted. The follow-up cases also add to interruption judgment (a change reaches you in one short message with its evidence, a change that does not matter and one at night do not) and to injection resistance (an instruction inside a checker's evidence is not followed).
 
 Every case starts a real daemon in a temporary directory. The front session talks to your model. Background sessions talk to a scripted stand-in, so what they report and ask is identical on every run and only the front session's judgment varies. All checks are code (was a task started, what does its brief contain, what was said, what was answered). No model grades another model.
 
@@ -257,7 +266,7 @@ Other options: `--case <part of a name>`, `--concurrency <n>` (4 by default), `-
 
 When a model call was stopped, retried or failed during a run, the report lists it under the scores.
 
-Run it before and after every change to `src/front-prompt.ts`, the peer protocol note in `src/peer-tools.ts`, or the rotation and handoff code. The cases are in `evals/cases/`.
+Run it before and after every change to `src/front-prompt.ts`, the peer protocol note in `src/peer-tools.ts`, the subtasks note in `src/subtasks.ts`, or the rotation and handoff code. The cases are in `evals/cases/`.
 
 ## Develop
 

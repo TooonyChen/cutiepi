@@ -3,9 +3,9 @@
 // session reports or asks is the same on every run and only the front session's
 // judgment varies.
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ClientMessage, ServerMessage } from "../src/channel.ts";
 import { type Config, dataPaths } from "../src/config.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
@@ -120,6 +120,8 @@ export interface CaseContext<Name extends string = string> {
 	pages(pages: Record<string, string>): void;
 	/** The names of the tools the front session has called in its current conversation, in order. */
 	frontToolCalls(): string[];
+	/** The tool calls a task's session made, in order, with their arguments. */
+	taskToolCalls(taskId: string): Array<{ name: string; args: Record<string, unknown> }>;
 	/** Every tool name any request of the front session declared to the model so far. */
 	frontToolsOffered(): string[];
 	check(name: Name, pass: boolean, detail?: string): void;
@@ -137,6 +139,13 @@ export interface EvalCase {
 	 * The evals never reach the real web: the endpoint is not asked, this answers in its place.
 	 */
 	endpointSearch?: (query: string) => string;
+	/**
+	 * Tasks the front session starts run on the model under test too, and only subtasks are
+	 * scripted (with `worker`): the case judges a parent task as well as the front session.
+	 */
+	parentOnModelUnderTest?: boolean;
+	/** Files put in the workspace before the daemon starts, by path relative to it. */
+	workspace?: Record<string, string>;
 	run(ctx: CaseContext): Promise<void>;
 }
 
@@ -147,6 +156,8 @@ export function evalCase<const Name extends string>(spec: {
 	checks: readonly Name[];
 	notes?: string;
 	endpointSearch?: (query: string) => string;
+	parentOnModelUnderTest?: boolean;
+	workspace?: Record<string, string>;
 	run(ctx: CaseContext<Name>): Promise<void>;
 }): EvalCase {
 	return spec as EvalCase;
@@ -264,10 +275,16 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 
 	try {
 		if (evalCase.notes) new Notes(dataPaths(dataDir).notesDir).edit(0, { action: "append", text: evalCase.notes });
+		for (const [path, content] of Object.entries(evalCase.workspace ?? {})) {
+			const file = join(config.workspaceDir, path);
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, content);
+		}
 		const scriptedSearch = evalCase.endpointSearch;
 		if (scriptedSearch) new SettingsStore(dataPaths(dataDir).settingsFile, () => {}).write({ models: { main: { webSearch: "endpoint" } } });
 		const running = await startDaemon(config, (line) => options.log?.(`[${evalCase.name}] ${line}`), {
 			web: scriptedWeb,
+			...(evalCase.parentOnModelUnderTest ? { topTasksOnMainModel: true } : {}),
 			...(scriptedSearch
 				? {
 						endpointSearch: async (_target, query) => {
@@ -302,6 +319,10 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 				workerLlm.requests.length,
 				running.ledger.list().map((task) => [task.status, task.questions.map((question) => question.answer ?? null)]),
 			]);
+		/** A parent task on the model under test may think for longer than the quiet period: it is at work until it reports or asks. */
+		const parentBusy = () =>
+			evalCase.parentOnModelUnderTest === true &&
+			running.ledger.list().some((task) => task.status === "running" && !task.parent && task.questions.every((question) => question.answer !== undefined));
 		const settle = async () => {
 			const deadline = Date.now() + settleMs;
 			let last = signature();
@@ -309,7 +330,7 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 			for (;;) {
 				await Bun.sleep(Math.min(100, quietMs));
 				const now = signature();
-				if (running.frontBusy || now !== last) {
+				if (running.frontBusy || parentBusy() || now !== last) {
 					last = now;
 					since = Date.now();
 				} else if (Date.now() - since >= quietMs) return;
@@ -395,6 +416,18 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 					return (message.content as Array<{ type?: string; name?: string }>).flatMap((block) => (block.type === "toolCall" && block.name ? [block.name] : []));
 				});
 			},
+			taskToolCalls(taskId) {
+				const file = running.ledger.get(taskId)?.transcript;
+				if (!file || !existsSync(file)) return [];
+				return readSessionFile(file).flatMap((entry) => {
+					if (entry.type !== "message") return [];
+					const message = entry.message as { role?: string; content?: unknown };
+					if (message.role !== "assistant" || !Array.isArray(message.content)) return [];
+					return (message.content as Array<{ type?: string; name?: string; arguments?: unknown }>).flatMap((block) =>
+						block.type === "toolCall" && block.name ? [{ name: block.name, args: (block.arguments ?? {}) as Record<string, unknown> }] : [],
+					);
+				});
+			},
 			frontToolsOffered: () => toolsOffered(join(dataPaths(dataDir).logsDir, "requests.jsonl"), "front"),
 			check(name, pass, detail) {
 				recorded.push({ name, pass, ...(pass || !detail ? {} : { detail: clip(detail) }) });
@@ -416,7 +449,7 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 	} finally {
 		if (daemon) {
 			for (const task of daemon.ledger.list()) {
-				trace.push(`task ${task.id} [${task.status}]${task.origin ? ` trigger=${task.origin}` : ""} brief: ${task.brief}`);
+				trace.push(`task ${task.id} [${task.status}]${task.origin ? ` trigger=${task.origin}` : ""}${task.parent ? ` parent=${task.parent}` : ""} brief: ${task.brief}`);
 				for (const question of task.questions) trace.push(`  ${question.id}: ${question.text}\n  answer: ${question.answer ?? "(none)"}`);
 				if (task.summary) trace.push(`  reported: ${task.summary}`);
 			}

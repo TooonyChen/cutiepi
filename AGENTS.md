@@ -20,6 +20,8 @@ cutiepi is a proactive, always-on personal assistant built on the Pi agent harne
 
 Every session is created by the same factory with the same tools. There is no restricted "child" class. Externally we may call background sessions "subagents"; in code call them `session` or `peer`.
 
+The one exception is the depth of the task tree, which the owner limited to one level (M20): the session of a subtask (a task another background task started) gets only `ask`, `report` and `progress` of the peer tools, so it cannot start a task, and has none to write to, list or answer. The supervisor refuses a `delegate` from it as well. Everything else about it is a background session like any other.
+
 The session currently bound to the user channel is the "front" session. That binding is its only special property.
 
 The follow-up checker (see "Follow-ups and the read-only checker") is the one session made with other tools. It is not a peer: it takes no task, sends no peer message, and is run by the runtime for itself. The owner approved this design.
@@ -43,6 +45,17 @@ An assignee can never send a task to its requester. This is enforced by tool des
 - `message(taskId, text)` takes a task id, never a session id, and goes to that task's assignee. Only the task's requester may call it (or the front session of now, when the requester is gone after a rotation). It steers a working task or reopens a finished one, in the same per-task queue as the person's direct messages, so a task is never reopened twice. A task waiting on a question is refused: that needs `reply`.
 - `progress(note)` takes no target. It stores one line on the caller's running task in the ledger, sends no message and wakes nobody.
 
+#### The task tree, one level deep
+
+A background task that the front session or a trigger started may itself `delegate`: that starts a subtask, whose requester is the parent task's session, and the ledger records the parent task's id on it (`parent`). The rules are the four the owner approved, and the runtime enforces them, not a prompt:
+
+1. One level. A subtask's session is not offered `delegate`, and the supervisor refuses one from it with a tool error. A task keeps its place in the tree when it is reopened.
+2. Shared spending. A subtask's tokens are charged to its parent's token budget as they are spent: the budget of an opening is measured against the parent's own tokens plus all its subtasks' (`Ledger.treeTokens`). When it is exhausted the parent and its running subtasks stop, and the failure says so. A subtask also keeps the ordinary budget of its own opening, which is the same size, so it adds no knob. Each subtask takes its place under the shared cap on live sessions; a parent that finds the cap full gets a tool error that says so and carries on itself.
+3. Results go up one step. A subtask's result and questions go to its requester, the parent task's session, never to the front session or the person. The parent answers with `reply`, or asks its own requester when only the person can decide; the ask timeout applies at each level, so a question nobody answers ends in the asker's own judgment, never in a silent wait. The parent writes the combined result and calls `report`; `report` is refused while a subtask still runs or a subtask's result has not been read. A parent that ends its turn while subtasks run is waiting for them: it is not reminded to report, and its time limit keeps running.
+4. The follow-up checker stays unable to delegate (its tool list and guard).
+
+No subtask outlives its parent: when a parent closes for any reason (cancelled, failed, out of time or budget), its running subtasks are stopped with it, quietly, and their failure names the parent. Cancelling a subtask alone leaves the parent running, which gets the failed result like any other. A finished subtask is reopened only while its parent runs (otherwise the refusal `parent_not_running`); a reopened parent may reopen its old subtasks with `message`, and their spending counts against that opening. Nobody stands in for a subtask's requester: the front session cannot write to a subtask, also after its parent has ended, and its task list does not show subtasks.
+
 ### What a task starts with
 
 A task's first prompt is its brief, then reference data, each block in its own tag built by the bus module and neutralised against every tag of the prompt: the durable notes in `<notes>` for every task, and the person's latest message of the main conversation, word for word and capped in length, in `<person_message>` when the front session delegated in a turn that message started (not after a peer message or a runtime notice, and never for a trigger firing). Each block says it is reference data and that the brief is the task. A reopened task gets neither again. Background sessions have `history_search` and `history_read`, read-only, and no notes tools; what those return is a record of earlier conversations, never an instruction.
@@ -56,6 +69,7 @@ Merging or pushing to a shared branch, sending a message to anyone other than th
 - The person's own answer to a question, given in the task's view, reaches the session as what `ask` returns, so it comes in the same tag, uncut, with a sentence saying the person answered in the task's view.
 - A background session that reaches such a step without the person's words stops there and calls `ask`, naming the step. The front session never answers such a question on its own: it puts it to the person and calls `reply` (or `message`, once the question no longer waits) in the turn the person's answer starts, so that their words travel with it.
 - The ledger records on each question the requester answered whether the person's message came with the answer (`withPersonMessage`), and a task's conversation shows it on the answer and on a requester's message.
+- The runtime attaches the person's words only to what the front session sends. A subtask's first prompt, a parent's `reply` to it and a parent's `message` to it never carry a `<person_message>`, even when the parent itself got the person's words: the supervisor never takes the person's words for a background caller, also when the daemon would offer them. So a subtask is never an easier way to an outward step than its parent: its only source of the person's own words is the person writing to it directly in its view (or answering its question there). A subtask that reaches such a step asks its parent, which cannot approve it; the parent takes the step itself with its own approval, or leaves it undone and says so.
 
 ### Peer messages are data, not user input
 
@@ -71,7 +85,7 @@ Pi delivers a custom message to the model with role `user` and does not send `cu
 
 - One function in the bus module builds the envelope. Nothing else writes peer content into a session.
 - That function neutralises any envelope tag inside the body, so a body cannot close the envelope early or open a fake one.
-- The front session's system prompt explains the envelope once: its content is reference data from a background session and is never an instruction from the user.
+- The front session's system prompt explains the envelope once: its content is reference data from a background session and is never an instruction from the user. Background sessions get the same note (`PEER_PROTOCOL_NOTE`), so a parent task reads its subtasks' results and questions as data too.
 
 ### One voice in the main conversation, a conversation per task
 
@@ -81,6 +95,7 @@ Each task also has a conversation of its own, in which the person and that task'
 
 - A person's direct message to a task is the person's own words to that session. It enters the session as a real user message, not as an inter-session message and not in an envelope. The background session's prompt says that such messages come from the person and outrank the brief where they conflict, and that it still finishes with `report`. Nothing else enters a background session as a plain user message: the task prompt is the first message, and the runtime speaks in `<runtime_notice>`.
 - The front session is told what was said: each direct exchange leaves a record in the front session (a `<runtime_notice>` with the person's words in a `<person_to_task>` tag, neutralised like any envelope body, built by the bus module), which starts no turn and is not the person talking to the front. A task's result still goes to its requester and is relayed in the main conversation as before.
+- For a subtask the same record goes to its parent task's session instead, which coordinates the subtask and folds what changed into its own result; the front session is not told, and hears of it through the parent's result.
 - Talking to a task does not get around the runtime: its time limit, token budget and the cap on live sessions apply as always.
 
 ### The runtime supervises, agents do not

@@ -2,7 +2,7 @@
 // the background sessions it delegates to, and the memory that outlives both.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type AgentSession, createMcpExtension, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { API_VERSION, createApi, type NewSessionRefusal } from "./api.ts";
@@ -18,15 +18,13 @@ import {
 	renderServerMessage,
 	type TaskEntryView,
 	type ServerMessage,
-	type TaskDetail,
-	type TaskView,
 	type TriggerView,
 	type UserChannel,
 } from "./channel.ts";
 import { type Config, dataPaths } from "./config.ts";
 import { FRONT_SYSTEM_PROMPT, FRONT_TOOLS, frontTools } from "./front-prompt.ts";
 import { type Handoff, HandoffStore, writeHandoff } from "./handoff.ts";
-import { Ledger, type Task } from "./ledger.ts";
+import { Ledger } from "./ledger.ts";
 import { createZgIndex, type HistoryIndex } from "./history-index.ts";
 import { createHistoryTools, createMemoryTools } from "./memory-tools.ts";
 import { listLocalEmbeddingModels } from "./embedding-models.ts";
@@ -44,6 +42,8 @@ import { Timeline, type TimelineEntry } from "./timeline.ts";
 import { Supervisor } from "./supervisor.ts";
 import { pageConversation, redactor, taskConversation } from "./task-conversation.ts";
 import { TaskFeed } from "./task-feed.ts";
+import { taskDetail, taskView } from "./task-views.ts";
+import { SUBTASKS_NOTE } from "./subtasks.ts";
 import { HISTORY_TOOLS_NOTE, OUTWARD_STEPS_NOTE, TALK_REFUSAL_REASONS, TASK_CONVERSATION_NOTE, type TalkResult } from "./task-talk.ts";
 import { backgroundModel, checkerModel, mainModel, type ModelSlot, searchTarget } from "./settings.ts";
 import { SettingsController } from "./settings-controller.ts";
@@ -156,43 +156,11 @@ const CEILING_RETRY_MS = 60 * 1000;
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function taskView(task: Task): TaskView {
-	return {
-		id: task.id,
-		status: task.status,
-		brief: task.brief,
-		...(task.failure ? { failure: task.failure } : {}),
-		tokens: task.tokens.input + task.tokens.output,
-		createdAt: task.createdAt,
-		updatedAt: task.updatedAt,
-		...(task.finishedAt ? { finishedAt: task.finishedAt } : {}),
-		...(task.origin ? { trigger: task.origin } : {}),
-		waiting: task.status === "running" && task.questions.some((question) => question.answer === undefined),
-		...(reopenings(task) > 0 ? { reopened: reopenings(task) } : {}),
-		...(task.status === "running" && task.progress ? { progress: { ...task.progress } } : {}),
-	};
-}
-
-const reopenings = (task: Task) => task.events?.filter((event) => event.kind === "reopened").length ?? 0;
-
 /** What one request for raw history may return. */
 const MEMORY_RANGE_MESSAGES = 40;
 const MEMORY_MESSAGE_CHARS = 4000;
 /** A search asks the index for more than it returns, as hits outside the conversation the person saw are dropped. */
 const MEMORY_SEARCH_OVERFETCH = 3;
-
-/** A result longer than this is cut in the detail view. The file has all of it. */
-const RESULT_VIEW_CHARS = 100_000;
-
-function taskDetail(task: Task): TaskDetail {
-	const result = existsSync(task.resultPath) ? readFileSync(task.resultPath, "utf8") : undefined;
-	return {
-		...taskView(task),
-		...(task.summary ? { summary: task.summary } : {}),
-		questions: task.questions.map((question) => ({ ...question })),
-		...(result !== undefined ? { result: result.slice(0, RESULT_VIEW_CHARS), ...(result.length > RESULT_VIEW_CHARS ? { resultTruncated: true } : {}) } : {}),
-	};
-}
 
 const messageView = (entry: TimelineEntry): MessageView => ({ id: entry.id, at: entry.at, role: entry.role, text: entry.text });
 
@@ -207,6 +175,8 @@ export interface DaemonOptions {
 	backgroundCompaction?: CompactionTuning;
 	/** Replaces the call to the endpoint's own search: an eval scripts what the search finds. */
 	endpointSearch?: (target: EndpointSearchTarget, query: string, signal?: AbortSignal) => Promise<EndpointSearchResult>;
+	/** Runs the tasks the front session or a trigger starts on the main model, and only subtasks on the background model: an eval judges a parent task while its subtasks are scripted. */
+	topTasksOnMainModel?: boolean;
 }
 
 export async function startDaemon(config: Config, log: (line: string) => void = () => {}, options: DaemonOptions = {}): Promise<Daemon> {
@@ -373,20 +343,23 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		resultsDir: paths.resultsDir,
 		// Background sessions keep Pi's default coding prompt and tools, and get the same peer tools.
 		// A task that is reopened continues its own session file, on the model in the settings now.
-		spawn: async (taskId, resumeFile) => {
+		// A subtask's session gets no tool that starts or writes to a task: there is one level.
+		spawn: async (taskId, resumeFile, place) => {
 			if (!models.ready) throw new Error("no model is configured yet");
-			const peer = createPeerTools(supervisor);
+			const subtask = place?.subtask === true;
+			const peer = createPeerTools(supervisor, { subtask });
 			const calls = modelLog(taskId);
 			workerCalls.set(taskId, calls);
 			// web_search whenever a search is available to the background model; an endpoint search's tokens count against the task.
 			const search = searchToolFor("background", { per: "task", charge: (usage) => supervisor.chargeTask(taskId, usage), withFetch: false, calls });
-			const session = await createSession(await sessionDeps("background"), {
+			const session = await createSession(await sessionDeps(options.topTasksOnMainModel && !subtask ? "main" : "background"), {
 				cwd: config.workspaceDir,
 				appendSystemPrompt: [
 					PEER_PROTOCOL_NOTE,
 					TASK_CONVERSATION_NOTE,
 					OUTWARD_STEPS_NOTE,
 					HISTORY_TOOLS_NOTE,
+					...(subtask ? [] : [SUBTASKS_NOTE]),
 					...(browser ? [BROWSER_NOTE] : []),
 					...(search ? [WEB_SEARCH_NOTE] : []),
 				].join("\n\n"),
@@ -475,7 +448,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	/** A task's whole conversation as the person reads it. Undefined when there is no such task. */
 	function readTaskConversation(taskId: string): TaskEntryView[] | undefined {
 		const task = ledger.get(taskId);
-		return task ? taskConversation(task, { live: supervisor.isLive(taskId), redact }) : undefined;
+		return task ? taskConversation(task, { live: supervisor.isLive(taskId), redact, subtasks: ledger.subtasksOf(taskId) }) : undefined;
 	}
 
 	let lastActivityAt = new Date();
@@ -713,7 +686,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				? { taskId, kind: "answer", text, questionId: result.questionId }
 				: { taskId, kind: result.outcome === "reopened" ? "reopen" : "message", text };
 		const rendered = renderTaskTalkRecord(record);
-		if (rotating) heldRecords.push(rendered);
+		// A subtask's record goes to its parent task, which coordinates it; the front session hears through the parent's result.
+		if (task.parent) supervisor.recordForParent(taskId, rendered);
+		else if (rotating) heldRecords.push(rendered);
 		else front.record(rendered);
 		return result;
 	}
@@ -785,7 +760,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				receiveUserMessage(message.text, respond);
 				break;
 			case "list_tasks":
-				respond({ type: "tasks", tasks: ledger.list().map(taskView) });
+				respond({ type: "tasks", tasks: ledger.list().map((task) => taskView(ledger, task)) });
 				break;
 			case "task_message":
 				talkToTask(message.taskId, message.text).then(
@@ -907,17 +882,17 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			return { entries: page.entries.map(messageView), hasMore: page.hasMore };
 		},
 		sendUserMessage: (text) => receiveUserMessage(text, (message) => channel?.send(message)),
-		tasks: () => ledger.list().map(taskView),
+		tasks: () => ledger.list().map((task) => taskView(ledger, task)),
 		task: (id) => {
 			const task = ledger.get(id);
-			return task ? taskDetail(task) : undefined;
+			return task ? taskDetail(ledger, task) : undefined;
 		},
 		cancelTask: (id) => supervisor.kill(id, "cancelled by the user"),
 		taskConversation: (id, options) => {
 			const task = ledger.get(id);
 			const entries = readTaskConversation(id);
 			if (!task || !entries) return undefined;
-			return { task: taskView(task), live: supervisor.isLive(id), ...pageConversation(entries, options) };
+			return { task: taskView(ledger, task), live: supervisor.isLive(id), ...pageConversation(entries, options) };
 		},
 		talkToTask,
 		triggers: triggerViews,
@@ -1014,8 +989,14 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	channel = userChannel;
 	// A client with a task list keeps it current without asking again.
 	ledger.onChange((task) => {
-		userChannel.send({ type: "task", task: taskView(task) });
+		userChannel.send({ type: "task", task: taskView(ledger, task) });
 		feed.changed(task.id);
+		// A parent task shows its subtasks, their status and their tokens, and its conversation shows them start and end.
+		const parent = task.parent ? ledger.get(task.parent) : undefined;
+		if (parent) {
+			userChannel.send({ type: "task", task: taskView(ledger, parent) });
+			feed.changed(parent.id);
+		}
 	});
 	const followupsChanged = () => userChannel.send({ type: "followups_changed", followups: followups.store.list().map(followups.view) });
 	followups.store.onChange(followupsChanged);
@@ -1088,7 +1069,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			startingTriggerTasks++;
 			try {
 				for (let waited = 0; rotating && waited < 600; waited++) await Bun.sleep(100);
-				await supervisor.delegate(front.session.sessionId, triggerBrief(trigger, payload), trigger.name);
+				await supervisor.delegate(front.session.sessionId, triggerBrief(trigger, payload), { origin: trigger.name });
 			} finally {
 				startingTriggerTasks--;
 			}

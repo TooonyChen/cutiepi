@@ -97,6 +97,30 @@ export interface ConversationOptions {
 	live: boolean;
 	/** Applied to every text the view returns. */
 	redact: (text: string) => string;
+	/** The subtasks the task started, so their start, questions and results show as such. */
+	subtasks?: readonly Task[];
+}
+
+/** The attributes of a peer envelope, which the bus module wrote and cleaned. */
+function envelopeAttributes(text: string): Record<string, string> {
+	const open = /^\s*<peer_message ([^>]*)>/.exec(text)?.[1] ?? "";
+	return Object.fromEntries([...open.matchAll(/(\w+)="([^"]*)"/g)].map((match) => [match[1] as string, match[2] as string]));
+}
+
+/**
+ * A peer message from one of the task's subtasks as an entry: its question, or its result
+ * without the line that names the result file. Undefined for anything else.
+ */
+function subtaskEntry(text: string, at: string, subtaskIds: ReadonlySet<string>): Draft | undefined {
+	const attrs = envelopeAttributes(text);
+	const taskId = attrs.task;
+	if (!taskId || !subtaskIds.has(taskId)) return undefined;
+	const body = unwrapPeer(text);
+	if (attrs.type === "question" && attrs.question) return { at, kind: "subtask_question", taskId, questionId: attrs.question, ...cut(body) };
+	if (attrs.type === "result" && (attrs.status === "done" || attrs.status === "failed")) {
+		return { at, kind: "subtask_result", taskId, status: attrs.status, ...cut(body.replace(/\n*Full result file: [^\n]*$/, "")) };
+	}
+	return undefined;
 }
 
 /** Builds the whole conversation of a task, oldest first. */
@@ -107,6 +131,8 @@ export function taskConversation(task: Task, options: ConversationOptions): Task
 
 export function buildConversation(task: Task, entries: readonly Entry[], options: ConversationOptions): TaskEntryView[] {
 	const drafts: Draft[] = [{ at: task.createdAt, kind: "brief", ...cut(task.brief) }];
+	const subtasks = options.subtasks ?? [];
+	const subtaskIds = new Set(subtasks.map((subtask) => subtask.id));
 
 	// Tool results by call, and the last assistant message: a call in it may still be running.
 	const results = new Map<string, { message: PiMessage; at: string }>();
@@ -158,7 +184,7 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 				const written = requesterMessage(text);
 				drafts.push({ at, kind: "requester", ...cut(written.text), ...(written.withPersonMessage ? { withPersonMessage: true as const } : {}) });
 			}
-			else drafts.push({ at, kind: "peer", ...cut(text) });
+			else drafts.push(subtaskEntry(text, at, subtaskIds) ?? { at, kind: "peer", ...cut(text) });
 			return;
 		}
 		if (entry.type !== "message") return;
@@ -189,6 +215,12 @@ export function buildConversation(task: Task, entries: readonly Entry[], options
 					continue;
 				}
 				if (NOT_STEPS.has(tool)) continue;
+				// A delegate call that started a subtask shows as the subtask's start. One that was refused stays a step, with its error.
+				const started = tool === "delegate" ? subtasks.find((subtask) => subtask.callId === block.id) : undefined;
+				if (started) {
+					drafts.push({ at, kind: "subtask_started", taskId: started.id, ...cut(started.brief) });
+					continue;
+				}
 				const result = results.get(block.id);
 				const output = result ? textOf(result.message.content) : undefined;
 				drafts.push({

@@ -2,13 +2,15 @@
 // and progress. Every session gets the same extension. None of the tools takes a
 // target session, so a task can never be sent back to its requester: message takes
 // a task id and only reaches that task's assignee, and only from its requester.
+// The session of a subtask gets only ask, report and progress: it cannot start a
+// task (there is one level), so it has none to write to, list or answer.
 
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 /** What the tools need from the runtime. The caller is always identified by its own session id. */
 export interface PeerOps {
-	delegate(callerId: string, brief: string): Promise<{ taskId: string }>;
+	delegate(callerId: string, brief: string, options?: { toolCallId?: string }): Promise<{ taskId: string }>;
 	ask(callerId: string, question: string, signal: AbortSignal | undefined, toolCallId?: string): Promise<string>;
 	reply(callerId: string, questionId: string, text: string): void;
 	report(callerId: string, summary: string, status: "done" | "failed"): { taskId: string };
@@ -31,11 +33,22 @@ export type SendPeerMessage = (
 
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: {} });
 
-export function createPeerTools(ops: PeerOps): { extension: ExtensionFactory; sendMessage: SendPeerMessage } {
+/** The tools a subtask's session gets: the ones that serve its own task. */
+export const SUBTASK_PEER_TOOLS = ["ask", "report", "progress"] as const;
+
+export function createPeerTools(ops: PeerOps, options: { subtask?: boolean } = {}): { extension: ExtensionFactory; sendMessage: SendPeerMessage } {
 	let pi: ExtensionAPI | undefined;
 
-	const extension: ExtensionFactory = (api) => {
-		pi = api;
+	const extension: ExtensionFactory = (pi_) => {
+		pi = pi_;
+		// The session of a subtask is not offered the tools that start, write to, list or answer a task.
+		const api: Pick<ExtensionAPI, "registerTool"> = options.subtask
+			? {
+					registerTool: (tool) => {
+						if ((SUBTASK_PEER_TOOLS as readonly string[]).includes(tool.name)) pi_.registerTool(tool);
+					},
+				}
+			: pi_;
 
 		api.registerTool({
 			name: "delegate",
@@ -46,8 +59,8 @@ export function createPeerTools(ops: PeerOps): { extension: ExtensionFactory; se
 			parameters: Type.Object({
 				brief: Type.String({ description: "Self-contained description of the work." }),
 			}),
-			async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-				const { taskId } = await ops.delegate(ctx.sessionManager.getSessionId(), params.brief);
+			async execute(toolCallId, params, _signal, _onUpdate, ctx) {
+				const { taskId } = await ops.delegate(ctx.sessionManager.getSessionId(), params.brief, { toolCallId });
 				return text(`Task ${taskId} started in a background session. Its result will arrive as a peer message.`);
 			},
 		});
