@@ -8,7 +8,17 @@ import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-
 import type { Bus, Endpoint } from "./bus.ts";
 import type { Ledger, Task } from "./ledger.ts";
 import type { PeerOps, SendPeerMessage } from "./peer-tools.ts";
-import { REOPENED_NOTICE, REPORT_REMINDER, type TalkResult, UNREAD_PERSON_MESSAGE } from "./task-talk.ts";
+import {
+	messageWhileWaiting,
+	REOPENED_BY_REQUESTER_NOTICE,
+	REOPENED_NOTICE,
+	REPORT_REMINDER,
+	TALK_REFUSAL_REASONS,
+	type TalkResult,
+	UNREAD_MESSAGES,
+	UNREAD_PERSON_MESSAGE,
+	UNREAD_REQUESTER_MESSAGE,
+} from "./task-talk.ts";
 import { sessionEntryCount } from "./transcript.ts";
 
 export interface Limits {
@@ -34,6 +44,8 @@ interface Worker {
 	/** Set once the session has been reminded to call report. */
 	nudged: boolean;
 	disposed: boolean;
+	/** Messages of the requester delivered to the session and not read by it yet. */
+	unreadMessages: number;
 	/** Tokens the task had spent before this opening. The budget applies to each opening. */
 	spentBefore: number;
 	/** Settles once the session has been removed from the runtime. */
@@ -47,6 +59,9 @@ interface PendingQuestion {
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Who writes to a task: the person from its view, or its requester with the message tool. */
+type Writer = { by: "person"; text: string } | { by: "requester"; callerId: string; text: string };
 
 export class Supervisor implements PeerOps {
 	private readonly workers = new Map<string, Worker>();
@@ -98,6 +113,10 @@ export class Supervisor implements PeerOps {
 					case "result":
 						// Without a wake the message is stored in the transcript and read on the next turn.
 						peer.sendMessage({ customType: "peer.result", content: text }, { deliverAs: "followUp", triggerTurn: wake });
+						break;
+					case "message":
+						// Read after the step running now, before the next model call; on an idle session it starts a turn.
+						peer.sendMessage({ customType: "peer.message", content: text }, { deliverAs: "steer", triggerTurn: wake });
 						break;
 				}
 			},
@@ -170,6 +189,7 @@ export class Supervisor implements PeerOps {
 			unregister: this.attach(peer),
 			nudged: false,
 			disposed: false,
+			unreadMessages: 0,
 			spentBefore,
 			retired,
 			markRetired,
@@ -177,6 +197,8 @@ export class Supervisor implements PeerOps {
 		worker.unsubscribe = peer.session.subscribe((event) => {
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				this.recordSpend(worker, event.message.usage);
+			} else if (event.type === "message_start" && event.message.role === "custom" && event.message.customType === "peer.message") {
+				worker.unreadMessages = Math.max(0, worker.unreadMessages - 1);
 			} else if (event.type === "agent_settled") {
 				this.onSettled(worker);
 			}
@@ -255,9 +277,12 @@ export class Supervisor implements PeerOps {
 	report(callerId: string, summary: string, status: "done" | "failed"): { taskId: string } {
 		const task = this.deps.ledger.runningTaskOf(callerId);
 		if (!task) throw new Error("report is only available while you are working on a delegated task.");
-		// A message of the person that is still queued would be read only after the task is
-		// closed, and its answer would reach nobody. The session reads it first.
-		if (this.workers.get(task.id)?.session.getSteeringMessages().length) throw new Error(UNREAD_PERSON_MESSAGE);
+		// A message of the person or the requester that is still queued would be read only after
+		// the task is closed, and its answer would reach nobody. The session reads it first.
+		const worker = this.workers.get(task.id);
+		const person = (worker?.session.getSteeringMessages().length ?? 0) > 0;
+		const requester = (worker?.unreadMessages ?? 0) > 0;
+		if (person || requester) throw new Error(person && requester ? UNREAD_MESSAGES : person ? UNREAD_PERSON_MESSAGE : UNREAD_REQUESTER_MESSAGE);
 		this.close(task.id, status === "done" ? { status, summary } : { status, failure: "reported as failed by the session", summary });
 		return { taskId: task.id };
 	}
@@ -270,10 +295,38 @@ export class Supervisor implements PeerOps {
 	 * that has finished is reopened with them. The runtime's limits apply as always.
 	 */
 	talk(taskId: string, text: string): Promise<TalkResult> {
+		return this.inTurn(taskId, () => this.talkInTurn(taskId, { by: "person", text }));
+	}
+
+	/**
+	 * The requester writes to a task it gave, with the message tool. A task at work gets it as a
+	 * peer message that steers it; a task that has finished is reopened with it. A task that waits
+	 * on a question is refused: that needs reply. It shares the person's queue, so a task is never
+	 * reopened twice, whoever writes.
+	 */
+	async message(callerId: string, taskId: string, text: string): Promise<{ outcome: "steered" | "reopened" }> {
+		if (!text.trim()) throw new Error("The message is empty.");
+		const result = await this.inTurn(taskId, () => this.talkInTurn(taskId, { by: "requester", callerId, text }));
+		if ("refused" in result) {
+			if (result.refused === "unknown_task") throw new Error(`There is no task ${taskId}.`);
+			throw new Error(`Task ${taskId} did not get the message. ${TALK_REFUSAL_REASONS[result.refused]}${result.detail ? ` (${result.detail})` : ""}`);
+		}
+		if (result.outcome === "answered") throw new Error(`Task ${taskId} took the message as an answer.`);
+		return { outcome: result.outcome };
+	}
+
+	/** Whether the caller may write to the task: it is the task's requester, or stands in for one that is gone. */
+	private mayWrite(callerId: string, task: Task): boolean {
+		if (task.requester === callerId) return true;
+		return !this.deps.bus.has(task.requester) && this.deps.fallbackRequester?.() === callerId;
+	}
+
+	/** Runs `work` once every earlier message to the task has been handled. */
+	private inTurn<T>(taskId: string, work: () => Promise<T>): Promise<T> {
 		// Messages to one task are handled one after the other. A second message that arrives
 		// while the first reopens the task finds it running, so a task is never reopened twice.
 		const previous = this.talking.get(taskId) ?? Promise.resolve();
-		const turn = previous.then(() => this.talkInTurn(taskId, text));
+		const turn = previous.then(work);
 		const settled = turn.then(
 			() => undefined,
 			() => undefined,
@@ -288,28 +341,30 @@ export class Supervisor implements PeerOps {
 	/** Messages to each task that are being handled, chained in the order they came. */
 	private readonly talking = new Map<string, Promise<void>>();
 
-	private async talkInTurn(taskId: string, text: string): Promise<TalkResult> {
+	/** Handles one message to a task, in its turn. Throws when the requester may not write to it. */
+	private async talkInTurn(taskId: string, writer: Writer): Promise<TalkResult> {
 		const { ledger } = this.deps;
 		if (this.stopped) return { refused: "shutting_down" };
 		if (!ledger.get(taskId)) return { refused: "unknown_task" };
 		const task = ledger.get(taskId) as Task;
+		if (writer.by === "requester" && !this.mayWrite(writer.callerId, task)) {
+			throw new Error(`Task ${taskId} was not delegated by you, so you cannot write to it.`);
+		}
 
 		if (task.status === "running") {
 			const question = [...this.pending.entries()].find(([, waiting]) => waiting.taskId === taskId);
 			if (question) {
 				const [questionId, waiting] = question;
-				ledger.answerQuestion(questionId, text, "person");
-				waiting.settle({ answer: text });
+				if (writer.by === "requester") throw new Error(messageWhileWaiting(taskId, questionId));
+				ledger.answerQuestion(questionId, writer.text, "person");
+				waiting.settle({ answer: writer.text });
 				return { outcome: "answered", questionId };
 			}
 			const worker = this.workers.get(taskId);
 			if (!worker || worker.disposed) return { refused: "task_not_live" };
-			// The person's words restart the work, so the session may be reminded to report once more.
+			// New words restart the work, so the session may be reminded to report once more.
 			worker.nudged = false;
-			// Queued as a steering message while the session works, the start of a turn while it is idle.
-			worker.session.prompt(text, { expandPromptTemplates: false, streamingBehavior: "steer" }).catch((error: unknown) => {
-				this.deps.log?.(`task ${taskId}: the person's message could not be delivered: ${errorText(error)}`);
-			});
+			if (!this.deliver(worker, task, writer)) return { refused: "task_not_live" };
 			return { outcome: "steered" };
 		}
 
@@ -322,13 +377,32 @@ export class Supervisor implements PeerOps {
 			clearTimeout(timer);
 			if (!gone) return { refused: "task_busy" };
 		}
-		return this.reopen(taskId, text);
+		return this.reopen(taskId, writer);
+	}
+
+	/**
+	 * Puts a message into the task's session: the person's as a user message, the requester's as a
+	 * peer message. Either is queued as a steering message while the session works, and starts a
+	 * turn while it is idle. Returns false when the session is not on the bus.
+	 */
+	private deliver(worker: Worker, task: Task, writer: Writer, onError?: (error: unknown) => void): boolean {
+		if (writer.by === "person") {
+			worker.session.prompt(writer.text, { expandPromptTemplates: false, streamingBehavior: "steer" }).catch((error: unknown) => {
+				if (onError) onError(error);
+				else this.deps.log?.(`task ${task.id}: the person's message could not be delivered: ${errorText(error)}`);
+			});
+			return true;
+		}
+		worker.unreadMessages++;
+		const sent = this.deps.bus.send({ type: "message", taskId: task.id, from: writer.callerId, to: task.assignee, text: writer.text });
+		if (!sent) worker.unreadMessages--;
+		return sent;
 	}
 
 	/** Sessions being removed from the runtime right now, by task. */
 	private readonly retiring = new Map<string, Promise<void>>();
 
-	private reopen(taskId: string, text: string): Promise<TalkResult> {
+	private reopen(taskId: string, writer: Writer): Promise<TalkResult> {
 		const { ledger, bus, limits } = this.deps;
 		const task = ledger.get(taskId) as Task;
 		if (this.stopped) return Promise.resolve({ refused: "shutting_down" });
@@ -351,13 +425,13 @@ export class Supervisor implements PeerOps {
 			// The result goes where it went before, unless that session is gone, as a front session is after a rotation.
 			const fallback = this.deps.fallbackRequester?.();
 			const requester = !bus.has(task.requester) && fallback ? fallback : undefined;
-			ledger.reopen(taskId, { anchor: peer.session.sessionManager.getEntryCount(), ...(requester ? { requester } : {}) });
+			ledger.reopen(taskId, { anchor: peer.session.sessionManager.getEntryCount(), by: writer.by, ...(requester ? { requester } : {}) });
 			const worker = this.startWorker(taskId, peer, task.tokens.input + task.tokens.output);
-			// The notice is written to the idle session without starting a turn, so it comes before the person's message.
-			worker.sendMessage({ customType: "runtime.notice", content: REOPENED_NOTICE }, { deliverAs: "steer", triggerTurn: false });
-			worker.session.prompt(text, { expandPromptTemplates: false, streamingBehavior: "steer" }).catch((error: unknown) => {
-				void this.fail(taskId, `the reopened session could not start: ${errorText(error)}`);
-			});
+			// The notice is written to the idle session without starting a turn, so it comes before the message.
+			const notice = writer.by === "person" ? REOPENED_NOTICE : REOPENED_BY_REQUESTER_NOTICE;
+			worker.sendMessage({ customType: "runtime.notice", content: notice }, { deliverAs: "steer", triggerTurn: false });
+			const failed = (error: unknown) => void this.fail(taskId, `the reopened session could not start: ${errorText(error)}`);
+			if (!this.deliver(worker, ledger.get(taskId) as Task, writer, failed)) failed(new Error("its session is not on the bus"));
 			return { outcome: "reopened" };
 		})().finally(() => {
 			this.starting--;
@@ -371,9 +445,18 @@ export class Supervisor implements PeerOps {
 			.map((task) => {
 				const outcome = task.status === "failed" ? ` Failure: ${task.failure ?? "unknown"}.` : "";
 				const summary = task.summary ? ` Summary: ${task.summary.slice(0, 300)}` : "";
-				return `${task.id} [${task.status}] ${task.brief.slice(0, 120).replace(/\s+/g, " ")}${outcome}${summary}`;
+				const progress = task.status === "running" && task.progress ? ` Progress (${task.progress.at}): ${task.progress.text}` : "";
+				return `${task.id} [${task.status}] ${task.brief.slice(0, 120).replace(/\s+/g, " ")}${outcome}${progress}${summary}`;
 			})
 			.join("\n");
+	}
+
+	progress(callerId: string, note: string): string {
+		const task = this.deps.ledger.runningTaskOf(callerId);
+		if (!task) throw new Error("progress is only available while you are working on a delegated task.");
+		if (!note.trim()) throw new Error("The progress note is empty.");
+		// Stored in the ledger only. No peer message: it wakes nobody.
+		return this.deps.ledger.setProgress(task.id, note) as string;
 	}
 
 	// ---------- supervision ----------
@@ -417,7 +500,7 @@ export class Supervisor implements PeerOps {
 		const open = ledger.get(taskId);
 		if (!open || !ledger.finish(taskId, outcome, this.anchorOf(open))) return false;
 		const task = ledger.get(taskId) as Task;
-		// The person reopened it and is waiting for this result, so it is no longer scheduled work.
+		// The person or its requester reopened it and is waiting for this result, so it is no longer scheduled work.
 		const reopened = task.events?.some((event) => event.kind === "reopened") ?? false;
 
 		const worker = this.workers.get(taskId);
@@ -453,7 +536,7 @@ export class Supervisor implements PeerOps {
 		// model read from or wrote to the cache was still processed, so it counts.
 		const input = usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
 		const task = this.deps.ledger.addTokens(worker.taskId, { input, output: usage.output });
-		// Each opening of a task has the whole budget: a reopening is the person's own new request.
+		// Each opening of a task has the whole budget: a reopening is a new request, of the person or of the requester.
 		const spent = task.tokens.input + task.tokens.output - worker.spentBefore;
 		if (task.status === "running" && spent > this.deps.limits.taskTokenBudget) {
 			void this.kill(worker.taskId, `token budget of ${this.deps.limits.taskTokenBudget} exceeded (${spent} spent)`);

@@ -143,7 +143,7 @@ test("delegate, one clarifying question, report: the user hears only the front s
 	if (!firstWorker) throw new Error("no worker request");
 	expect(systemPromptOf(firstWorker)).toContain("coding assistant running inside pi");
 	expect(toolNamesOf(firstWorker).sort()).toEqual(
-		["ask", "bash", "delegate", "edit", "history_read", "history_search", "read", "reply", "report", "tasks", "write"].sort(),
+		["ask", "bash", "delegate", "edit", "history_read", "history_search", "message", "progress", "read", "reply", "report", "tasks", "write"].sort(),
 	);
 	// report ends the session's run: ask, write, report, and no request after that.
 	expect(worker).toHaveLength(3);

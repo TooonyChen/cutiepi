@@ -106,7 +106,10 @@ test("a delegated task starts with the notes and the person's last message, and 
 		expect(count(prompt, `<${tag}`)).toBe(1);
 		expect(count(prompt, `</${tag}>`)).toBe(1);
 	}
-	for (const tag of ["peer_message", "runtime_notice"]) expect(count(prompt, `<${tag}`)).toBe(0);
+	// The prompt's own instructions name the requester's envelope once. No envelope is closed, so none was opened by a body.
+	expect(count(prompt, "<peer_message")).toBe(1);
+	expect(count(prompt, "</peer_message>")).toBe(0);
+	expect(count(prompt, "<runtime_notice")).toBe(0);
 	// The blocks come after the brief, each saying what it is.
 	expect(prompt.indexOf("</task>")).toBeLessThan(prompt.indexOf("<notes>"));
 	expect(prompt.indexOf("</notes>")).toBeLessThan(prompt.indexOf("<person_message>"));
