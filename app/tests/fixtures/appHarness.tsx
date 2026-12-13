@@ -1,7 +1,7 @@
 // Mounts the real Main screen on the in-memory daemon, with the calls the app
 // made shown in a line at the bottom so tests can read them. `controls` are buttons
 // under it that make the daemon do something (a live entry, a dropped connection)
-// when a test presses them.
+// when a test presses them; they sit at the top, where no toast covers them.
 
 import { Text, View, mount, signal } from "nsh";
 import { Button } from "nsh/base";
@@ -37,6 +37,14 @@ export function mountApp(
   void loadPrefs().then((loaded) => prefs.set(loaded));
   mount(() => (
     <View testID="app-root" class={`flex-1 bg-canvas ${baseText}`}>
+      {/* At the top, where a toast never covers them. */}
+      <View class="flex-row flex-wrap gap-1">
+        {Object.entries(options.controls ?? {}).map(([name, run]) => (
+          <Button testID={`ctl-${name}`} onPress={() => run(daemon)} class="h-4 px-1">
+            <Text class="text-[8px]">{`ctl ${name}`}</Text>
+          </Button>
+        ))}
+      </View>
       <If when={prefs()}>
         {(loaded) => (
           <Main
@@ -55,13 +63,6 @@ export function mountApp(
         )}
       </If>
       <Text class="h-5 text-[9px]" testID="calls">{`calls: ${calls()}`}</Text>
-      <View class="flex-row gap-1">
-        {Object.entries(options.controls ?? {}).map(([name, run]) => (
-          <Button testID={`ctl-${name}`} onPress={() => run(daemon)} class="h-4 px-1">
-            <Text class="text-[8px]">{`ctl ${name}`}</Text>
-          </Button>
-        ))}
-      </View>
     </View>
   ));
   return daemon;
@@ -95,17 +96,6 @@ export const appControls: Record<string, (daemon: Daemon) => void> = {
   },
   said: (daemon) => daemon.putEntry("t4", { n: daemon.nextN("t4"), at: new Date().toISOString(), kind: "assistant", text: "我比较了三家，A 最便宜。" }),
   step: (daemon) => nextStep(daemon, "<script>alert(1)</script> & **not bold**"),
-  // The step in progress ends, ok or failed, and no other starts: the run is over.
-  stepDone: (daemon) => endStep(daemon, "ok"),
-  stepFail: (daemon) => endStep(daemon, "error"),
-  // A word from the session, then a new run of one step in progress.
-  single: (daemon) => {
-    endStep(daemon, "ok");
-    const at = new Date().toISOString();
-    daemon.putEntry("t4", { n: daemon.nextN("t4"), at, kind: "assistant", text: "再看最后一家。" });
-    const n = daemon.nextN("t4");
-    daemon.putEntry("t4", { n, at, kind: "step", id: `call_${n}`, tool: "bash", summary: "curl -s https://example.com/last", status: "running" });
-  },
   // The connection drops; while it is down the task writes two entries nobody is told about.
   drop: (daemon) => {
     daemon.dropSocket();
@@ -131,4 +121,15 @@ export const appControls: Record<string, (daemon: Daemon) => void> = {
     ),
   ),
   "refuse-off": (daemon) => delete daemon.state.refuseTask,
+  // (Last, so the controls a phone reaches stay the same.) The step in progress ends, ok or failed, and no other starts: the run is over.
+  stepDone: (daemon) => endStep(daemon, "ok"),
+  stepFail: (daemon) => endStep(daemon, "error"),
+  // A word from the session, then a new run of one step in progress.
+  single: (daemon) => {
+    endStep(daemon, "ok");
+    const at = new Date().toISOString();
+    daemon.putEntry("t4", { n: daemon.nextN("t4"), at, kind: "assistant", text: "再看最后一家。" });
+    const n = daemon.nextN("t4");
+    daemon.putEntry("t4", { n, at, kind: "step", id: `call_${n}`, tool: "bash", summary: "curl -s https://example.com/last", status: "running" });
+  },
 };

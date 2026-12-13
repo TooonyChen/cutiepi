@@ -72,7 +72,8 @@ test("icons, not words: a task's state is an icon in the conversation, on the ac
   await app.press("id:task-t4");
   await app.waitFor("id:task-status");
   expect(app.shows("label:正在做")).toBe(true);
-  expect(app.count("id:step-running")).toBe(1);
+  // The run in progress turns beside its folded line.
+  expect(app.count("id:run-working")).toBe(1);
 });
 
 test("ways in: the question card's task chip opens the waiting task, its question above the composer, which has the focus", async () => {

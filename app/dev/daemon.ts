@@ -202,7 +202,9 @@ function worker(last: { role: string; text: string }, request: RecordedRequest):
 		if (kind === "browser" && last.text.includes("Example login")) return call("ask", { question: "要现在登录 X 吗？" });
 		if (kind === "plain") return call("report", { summary: "整理好了，一共 3 件事。" });
 		// Anything else is the user's answer to the question.
-		return call("report", { summary: `按你的回答办了：${last.text.slice(0, 40)}` });
+		// The answer may come in an envelope (a person's answer does); report the words alone.
+		const answer = last.text.replace(/<\/?[a-z_]+_message[^>]*>/g, "").trim();
+		return call("report", { summary: `按你的回答办了：${answer.slice(0, 40)}` });
 	}
 	return { text: "…" };
 }
