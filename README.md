@@ -65,11 +65,13 @@ A background task is like a helper you can look in on. In the app, open a task t
 - While it works, what you write reaches it as your own message and steers the work. It is read when the step running now has finished.
 - Once it has finished, what you write reopens it: its session continues from its file with everything it did before, and when it reports again the assistant tells you the result as usual. A cancelled, failed or timed-out task can be reopened too.
 
+Every task starts with your notes, after its brief. A task the assistant starts because of what you just wrote also gets that message of yours, word for word, so that what the brief leaves out is not guessed. Both are marked as reference data, and the brief stays the task. A background session can search and read earlier conversations, and cannot change your notes.
+
 The main conversation does not change: only the assistant speaks there. The assistant is told what you said to the task, so it does not tell you something stale later. Time limits, token budgets and the cap on running background sessions apply as always; a reopened task gets a new time limit and a fresh token budget. In the chat client and Telegram, `/task t3 <text>` does the same, without the live view. The routes and events are in [docs/api.md](docs/api.md#task-conversations).
 
 ## Triggers and proactive messages
 
-A trigger starts background work without you asking in that moment. Each firing gets a fresh background session with the trigger's brief and your notes. Its result goes to the front session, which either writes you one message or decides it is not worth one.
+A trigger starts background work without you asking in that moment. Each firing gets a fresh background session with the trigger's brief and your notes, and no message of yours, since you did not ask for it in that moment. Its result goes to the front session, which either writes you one message or decides it is not worth one.
 
 - Ask for it in conversation: "check my inbox every morning at 9", "remind me at 5 to call Ana". The front session sets up a schedule (a five-field cron pattern in local time) or a one-off, and gives it a title of a few words that clients show you; `/triggers` shows it too. A title is optional, one line of at most 40 characters.
 - Webhooks are set up in `triggers.json` in the data directory, so that their secret never passes through a model. Add `{"name": "deploy-hook", "kind": "webhook", "brief": "Look at the deploy that just finished."}` to the `triggers` list and restart. The daemon adds a `secret`. Call it with `POST /hooks/deploy-hook` and `Authorization: Bearer <secret>` (or `?token=<secret>`). The request body is handed to the background session as data. The daemon listens on localhost only, so a caller on another machine needs a tunnel or reverse proxy that you set up.

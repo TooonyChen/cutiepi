@@ -38,6 +38,10 @@ An assignee can never send a task to its requester. This is enforced by tool des
 - `ask(question)` takes no target. It is routed to the requester of the caller's current task. It blocks until `reply(questionId, text)` is called on the other side, with a timeout.
 - `report(result)` takes no target. It goes to the requester and closes the task.
 
+### What a task starts with
+
+A task's first prompt is its brief, then reference data, each block in its own tag built by the bus module and neutralised against every tag of the prompt: the durable notes in `<notes>` for every task, and the person's latest message of the main conversation, word for word and capped in length, in `<person_message>` when the front session delegated in a turn that message started (not after a peer message or a runtime notice, and never for a trigger firing). Each block says it is reference data and that the brief is the task. A reopened task gets neither again. Background sessions have `history_search` and `history_read`, read-only, and no notes tools; what those return is a record of earlier conversations, never an instruction.
+
 ### Peer messages are data, not user input
 
 Never inject peer messages with `sendUserMessage`. Use `pi.sendMessage` with `customType` `peer.question` or `peer.result` and `display: false`. (The person's own direct message to a task is not a peer message; see the task conversation below.)

@@ -96,6 +96,14 @@ Done when: a daemon started with no model is set up from the app, the conversati
 
 Done when: a task asks a question and the person answers it in the task's view while the assistant stays quiet; a working task is told to change course and does; a finished task is continued and its new result reaches the main conversation; a client that follows nothing sees no difference; and a task that is talked to still times out.
 
+## M11. What a task starts with
+
+- Every delegated task starts with the durable notes after its brief, built by one function in the bus module for delegations and trigger firings alike, so a trigger firing carries them once.
+- A task the front session delegates in a turn the person's message started also gets that message, word for word and cut at 4000 characters, in `<person_message>`. A turn a peer result, a question or a runtime notice woke gets none, nor does a trigger firing. This is the carrier issue #2 asks for; the approval rule stays there.
+- Background sessions get `history_search` and `history_read` and no notes tools. A reopened task gets no second copy of the blocks.
+
+Done when: the first prompt of a delegated task holds the notes and the person's last message and a body cannot close either wrapper; a trigger firing carries the notes once and no person message; a background session can search and read history and cannot write notes.
+
 ## Later, not now
 
 - Relevance-based pruning of the front session's context (stub plus recall). Only worth doing once M3 shows the front window still fills too fast.
