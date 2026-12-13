@@ -4,7 +4,7 @@
 // the list kept live, a daemon from before follow-ups, the empty state, English and a phone.
 
 import { expect, open, test } from "nsh/test";
-import { MARKUP_EVIDENCE, MARKUP_OBSERVATION } from "./fixtures/fakeDaemon";
+import { MARKUP_EVIDENCE, MARKUP_OBSERVATION, MARKUP_STEP_OUTPUT } from "./fixtures/fakeDaemon";
 
 const zh = { locale: "zh-CN" };
 const wide = { width: 1440, height: 1100, platform: "web" as const, ...zh };
@@ -34,6 +34,8 @@ test("rows: 在留意 holds scheduled work and things being watched apart, each 
   expect(has(app, "3 小时前看过，")).toBe(true);
   expect(app.texts()).toContain("已到上海转运中心");
   expect(app.texts()).toContain(MARKUP_OBSERVATION);
+  // One that keeps coming back unknown says it is looked at less often.
+  expect(has(app, "查不到，改为每 2 天看一次，")).toBe(true);
   // A trigger in the sidebar says it runs on a schedule.
   expect(app.shows("label:大阪机票降价，按时做的事")).toBe(true);
   // The ended one is folded at the end, and never in the sidebar.
@@ -71,10 +73,64 @@ test("detail: what is watched, how, until when, the last thing seen, and the che
   await app.press("id:followup-f3");
   await app.waitFor("id:followup-page");
   expect(app.shows("label:没法检查")).toBe(true);
-  expect(app.count("label:没看出来")).toBe(3);
+  expect(app.count("label:没看出来")).toBe(5);
   expect(app.texts()).toContain("页面要登录才能看");
   const texts = app.texts();
   expect(texts.indexOf("页面要登录才能看")).toBeLessThan(texts.indexOf("页面打不开"));
+});
+
+test("detail: a check's record shows what it did in three levels, its output as text, with time and tokens; a back-off in words", async () => {
+  const app = await open("./fixtures/AppFollowupCannot.fixture.tsx", wide);
+  await app.waitFor("id:followup-page");
+  await app.waitFor("id:followup-backoff");
+  expect(app.texts()).toContain("查不到，改为每 2 天看一次");
+  // The when line does not say it twice.
+  expect(app.texts().filter((t) => t.includes("查不到")).length).toBe(1);
+  // The newest check's record: one folded line, nothing of what the tool was given.
+  await app.waitFor("id:check-0-trace");
+  expect(app.texts()).toContain("运行了 1 条命令，1 条出错");
+  expect(app.texts()).toContain("用了 5 分钟 · 41,200 tokens · 到时间停了 · 这次一起查了另外 1 件 · 另有 4 步没有记下");
+  // Only the item's own 怎么看 names the address; the step's input stays folded.
+  expect(app.texts().filter((t) => t.includes("tickets.example.com/show/42"))).toHaveLength(1);
+  // Opened: the tools' names; a step opened: its input and output in code blocks.
+  await app.press("运行了 1 条命令，1 条出错");
+  await app.waitFor("text:web_fetch");
+  await app.press("id:step-row-check6-1");
+  await app.waitFor("id:step-output-6001");
+  expect(app.texts()).toContain("网址");
+  expect(app.texts()).toContain("The page asks to sign in.");
+  // Older checks whose record is not kept show none.
+  expect(app.shows("id:check-3-trace")).toBe(false);
+});
+
+test("detail: a changed check's record, its step output shown as written", async () => {
+  const app = await open("./fixtures/AppFollowupChanged.fixture.tsx", wide);
+  await app.waitFor("id:check-0-trace");
+  expect(app.texts()).toContain("运行了 2 条命令");
+  expect(app.texts()).toContain("用了 8 秒 · 5,120 tokens");
+  // The second check says it keeps a record, but the daemon has none any more (404): nothing shows.
+  await app.wait(300);
+  expect(app.shows("id:check-1-trace")).toBe(false);
+  await app.press("运行了 2 条命令");
+  await app.press("id:step-row-check3-1");
+  await app.waitFor("id:step-output-3001");
+  expect(app.texts()).toContain(MARKUP_STEP_OUTPUT);
+  expect(app.shows("label:打开 javascript:alert(4)")).toBe(false);
+  expect(app.count("id:evidence-link")).toBe(1);
+});
+
+test("old daemon: without check numbers or records the page shows no steps and nothing breaks", async () => {
+  const app = await open("./fixtures/AppFollowupNoTraces.fixture.tsx", wide);
+  await app.waitFor("text:大阪机票降到 1980 元了，比上次低 400 元。");
+  await app.wait(300);
+  expect(app.shows("id:check-0-trace")).toBe(false);
+  expect(has(app, "运行了")).toBe(false);
+  expect(has(app, "tokens")).toBe(false);
+  await app.press("id:followup-back");
+  await app.waitFor("text:盯着的事");
+  // No back-off without the field: the item that cannot be checked says when it was looked at.
+  expect(has(app, "查不到")).toBe(false);
+  expect(app.count("label:演唱会退票，没法检查")).toBe(2);
 });
 
 test("detail: a changed check's sentence, observation and evidence are literal text, and only an https address is a link", async () => {
@@ -124,6 +180,9 @@ test("check now: it starts, the item turns in the page, the list and the sidebar
   expect(app.shows("label:最近有变化")).toBe(true);
   expect(app.texts()).toContain("已到驿站，取件码 6-2-1031");
   expect(has(app, " · 有人让现在看")).toBe(true);
+  // Its record shows what it did.
+  await app.waitFor("id:check-0-trace");
+  expect(app.texts()).toContain("运行了 1 条命令");
   expect(app.shows("label:打开 https://example.com/track/SF1234")).toBe(true);
 });
 
@@ -162,7 +221,8 @@ test("end and delete: each asks first, a no changes nothing, and 删除 is offer
   await app.press("id:followup-end");
   await app.waitUntil(() => asked.length === 1);
   expect(asked[0]).toBe("结束跟进「顺丰快递 SF1234」？");
-  await app.wait(200);
+  // Long enough for the question to have closed before the next one.
+  await app.wait(600);
   expect(calls(app)).not.toContain("POST /followups/f2/end");
   answer = "结束跟进";
   await app.press("id:followup-end");
@@ -174,15 +234,19 @@ test("end and delete: each asks first, a no changes nothing, and 删除 is offer
   expect(app.texts()).toContain("ended by the person");
   // It left the sidebar, which shows only what is being watched.
   expect(app.shows("label:顺丰快递 SF1234，正在盯着")).toBe(false);
+  expect(asked).toHaveLength(2);
+  await app.wait(600);
   answer = "取消";
   await app.press("id:followup-delete");
   await app.waitUntil(() => asked.length === 3);
   expect(asked[2]).toBe("删除「顺丰快递 SF1234」？");
-  await app.wait(200);
+  await app.wait(600);
   expect(calls(app)).not.toContain("DELETE /followups/f2");
   answer = "删除";
   await app.press("id:followup-delete");
   await app.waitUntil(() => calls(app).includes("DELETE /followups/f2"));
+  // Each answer did only what it said: one end, one delete.
+  expect(calls(app).split("POST /followups/f2/end").length).toBe(2);
   // Back on the activity page, without it.
   await app.waitFor("text:已删除");
   await app.waitFor("text:盯着的事");
@@ -269,6 +333,7 @@ test("English: the groups, the times, the states, the page and a refusal", async
   expect(app.shows("label:大阪机票 3 月 2 日, Changed recently")).toBe(true);
   expect(app.shows("label:演唱会退票, Cannot be checked")).toBe(true);
   expect(app.texts()).toContain("1 ended");
+  expect(has(app, "Cannot be checked, now looked at only every 2 days, again ")).toBe(true);
   await app.press("id:followup-f1");
   await app.waitFor("id:followup-page");
   expect(app.texts()).toContain("What is watched");

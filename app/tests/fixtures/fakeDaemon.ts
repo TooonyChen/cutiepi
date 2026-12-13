@@ -11,6 +11,7 @@ import { type Recorder, RecorderError } from "../../data/recorder";
 import type { OpenSocket, SocketHandlers } from "../../data/store";
 import type {
   BrowserState,
+  CheckTrace,
   ConversationSummary,
   FollowupCheck,
   FollowupView,
@@ -42,6 +43,39 @@ export const MARKUP_EVIDENCE = [
   "[比价页](javascript:alert(2)) **加粗** <img src=x onerror=alert(3)>",
 ];
 export const MARKUP_OBSERVATION = "<script>alert(1)</script>经济舱最低 1980 元";
+
+/** What a check session read, with markup in it: the step output shows as text. */
+export const MARKUP_STEP_OUTPUT = '<h1>Fares</h1><a href="javascript:alert(4)">book</a> economy 1980';
+
+/** Numbers each item's checks from 1, keeps the record of the 3 most recent, and sets checksMade. */
+function numbered(item: FollowupView): FollowupView {
+  const history = item.history.map((check, i) => ({ ...check, n: i + 1, hasTrace: i >= item.history.length - 3 }));
+  return { ...item, history, checksMade: history.length };
+}
+
+/** The records of what checks did, by `<id>:<n>`, as GET /followups/:id/checks/:n gives them. */
+export function seedTraces(): Record<string, CheckTrace> {
+  return {
+    "f1:3": {
+      ended: "finished",
+      ms: 8123,
+      tokens: 5120,
+      items: ["f1"],
+      steps: [
+        { tool: "web_fetch", summary: "https://example.com/fares/sha-kix", status: "ok", output: MARKUP_STEP_OUTPUT },
+        { tool: "read", summary: "notes/fares.txt", status: "ok", output: "上次 2380 元", outputTruncated: true, outputChars: 12034 },
+      ],
+    },
+    "f3:6": {
+      ended: "timed_out",
+      ms: 300000,
+      tokens: 41200,
+      items: ["f3", "f2"],
+      steps: [{ tool: "web_fetch", summary: "https://tickets.example.com/show/42", status: "error", output: "The page asks to sign in." }],
+      stepsLeftOut: 4,
+    },
+  };
+}
 
 /** The follow-ups the fake daemon starts with: one in each state the app shows. */
 export function seedFollowups(): FollowupView[] {
@@ -95,13 +129,22 @@ export function seedFollowups(): FollowupView[] {
       check: "https://tickets.example.com/show/42",
       endWhen: "买到票，或者演唱会开始。",
       everyMinutes: 60,
-      nextDueAt: fromNow(30),
       lastObservation: "没有余票",
-      lastObservedAt: fromNow(-300),
+      lastObservedAt: fromNow(-600),
       lastCheckedAt: fromNow(-30),
-      unknownStreak: 3,
+      unknownStreak: 5,
       unknownReported: true,
-      history: [check(300, "unchanged", "没有余票"), check(150, "unknown", "页面打不开"), check(90, "unknown", "页面打不开"), check(30, "unknown", "页面要登录才能看")],
+      // Past the unknown limit, it is looked at less often.
+      backoffMinutes: 2880,
+      nextDueAt: fromNow(2850),
+      history: [
+        check(600, "unchanged", "没有余票"),
+        check(300, "unknown", "页面打不开"),
+        check(240, "unknown", "页面打不开"),
+        check(150, "unknown", "页面打不开"),
+        check(90, "unknown", "页面打不开"),
+        check(30, "unknown", "页面要登录才能看"),
+      ],
     },
     {
       ...base,
@@ -120,7 +163,9 @@ export function seedFollowups(): FollowupView[] {
       endReason: "护照办好了，可以去取。",
       history: [check(3 * 1440, "done", "已制证，可以领取", { note: "护照办好了，可以去取。", evidence: ["办理进度：已制证"] })],
     },
-  ].map((item) => ({ status: "active" as const, ...item })) as FollowupView[];
+  ]
+    .map((item) => ({ status: "active" as const, ...item }) as FollowupView)
+    .map(numbered);
 }
 
 export function createFakeDaemon() {
@@ -270,12 +315,20 @@ export function createFakeDaemon() {
     noFollowups?: boolean;
     /** A refusal code POST /followups/:id/check answers with (404 for unknown_followup, else 409). */
     refuseCheck?: string;
+    /** A daemon from the first round of follow-ups: no check numbers, no records, no back-off. */
+    noTraces?: boolean;
   } = {};
   let followups: FollowupView[] = seedFollowups();
+  const traces = seedTraces();
+  /** The list as a daemon without check records gives it. */
+  const shownFollowups = () =>
+    state.noTraces
+      ? followups.map(({ checksMade: _c, backoffMinutes: _b, ...item }) => ({ ...item, history: item.history.map(({ n: _n, hasTrace: _h, ...check }) => check) }))
+      : followups;
   /** The item a check asked for now is running on, until `finishCheck`. */
   let checkingFollowup: string | null = null;
   const pushFollowups = () => {
-    if (!state.noFollowups) push({ type: "followups_changed", followups });
+    if (!state.noFollowups) push({ type: "followups_changed", followups: shownFollowups() });
   };
   const CHECK_REASONS: Record<string, string> = {
     unknown_followup: "There is no such follow-up.",
@@ -663,7 +716,15 @@ export function createFakeDaemon() {
     }
     if (path === "/followups" || path.startsWith("/followups/")) {
       if (state.noFollowups) return json(404, { error: `no route ${path}` });
-      if (path === "/followups") return json(200, { followups });
+      if (path === "/followups") return json(200, { followups: shownFollowups() });
+      const record = path.match(/^\/followups\/(\w+)\/checks\/(\d+)$/);
+      if (record) {
+        const item = followups.find((f) => f.id === record[1]);
+        const check = item?.history.find((c) => c.n === Number(record[2]));
+        const trace = traces[`${record[1]}:${record[2]}`];
+        if (state.noTraces || !check || !check.hasTrace || !trace) return json(404, { error: "that check's record is not kept" });
+        return json(200, { check: { ...check, trace } });
+      }
       const m = path.match(/^\/followups\/(\w+)(\/check|\/end)?$/);
       const item = m ? followups.find((f) => f.id === m[1]) : undefined;
       if (m?.[2] === "/check") {
@@ -850,7 +911,12 @@ export function createFakeDaemon() {
       checkingFollowup = null;
       if (!item) return;
       const at = new Date().toISOString();
-      item.history = [...item.history, { at, verdict, observation, reason: "now", ...extra }].slice(-10);
+      const n = (item.checksMade ?? item.history.length) + 1;
+      item.checksMade = n;
+      traces[`${item.id}:${n}`] = { ended: "finished", ms: 4200, tokens: 2300, items: [item.id], steps: [{ tool: "web_fetch", summary: "https://example.com/track/SF1234", status: "ok", output: "已到驿站" }] };
+      item.history = [...item.history, { n, at, verdict, observation, reason: "now", hasTrace: true, ...extra }]
+        .slice(-10)
+        .map((c, i, all) => ({ ...c, hasTrace: c.hasTrace === true && i >= all.length - 3 }));
       item.lastCheckedAt = at;
       item.nextDueAt = new Date(Date.now() + item.everyMinutes * 60_000).toISOString();
       item.updatedAt = at;

@@ -235,7 +235,7 @@ function Details(props: { store: Store; item: FollowupView; now: number; onCheck
           <CardContent>
             <If when={item().history.length > 0} else={<Text class="text-[12.5px] text-ink-3">{s.followupNoChecks}</Text>}>
               <ItemGroup>
-                <Each of={newestFirst(item().history)} key={(check: FollowupCheck) => `${check.at}:${check.verdict}`}>
+                <Each of={newestFirst(item().history)} key={(check: FollowupCheck) => (check.n !== undefined ? `n${check.n}` : `${check.at}:${check.verdict}`)}>
                   {(check, index) => (
                     <View>
                       <If when={index() > 0}>
@@ -344,15 +344,17 @@ export function FollowupPage(props: { store: Store; id: string; onBack: () => vo
         open={askOpen()}
         onOpenChange={(open) => askOpen.set(open)}
         onAction={({ action }) => {
-          if (action === "end") void end();
-          if (action === "delete") void remove();
+          // One action id: the question's kind decides what it does (an action's id is read once).
+          if (action !== "confirm") return;
+          if (asked() === "delete") void remove();
+          else void end();
         }}
       >
         <AlertDialogContent>
           <AlertDialogTitle>{asked() === "delete" ? s.deleteTitle(title()) : s.followupEndTitle(title())}</AlertDialogTitle>
           <AlertDialogDescription>{asked() === "delete" ? s.followupDeleteBody : s.followupEndBody}</AlertDialogDescription>
           <AlertDialogCancel>{s.cancel}</AlertDialogCancel>
-          <AlertDialogAction id={asked() === "delete" ? "delete" : "end"} role="destructive">
+          <AlertDialogAction id="confirm" role="destructive">
             {asked() === "delete" ? s.delete : s.followupEnd}
           </AlertDialogAction>
         </AlertDialogContent>
