@@ -224,7 +224,7 @@ function SubtaskRow(props: {
   look: Look;
   title: string;
   description?: string;
-  tokens?: number;
+  tokens?: number | undefined;
   waiting?: boolean;
 }) {
   return (
@@ -265,7 +265,7 @@ function SubtaskItem(props: { item: Extract<TaskItem, { kind: "subtaskStarted" |
           testID={`subtask-started-${id}`}
           look={subtaskLook(state())}
           title={s.subtaskStarted(label())}
-          {...(props.ctx.tokens(id) !== undefined ? { tokens: props.ctx.tokens(id) } : {})}
+          tokens={props.ctx.tokens(id)}
         />
       );
     case "subtaskQuestion": {

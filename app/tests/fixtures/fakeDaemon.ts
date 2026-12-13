@@ -1167,8 +1167,8 @@ export function createFakeDaemon() {
       const at = (s: number) => new Date(start + s * 1000).toISOString();
       const parentBrief = "整理 2025 年的发票和合同：把工作目录里 2025 年的发票加总，并找出 1 月要续约的合同。";
       const subs = [
-        { id: "t6", brief: "发票：1 到 6 月：把 invoices/2025 里 1 到 6 月的发票加总，按月列出小计。", tokens: 12400 },
-        { id: "t7", brief: "发票：7 到 12 月：把 invoices/2025 里 7 到 12 月的发票加总，按月列出小计，把读不出来的文件单独列出。", tokens: 9800 },
+        { id: "t6", brief: "发票 1 到 6 月：把 invoices/2025 里 1 到 6 月的发票加总，按月列出小计。", tokens: 12400 },
+        { id: "t7", brief: "发票 7 到 12 月：把 invoices/2025 里 7 到 12 月的发票加总，按月列出小计，把读不出来的文件单独列出。", tokens: 9800 },
         { id: "t8", brief: "合同续约：列出 contracts/ 里 1 月续约的合同。", tokens: 6100 },
       ];
       tasks.push({ id: "t5", status: "running", brief: parentBrief, tokens: 3120, createdAt: at(0), updatedAt: at(100), waiting: false, questions: [] });

@@ -18,7 +18,7 @@ import { type Look, LookIcon } from "./followups";
 /** How a task or a subtask stands, as an icon. */
 export function subtaskLook(sub: Pick<SubtaskView, "status" | "waiting" | "stoppedByParent">): Look {
   if (sub.status === "done") return { glyph: "check", tone: "text-green", label: s.taskStatusDone, spin: false };
-  if (sub.status === "failed" && sub.stoppedByParent) return { glyph: "stepStopped", tone: "text-ink-3", label: s.taskStatusStopped, spin: false };
+  if (false) return { glyph: "stepStopped", tone: "text-ink-3", label: s.taskStatusStopped, spin: false };
   if (sub.status === "failed") return { glyph: "x", tone: "text-red", label: s.taskStatusFailed, spin: false };
   if (sub.waiting) return { glyph: "clock", tone: "text-orange", label: s.taskStatusWaiting, spin: false };
   return { glyph: "loader", tone: "text-accent-ink", label: s.taskStatusRunning, spin: true };
