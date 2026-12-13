@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import type { Bus, Endpoint } from "./bus.ts";
+import { type Bus, type Endpoint, renderAnswer } from "./bus.ts";
 import type { Ledger, Task } from "./ledger.ts";
 import type { PeerOps, SendPeerMessage } from "./peer-tools.ts";
 import {
@@ -64,7 +64,7 @@ const INHERITED_TASKS_SHOWN = 20;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Who writes to a task: the person from its view, or its requester with the message tool. */
-type Writer = { by: "person"; text: string } | { by: "requester"; callerId: string; text: string };
+type Writer = { by: "person"; text: string } | { by: "requester"; callerId: string; text: string; personMessage?: string | undefined };
 
 export class Supervisor implements PeerOps {
 	private readonly workers = new Map<string, Worker>();
@@ -92,6 +92,12 @@ export class Supervisor implements PeerOps {
 			 * reopened one, whose session already has them.
 			 */
 			taskReference?: (callerId: string, origin: string | undefined) => { notes?: string; personMessage?: string };
+			/**
+			 * The person's latest message of the main conversation, when the caller is the front session
+			 * and its current turn was started by that message. Attached to the caller's reply and
+			 * message, so the background session gets the person's words and not a claim about them.
+			 */
+			personMessage?: (callerId: string) => string | undefined;
 			/** Where the result of a reopened task goes when its requester is no longer live. */
 			fallbackRequester?: () => string;
 			log?: (line: string) => void;
@@ -273,8 +279,9 @@ export class Supervisor implements PeerOps {
 				`Question ${questionId} is no longer waiting for an answer. It was already answered, it timed out, or task ${found.task.id} has ended.`,
 			);
 		}
-		this.deps.ledger.answerQuestion(questionId, text, "requester");
-		waiting.settle({ answer: text });
+		const personMessage = this.deps.personMessage?.(callerId);
+		this.deps.ledger.answerQuestion(questionId, text, "requester", { withPersonMessage: Boolean(personMessage?.trim()) });
+		waiting.settle({ answer: renderAnswer({ by: "requester", text, personMessage }) });
 	}
 
 	report(callerId: string, summary: string, status: "done" | "failed"): { taskId: string } {
@@ -309,7 +316,9 @@ export class Supervisor implements PeerOps {
 	 */
 	async message(callerId: string, taskId: string, text: string): Promise<{ outcome: "steered" | "reopened" }> {
 		if (!text.trim()) throw new Error("The message is empty.");
-		const result = await this.inTurn(taskId, () => this.talkInTurn(taskId, { by: "requester", callerId, text }));
+		// Taken now, while the turn the caller writes in is the one that decides it.
+		const personMessage = this.deps.personMessage?.(callerId);
+		const result = await this.inTurn(taskId, () => this.talkInTurn(taskId, { by: "requester", callerId, text, personMessage }));
 		if ("refused" in result) {
 			if (result.refused === "unknown_task") throw new Error(`There is no task ${taskId}.`);
 			throw new Error(`Task ${taskId} did not get the message. ${TALK_REFUSAL_REASONS[result.refused]}${result.detail ? ` (${result.detail})` : ""}`);
@@ -360,7 +369,7 @@ export class Supervisor implements PeerOps {
 				const [questionId, waiting] = question;
 				if (writer.by === "requester") throw new Error(messageWhileWaiting(taskId, questionId));
 				ledger.answerQuestion(questionId, writer.text, "person");
-				waiting.settle({ answer: writer.text });
+				waiting.settle({ answer: renderAnswer({ by: "person", text: writer.text }) });
 				return { outcome: "answered", questionId };
 			}
 			const worker = this.workers.get(taskId);
@@ -397,7 +406,14 @@ export class Supervisor implements PeerOps {
 			return true;
 		}
 		worker.unreadMessages++;
-		const sent = this.deps.bus.send({ type: "message", taskId: task.id, from: writer.callerId, to: task.assignee, text: writer.text });
+		const sent = this.deps.bus.send({
+			type: "message",
+			taskId: task.id,
+			from: writer.callerId,
+			to: task.assignee,
+			text: writer.text,
+			...(writer.personMessage ? { personMessage: writer.personMessage } : {}),
+		});
 		if (!sent) worker.unreadMessages--;
 		return sent;
 	}

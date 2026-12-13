@@ -14,7 +14,13 @@ export interface Question {
 	answeredAt?: string;
 	/** Who answered: the requester through its reply tool, or the person directly in the task's view. Absent in records from before M9, which were all answered by the requester. */
 	answeredBy?: "requester" | "person";
-	/** The ask tool call that asked it, so a task's conversation can show the question at its place. */
+	/**
+	 * For an answer of the requester: whether the runtime attached the person's latest message of the
+	 * main conversation to it, because the answer was given in a turn that message started. Absent in
+	 * records from before M15 and for the person's own answers.
+	 */
+	withPersonMessage?: boolean;
+		/** The ask tool call that asked it, so a task's conversation can show the question at its place. */
 	toolCallId?: string;
 }
 
@@ -161,12 +167,13 @@ export class Ledger {
 		return undefined;
 	}
 
-	answerQuestion(questionId: string, answer: string, by: "requester" | "person" = "requester"): void {
+	answerQuestion(questionId: string, answer: string, by: "requester" | "person" = "requester", options: { withPersonMessage?: boolean } = {}): void {
 		const found = this.findQuestion(questionId);
 		if (!found) throw new Error(`question ${questionId} does not exist`);
 		found.question.answer = answer;
 		found.question.answeredAt = this.now().toISOString();
 		found.question.answeredBy = by;
+		if (by === "requester" && options.withPersonMessage !== undefined) found.question.withPersonMessage = options.withPersonMessage;
 		this.touch(found.task);
 	}
 

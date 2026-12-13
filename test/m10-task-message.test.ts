@@ -60,6 +60,8 @@ const workerRequests = (taskId: string) => llm.requests.filter((r) => !isFront(r
 /** How often a background session's request shows that its task was reopened. */
 const openings = (request: RecordedRequest) => conversationOf(request).filter(([, text]) => text.includes("has been reopened")).length;
 const envelope = (taskId: string, from: string, text: string) => `<peer_message type="message" task="${taskId}" from="${from}">\n${text}\n</peer_message>`;
+/** The envelope with the person's latest message after it, as the runtime attaches it in the person's turn (M15). */
+const envelopeWith = (taskId: string, from: string, text: string, said: string) => renderPeerMessage({ type: "message", taskId, from, to: "", text, personMessage: said });
 
 interface Turn {
 	last: { role: string; text: string };
@@ -119,7 +121,7 @@ test("a message to a working task reaches its session as a peer message from the
 	const second = workerRequests(taskId)[1] as RecordedRequest;
 	expect(conversationOf(second).slice(-2)).toEqual([
 		["tool", "measured\n"],
-		["user", envelope(taskId, d.frontSessionId, "Use metric units.")],
+		["user", envelopeWith(taskId, d.frontSessionId, "Use metric units.", `MESSAGE ${taskId}: Use metric units.`)],
 	]);
 	// The session was told what such a message is: the requester's, never the person's own words.
 	expect(systemPromptOf(second)).toContain(TASK_CONVERSATION_NOTE);
@@ -161,7 +163,7 @@ test("a finished task is reopened by a message: notice, then the envelope, and i
 	const resumed = workerRequests(taskId)[1] as RecordedRequest;
 	expect(conversationOf(resumed).slice(-2)).toEqual([
 		["user", REOPENED_BY_REQUESTER_NOTICE],
-		["user", envelope(taskId, d.frontSessionId, "Make it shorter.")],
+		["user", envelopeWith(taskId, d.frontSessionId, "Make it shorter.", `MESSAGE ${taskId}: Make it shorter.`)],
 	]);
 	expect(REOPENED_BY_REQUESTER_NOTICE).toContain("The person did not write to you.");
 
@@ -275,7 +277,8 @@ test("report waits until the requester's message that is queued for the session 
 	// The refusal, then the message right after it.
 	expect(wire.slice(-2)).toEqual([
 		["tool", UNREAD_REQUESTER_MESSAGE],
-		["user", envelope(taskId, d.frontSessionId, "Also count the chairs.")],
+		// The front session's latest input is still the person's message, so the runtime attaches it.
+		["user", envelopeWith(taskId, d.frontSessionId, "Also count the chairs.", "Count the tables.")],
 	]);
 });
 
