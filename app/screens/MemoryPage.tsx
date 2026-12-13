@@ -147,7 +147,7 @@ export function MemoryPage(props: { store: Store }) {
                 variant="quiet"
                 size="xs"
                 class="size-7 px-0"
-                leading={<Icon glyph="x" size={12} strokeWidth={2.2} />}
+                leading={<Icon glyph="x" size={12} />}
                 accessibilityLabel={s.close}
                 onPress={() => store.search("")}
                 testID="memory-search-clear"

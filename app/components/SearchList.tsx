@@ -71,7 +71,7 @@ export function SearchList(props: SearchListProps) {
                 accessibilityLabel="Clear search"
                 class="size-6 items-center justify-center rounded-full text-ink-3 transition-colors duration-100 hover:bg-line/70 hover:text-ink"
               >
-                <Icon glyph="x" size={11} strokeWidth={2.2} />
+                <Icon glyph="x" size={11} />
               </Button>
             </Faded>
           </If>
@@ -82,7 +82,7 @@ export function SearchList(props: SearchListProps) {
           else={
             <Faded duration={250} class="items-center justify-center gap-1 px-4 py-8">
               <View class={`mb-1.5 size-8 items-center justify-center rounded-control bg-inset text-ink-3 ${shadow.hairline}`}>
-                <Icon glyph="search" size={15} strokeWidth={1.8} />
+                <Icon glyph="search" size={15} />
               </View>
               <Text class="text-[13px] font-medium text-ink">{props.labels.emptyTitle}</Text>
               <Text class="text-[12px] text-ink-3">{props.labels.emptyHint}</Text>

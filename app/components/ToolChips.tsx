@@ -82,7 +82,7 @@ function StepRow(props: { step: ToolStep; open: boolean; onToggle: () => void })
             <View
               class={`absolute transition-opacity duration-150 group-hover/row:opacity-100 ${props.open ? "opacity-100" : "opacity-0"}`}
             >
-              <Icon glyph="chevronDown" size={12} strokeWidth={2.2} rotate={props.open ? 0 : -90} />
+              <Icon glyph="chevronDown" size={12} rotate={props.open ? 0 : -90} />
             </View>
           </View>
           <Text class="shrink-0 text-[12.5px] font-medium text-ink">{props.step.label}</Text>
@@ -223,7 +223,7 @@ export function ToolChips(props: ToolChipsProps) {
           expanded={open()}
           class="-mx-1.5 flex-row items-center gap-1.5 self-start rounded-control px-1.5 py-1 text-ink-2 transition-colors duration-100 hover:bg-hover-2"
         >
-          <Icon glyph="chevronDown" size={12} strokeWidth={2.2} rotate={open() ? 0 : -90} />
+          <Icon glyph="chevronDown" size={12} rotate={open() ? 0 : -90} />
           <Text class="text-[12.5px] tabular-nums">{props.labels.header}</Text>
         </Button>
       </Collapsible>

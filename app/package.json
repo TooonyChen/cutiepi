@@ -1,0 +1,8 @@
+{
+  "name": "cutiepi-app",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "lucide": "1.82.0"
+  }
+}

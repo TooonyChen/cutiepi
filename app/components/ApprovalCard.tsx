@@ -107,7 +107,7 @@ function Option(props: {
             style={{ scale: props.on ? 1 : 0 }}
           />
         ) : (
-          <Icon glyph="check" size={12} strokeWidth={3} />
+          <Icon glyph="check" size={12} />
         )}
       </View>
       <Text class={`text-[13px] leading-none transition-colors duration-200 ${props.on ? "text-ink" : "text-ink-2"}`}>
@@ -259,7 +259,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
               accessibilityLabel="Dismiss"
               class="absolute right-2.5 top-2.5 z-10 size-7 items-center justify-center rounded-control text-ink-3 transition-colors duration-100 hover:bg-hover hover:text-ink"
             >
-              <Icon glyph="x" size={14} strokeWidth={2.2} />
+              <Icon glyph="x" size={14} />
             </BaseButton>
             <View class="overflow-hidden p-3">
               <Each of={[qi()]} key={(i: number) => i}>
@@ -343,7 +343,7 @@ function Sent(props: { message: string; startOver?: string; onStartOver: () => v
     <View class="flex-row items-center gap-3" style={m.style}>
       <View class="flex-row items-center gap-1.5 rounded-full bg-green-tint py-1 pl-1 pr-2.5">
         <View class="size-[18px] items-center justify-center rounded-full bg-green text-white">
-          <Icon glyph="check" size={11} strokeWidth={3} />
+          <Icon glyph="check" size={11} />
         </View>
         <Text class="text-[12.5px] font-medium text-green">{props.message}</Text>
       </View>

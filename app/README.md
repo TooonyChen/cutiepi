@@ -29,6 +29,9 @@ shadcn-nsh; never write a component of our own.**
   `components/`.
 - The owner decided that `AppShell`, `Conversation`, `ActivityList` and `AgentScreen`, ported from Beautiful UI's demo
   app rather than its registry, count as Beautiful UI and stay as they are.
+- Icons are lucide's (ISC; the set shadcn/ui and shadcn-nsh use), from the `lucide` package pinned in
+  `app/package.json`, imported one by one in `components/icons.ts`; nothing is drawn by hand. A library component's
+  own icon prop (MenuItem's `icon`) takes the same nodes (`glyphs.<name>`).
 - `nsh/base` is used directly only inside the library components (the Beautiful UI ports are built on it), never in
   a screen.
 - Icon-only buttons (the settings window's close and back) have no tooltip: Beautiful UI's Button does not pass one
@@ -46,7 +49,8 @@ shadcn-nsh; never write a component of our own.**
 | `nsh-ui.json`, `lib/ui/`, `components/ui/`, `themes/` | shadcn-nsh 0.19.0, copied in (see `PORTING.md`) |
 | `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `daemonSettings.ts` (the daemon's own settings: models, search, Telegram, quiet hours), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations in words), `types.ts` |
 | `screens/` | `Main` (shell, sidebar, header status, 更多 menu, the questions, the Toaster), `AccountMenu` (the account row and its menu, `DisconnectConfirm`), `ChatPage`, `BrowserBlock`, `ActivityPage`, `MemoryPage`, `ConnectForm`, `settings/` (the settings window, its sections, and `common.tsx`: the pieces they share) |
-| `components/` | The kit: one component per file, plus `icons.ts` |
+| `components/` | The kit: one component per file, plus `icons.ts` (the app's icon names, each a lucide icon) |
+| `package.json`, `bun.lock` | The app's one package, `lucide` at an exact version (the icon nodes); `bun install` in `app/` |
 | `theme/` | Design tokens, fonts, motion |
 | `Gallery.tsx`, `gallery/data.ts` | The component gallery, a second entry |
 | `dev/daemon.ts` | A daemon to develop against (below) |
@@ -103,7 +107,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 95 headless tests
+nsh test .                                          # 97 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -137,6 +141,8 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   full-window dialog (Escape closes it), the activity page's actions (立即运行's result as a toast), memory (the raw
   messages card and its close button, clearing the search, nothing found as an empty state), the 更多 menu and a
   refused 整理上下文, the phone drawer. `tests/firstrun.test.tsx`: the real entry's first run with the network stubbed.
+- `tests/icons.test.tsx`: every icon name resolves to a lucide node the canvas can draw, and only `globe` and `web`
+  share one.
 - The other files test the kit's components.
 
 ## Screens
@@ -230,8 +236,9 @@ inside unless a controlled prop is given.
 `size?` (`xs` `sm` `md`, default `md`), `disabled?`, `expanded?`, `leading?`, `trailing?` (elements),
 `accessibilityLabel?`, `testID?`, `class?`, `onPress?`. `buttonClass(variant, size)` gives the classes alone.
 
-**Icon** `glyph` (a name from `icons.ts` or `{ d: string[]; fill?: boolean }` on a 24 grid), `size?` (16),
-`strokeWidth?` (2), `rotate?` (degrees, animated), `class?` (colour with `text-*`).
+**Icon** `glyph` (a name from `icons.ts`, or a lucide icon node), `size?` (16), `rotate?` (degrees, animated),
+`class?` (colour with `text-*`). Every icon is stroked at `ICON_STROKE` (1.75 on lucide's 24 grid), in
+`currentColor`, with shadcn-nsh's `drawIcon`; the sparkle is filled. In a terminal an icon is a character.
 
 **Shimmer** `children` (string), `class?` (text classes), `duration?` (ms, 1800), `boxClass?` (default `self-start`;
 use `self-center` in rows).

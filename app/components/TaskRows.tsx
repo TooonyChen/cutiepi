@@ -102,9 +102,9 @@ function Badge(props: { tone: "red" | "green" }) {
       style={m.style}
     >
       {props.tone === "red" ? (
-        <Icon glyph="x" size={12} strokeWidth={3.5} />
+        <Icon glyph="x" size={12} />
       ) : (
-        <Icon glyph="check" size={13} strokeWidth={3.5} />
+        <Icon glyph="check" size={13} />
       )}
     </View>
   );
@@ -123,7 +123,7 @@ function Pill(props: { tone: "green" | "red"; label: string; onRetry?: () => voi
       {props.tone === "red" && props.onRetry ? (
         <Button onPress={() => props.onRetry?.()} accessibilityLabel="Retry" hitSlop={6}>
           <View style={spin.style}>
-            <Icon glyph="retry" size={12} strokeWidth={3} />
+            <Icon glyph="retry" size={12} />
           </View>
         </Button>
       ) : null}
@@ -197,7 +197,7 @@ function Row(props: {
               <Badge tone="red" />
             ) : status() === "scheduled" ? (
               <View class="text-ink-3">
-                <Icon glyph="clock" size={17} strokeWidth={1.8} />
+                <Icon glyph="clock" size={17} />
               </View>
             ) : (
               <SpinnerRing active={status() === "running"} step={props.row.step} />
@@ -211,7 +211,7 @@ function Row(props: {
             <Pill tone="red" label={props.row.pillLabel ?? props.labels.failed} onRetry={props.noRetry ? undefined : props.onRetry} />
           ) : null}
           <View class="-ml-2 size-7 shrink-0 items-center justify-center rounded-full text-ink-3">
-            <Icon glyph="chevronDown" size={15} strokeWidth={2.2} rotate={props.open ? 180 : 0} />
+            <Icon glyph="chevronDown" size={15} rotate={props.open ? 180 : 0} />
           </View>
         </Button>
       </Collapsible>

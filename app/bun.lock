@@ -1,0 +1,15 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "cutiepi-app",
+      "dependencies": {
+        "lucide": "1.82.0",
+      },
+    },
+  },
+  "packages": {
+    "lucide": ["lucide@1.82.0", "", {}, "sha512-c4S0RMNDjGQ5Qu791zF+jIlQkNLlSZUCPFqVnYuuBDVP59kSkcHw8230E9Xwo9HR++JDXyIALNFW/Kc6t3zHlg=="],
+  }
+}

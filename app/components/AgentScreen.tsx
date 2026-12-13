@@ -44,7 +44,7 @@ export function AgentScreen(props: AgentScreenProps) {
             accessibilityLabel={props.expandLabel}
             class="size-8 items-center justify-center rounded-control text-ink-3 transition-colors duration-100 hover:bg-hover hover:text-ink"
           >
-            <Icon glyph={props.expanded ? "shrink" : "expand"} size={15} strokeWidth={1.8} />
+            <Icon glyph={props.expanded ? "shrink" : "expand"} size={15} />
           </BaseButton>
           <Button
             variant={props.actionAccent ? "accent" : "secondary"}

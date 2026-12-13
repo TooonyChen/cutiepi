@@ -1,17 +1,20 @@
 // Ported to NSH from Beautiful UI (MIT, (c) 2026 Shane Levine).
-// The originals draw inline SVG. NSH has no SVG element, so a Canvas replays the
-// same path data; it strokes in "currentColor", so text-* classes on the icon
-// or a parent colour it and hover/group states recolour it natively.
+// The originals draw inline SVG. Here every icon is a lucide node (components/icons.ts),
+// drawn on a Canvas with shadcn-nsh's `drawIcon`; it strokes in "currentColor", so text-*
+// classes on the icon or a parent colour it and hover/group states recolour it natively.
+// One stroke for the whole app: ICON_STROKE on lucide's 24-unit grid.
 
 import { Canvas, Path2D, Text, platform } from "nsh";
-import { glyphs, type Glyph, type GlyphName } from "./icons";
+import { drawIcon, type IconCanvas } from "../lib/ui/icons";
+import { FILLED, glyphs, type Glyph, type GlyphName } from "./icons";
+
+/** The app's one stroke, on lucide's 24-unit grid (lucide's own is 2). */
+export const ICON_STROKE = 1.75;
 
 export type IconProps = {
   glyph: GlyphName | Glyph;
   /** Box size in points (the 24-point grid is scaled to it). */
   size?: number;
-  /** Stroke width on the 24-point grid, as the SVG's strokeWidth. */
-  strokeWidth?: number;
   /** Degrees; animates with a 300ms transform transition. */
   rotate?: number;
   class?: string;
@@ -20,17 +23,17 @@ export type IconProps = {
 // A terminal draws no canvas; these characters stand in for the glyphs so
 // icon-only controls stay visible and pressable there.
 const TERMINAL: Partial<Record<GlyphName, string>> = {
-  check: "\u2713",
-  x: "\u00d7",
+  check: "✓",
+  x: "×",
   chevronDown: "v",
   chevronUp: "^",
   chevronLeft: "<",
   chevronRight: ">",
   plus: "+",
   search: "/",
-  retry: "\u21bb",
-  arrowUp: "\u2191",
-  ellipsis: "\u2026",
+  retry: "↻",
+  arrowUp: "↑",
+  ellipsis: "…",
   sparkle: "*",
   sidebarLeft: "[",
   sidebarRight: "]",
@@ -38,9 +41,20 @@ const TERMINAL: Partial<Record<GlyphName, string>> = {
   copy: "c",
 };
 
+/** SVG path data parsed once per `d` (an icon is redrawn whenever it lays out). */
+const parsed = new Map<string, Path2D>();
+const pathOf = (d: string): Path2D => {
+  let path = parsed.get(d);
+  if (!path) {
+    path = new Path2D(d);
+    parsed.set(d, path);
+  }
+  return path;
+};
+
 export function Icon(props: IconProps) {
   if (platform.idiom === "terminal") {
-    const ch = typeof props.glyph === "string" ? (TERMINAL[props.glyph] ?? "\u00b7") : "\u00b7";
+    const ch = typeof props.glyph === "string" ? (TERMINAL[props.glyph] ?? "·") : "·";
     return <Text class={`shrink-0 ${props.class ?? ""}`}>{ch}</Text>;
   }
   const glyph = (): Glyph => (typeof props.glyph === "string" ? glyphs[props.glyph] : props.glyph);
@@ -51,19 +65,15 @@ export function Icon(props: IconProps) {
       class={`shrink-0 transition-transform duration-300 ${props.class ?? ""}`}
       style={{ width: size(), height: size(), rotate: `${props.rotate ?? 0}deg` }}
       draw={(cx) => {
-        const g = glyph();
         const s = size() / 24;
         cx.scale(s, s);
-        cx.lineWidth = props.strokeWidth ?? 2;
+        cx.lineWidth = ICON_STROKE;
         cx.lineCap = "round";
         cx.lineJoin = "round";
         cx.fillStyle = "currentColor";
         cx.strokeStyle = "currentColor";
-        for (const d of g.d) {
-          const path = new Path2D(d);
-          if (g.fill) cx.fill(path);
-          else cx.stroke(path);
-        }
+        const filled = typeof props.glyph === "string" && FILLED.has(props.glyph);
+        drawIcon(glyph(), cx as unknown as IconCanvas<Path2D>, { fill: filled, path: pathOf });
       }}
     />
   );

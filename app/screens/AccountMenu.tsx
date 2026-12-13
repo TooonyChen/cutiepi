@@ -16,8 +16,9 @@ import {
 } from "../components/ui/alert-dialog";
 import { Avatar } from "../components/ui/avatar";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "../components/ui/item";
-import type { GlyphName } from "../components/icons";
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuShortcut, MenuTrigger, menuItemLabel } from "../components/ui/menu";
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuShortcut, MenuTrigger, menuItemGlyph, menuItemLabel } from "../components/ui/menu";
+import { glyphs } from "../components/icons";
+import { Icon as MenuIcon } from "../lib/ui/icons";
 import { s } from "../strings";
 
 /** The shortcut that opens settings. */
@@ -54,17 +55,19 @@ export function DisconnectConfirm(props: { open: boolean; onOpenChange: (open: b
   );
 }
 
-/** A menu row's content: an icon, the label and, at the end, a shortcut. */
-function row(glyph: GlyphName, label: string, shortcut?: string): JSX.Element {
+/**
+ * 设置 with its shortcut. MenuItem draws its `icon` only beside a plain string label, and a
+ * shortcut is custom children, so this row lays out the same parts MenuItem draws itself:
+ * shadcn-nsh's Icon in the menu's glyph look, the label, and MenuShortcut.
+ */
+function settingsWithShortcut(shortcut: string): JSX.Element {
   return (
     <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
-      <View class="opacity-80">
-        <Icon glyph={glyph} size={15} strokeWidth={1.8} />
-      </View>
+      <MenuIcon icon={glyphs.gear} {...menuItemGlyph()} />
       <Text class="min-w-0 flex-1" style={menuItemLabel()}>
-        {label}
+        {s.settings}
       </Text>
-      {shortcut ? <MenuShortcut>{shortcut}</MenuShortcut> : null}
+      <MenuShortcut>{shortcut}</MenuShortcut>
     </View>
   );
 }
@@ -97,7 +100,7 @@ export function AccountMenu(props: {
               </ItemContent>
               <ItemActions>
                 <View class="text-ink-3">
-                  <Icon glyph="chevronUp" size={14} strokeWidth={2} />
+                  <Icon glyph="chevronUp" size={14} />
                 </View>
               </ItemActions>
             </If>
@@ -106,12 +109,17 @@ export function AccountMenu(props: {
       </MenuTrigger>
       <MenuContent side="top" align="start" minWidth={220}>
         <MenuLabel>{props.address || s.notConnected}</MenuLabel>
-        <MenuItem onSelect={() => props.onSettings()} testID="menu-account-settings" accessibilityLabel={s.settings}>
-          {row("gear", s.settings, hasKeyboard ? keymap.label(SETTINGS_KEYS) : undefined)}
+        <MenuItem
+          onSelect={() => props.onSettings()}
+          testID="menu-account-settings"
+          accessibilityLabel={s.settings}
+          {...(hasKeyboard ? {} : { icon: glyphs.gear })}
+        >
+          {hasKeyboard ? settingsWithShortcut(keymap.label(SETTINGS_KEYS)) : s.settings}
         </MenuItem>
         <MenuSeparator />
-        <MenuItem destructive onSelect={() => props.onDisconnect()} testID="menu-account-disconnect" accessibilityLabel={s.disconnect}>
-          {row("signOut", s.disconnect)}
+        <MenuItem destructive icon={glyphs.signOut} onSelect={() => props.onDisconnect()} testID="menu-account-disconnect">
+          {s.disconnect}
         </MenuItem>
       </MenuContent>
     </Menu>

@@ -30,8 +30,8 @@ export type ContextCardsProps = {
   wide?: boolean;
 };
 
-const linesGlyph = { d: ["M4 6h16M4 12h16M4 18h10"] };
-const arrowGlyph = { d: ["M7 17L17 7M7 7h10v10"] };
+const linesGlyph = "lines" as const;
+const arrowGlyph = "external" as const;
 
 function Card(props: { chunk: ContextChunk; index: number; onSource: () => void }) {
   const m = createMotion({ enter: fadeUp({ duration: 400, delay: props.index * 100 }) });
@@ -40,7 +40,7 @@ function Card(props: { chunk: ContextChunk; index: number; onSource: () => void 
     <View class={`overflow-hidden rounded-card bg-surface ${shadow.card}`} style={m.style}>
       <View class="flex-row items-center gap-2.5 border-b border-line px-3 py-2.5">
         <View class="min-w-0 flex-1 flex-row items-center gap-1.5 text-ink">
-          <Icon glyph={linesGlyph} size={11} strokeWidth={2.5} />
+          <Icon glyph={linesGlyph} size={11} />
           <Text class="min-w-0 truncate text-[13px] font-medium">{props.chunk.title}</Text>
         </View>
         <Text class="shrink-0 text-[12px] tabular-nums text-ink-3">{props.chunk.meta}</Text>
@@ -57,7 +57,7 @@ function Card(props: { chunk: ContextChunk; index: number; onSource: () => void 
             <Text class="text-[6px] font-bold leading-none text-white">{props.chunk.badge}</Text>
           </View>
           <Text class="text-[12px] font-medium">{props.chunk.source}</Text>
-          <Icon glyph={arrowGlyph} size={9} strokeWidth={2.5} />
+          <Icon glyph={arrowGlyph} size={9} />
         </Button>
       </View>
     </View>

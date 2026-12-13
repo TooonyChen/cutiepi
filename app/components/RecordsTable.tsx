@@ -11,7 +11,7 @@
 import { Scroll, Text, View, colorScheme, signal, token } from "nsh";
 import { Button } from "nsh/base";
 import { Icon } from "./Icon";
-import type { Glyph } from "./icons";
+import type { GlyphName } from "./icons";
 
 export type Strength = "strong" | "weak" | "veryweak" | "none";
 
@@ -94,14 +94,14 @@ const STRENGTH: Record<Strength, { label: string; dot: string; rank: number }> =
 const WIDTHS = { company: 270, categories: 275, last: 190, strength: 210, links: 175, tail: 100 };
 const TOTAL = Object.values(WIDTHS).reduce((a, b) => a + b, 0);
 
-const G: Record<string, Glyph> = {
-  multi: { d: ["M11 6h9M11 12h9M11 18h9", "M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17"] },
-  date: { d: ["M5.5 5h13A2.5 2.5 0 0 1 21 7.5v11a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5v-11A2.5 2.5 0 0 1 5.5 5z", "M8 3v4M16 3v4M3 10h18"] },
-  single: { d: ["M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0z", "m8.5 12 2.4 2.4 4.6-4.9"] },
-  url: { d: ["M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1", "M14 11a5 5 0 0 0-7.1-.1l-2 2A5 5 0 0 0 12 20l1.1-1.1"] },
-  external: { d: ["M14 5h5v5M19 5l-8 8"] },
-  filter: { d: ["M3 6h18M7 12h10M10 18h4"] },
-  table: { d: ["M5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4z", "M4 9.5h16M9.5 9.5V20"] },
+const G: Record<string, GlyphName> = {
+  multi: "multiSelect",
+  date: "date",
+  single: "singleSelect",
+  url: "url",
+  external: "external",
+  filter: "filter",
+  table: "table",
 };
 
 function Checkbox(props: { checked: boolean; mixed?: boolean; label: string; onPress: () => void; class?: string }) {
@@ -121,7 +121,7 @@ function Checkbox(props: { checked: boolean; mixed?: boolean; label: string; onP
             : "border-[oklch(0.845_0.011_247.953)] bg-white text-transparent group-hover/cb:border-[oklch(0.773_0.016_251.194)] group-hover/cb:bg-[oklch(0.966_0.003_228.784)] dark:border-[oklch(0.45_0.017_254.711)] dark:bg-[oklch(0.346_0.015_252.294)]"
         }`}
       >
-        {props.mixed ? <View class="h-[1.5px] w-2 rounded-full bg-white" /> : <Icon glyph={{ d: ["m5 12 4 4L19 6"] }} size={12} strokeWidth={2} />}
+        {props.mixed ? <View class="h-[1.5px] w-2 rounded-full bg-white" /> : <Icon glyph="check" size={12} />}
       </View>
     </Button>
   );
@@ -158,12 +158,12 @@ function Cell(props: { width: number; children?: import("nsh").JSX.Element; clas
   );
 }
 
-function HeaderCell(props: { width: number; label: string; glyph: Glyph }) {
+function HeaderCell(props: { width: number; label: string; glyph: GlyphName }) {
   return (
     <Cell width={props.width} class="px-0">
       <View class="h-full flex-1 flex-row items-center gap-2 px-3 text-ink-2 transition-colors duration-100 hover:bg-hover hover:text-ink">
         <View class="text-ink-3">
-          <Icon glyph={props.glyph} size={15} strokeWidth={1.8} />
+          <Icon glyph={props.glyph} size={15} />
         </View>
         <Text class="truncate text-[12.5px] font-medium">{props.label}</Text>
       </View>
@@ -272,7 +272,7 @@ export function RecordsTable(props: RecordsTableProps) {
                             <Text class="min-w-0 truncate text-[13px] font-medium underline decoration-accent-ink/35 underline-offset-[3px]">
                               {row().website ?? ""}
                             </Text>
-                            <Icon glyph={G.external!} size={12} strokeWidth={1.8} />
+                            <Icon glyph={G.external!} size={12} />
                           </Button>
                         ) : (
                           <Text class="text-[13px] font-medium text-ink-3">{"\u2013"}</Text>
@@ -294,7 +294,7 @@ export function RecordsTable(props: RecordsTableProps) {
               </Cell>
               <Cell width={WIDTHS.categories}>
                 <Button onPress={() => props.onAddCalculation?.()} class="flex-row items-center gap-1.5 text-ink-3 hover:text-ink active:scale-[0.96]">
-                  <Icon glyph="plus" size={15} strokeWidth={1.8} />
+                  <Icon glyph="plus" size={15} />
                   <Text class="text-[14px] font-medium leading-none">{t("addCalculation")}</Text>
                 </Button>
               </Cell>
@@ -320,7 +320,7 @@ export function RecordsTable(props: RecordsTableProps) {
             onPress={() => props.onSortFilter?.()}
             class="h-7 flex-row items-center gap-1.5 rounded-[7px] px-2.5 text-ink-2 transition-colors duration-100 hover:bg-hover hover:text-ink"
           >
-            <Icon glyph={G.filter!} size={14} strokeWidth={1.8} />
+            <Icon glyph={G.filter!} size={14} />
             <Text class="text-[12.5px] font-medium">{t("sortFilter")}</Text>
           </Button>
           <View class="mx-1 h-4 w-px bg-line" />
@@ -333,7 +333,7 @@ export function RecordsTable(props: RecordsTableProps) {
               }`}
             >
               <View class={v.iconClass ?? "text-ink-3"}>
-                <Icon glyph={G.table!} size={14} strokeWidth={1.8} />
+                <Icon glyph={G.table!} size={14} />
               </View>
               <Text class="text-[12.5px] font-medium">{v.label}</Text>
               <Text class="text-[11px] tabular-nums text-ink-3">{String(v.count)}</Text>
@@ -343,7 +343,7 @@ export function RecordsTable(props: RecordsTableProps) {
             onPress={() => props.onNewView?.()}
             class="ml-0.5 h-7 flex-row items-center gap-1.5 rounded-[7px] px-2 text-ink-3 transition-colors duration-100 hover:bg-hover hover:text-ink"
           >
-            <Icon glyph="plus" size={14} strokeWidth={1.8} />
+            <Icon glyph="plus" size={14} />
             <Text class="text-[12.5px] font-medium">{t("newView")}</Text>
           </Button>
         </View>

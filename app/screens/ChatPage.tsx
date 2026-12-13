@@ -35,7 +35,7 @@ function NotReady(props: { onOpenSettings?: (section: SettingsKey) => void }) {
   return (
     <Alert testID="not-ready" class="max-w-[620px]">
       <View class="text-orange">
-        <Icon glyph="model" size={ALERT_ICON} strokeWidth={1.8} />
+        <Icon glyph="model" size={ALERT_ICON} />
       </View>
       <AlertTitle>{s.notReadyTitle}</AlertTitle>
       <AlertDescription>
@@ -99,7 +99,7 @@ function TaskLine(props: { task: TaskView; store: Store }) {
         }}
         icon={
           <View class={icon().tone}>
-            <Icon glyph={icon().glyph} size={16} strokeWidth={2} />
+            <Icon glyph={icon().glyph} size={16} />
           </View>
         }
       />

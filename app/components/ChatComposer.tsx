@@ -92,7 +92,7 @@ export function SendButton(props: { enabled: boolean; round?: boolean; testID?: 
         props.enabled ? "bg-ink text-surface" : "bg-line-strong text-ink-2"
       }`}
     >
-      <Icon glyph="arrowUp" size={16} strokeWidth={2.4} />
+      <Icon glyph="arrowUp" size={16} />
     </Button>
   );
 }

@@ -275,7 +275,7 @@ export function PromptBar(props: PromptBarProps) {
                     <If when={source()}>
                       {(s) => (
                         <View class="size-[22px] shrink-0 items-center justify-center text-ink-2">
-                          {s().icon ?? <Icon glyph={s().glyph ?? "clip"} size={15} strokeWidth={1.8} />}
+                          {s().icon ?? <Icon glyph={s().glyph ?? "clip"} size={15} />}
                         </View>
                       )}
                     </If>
@@ -423,7 +423,7 @@ export function PromptBar(props: PromptBarProps) {
                       class={`h-7 flex-row items-center gap-1 px-1.5 text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink ${control()}`}
                     >
                       <Text class="text-[12px] font-medium">{model().name}</Text>
-                      <Icon glyph="chevronDown" size={11} strokeWidth={2.4} class="text-ink-3" />
+                      <Icon glyph="chevronDown" size={11} class="text-ink-3" />
                     </View>
                   }
                 >
@@ -444,7 +444,7 @@ export function PromptBar(props: PromptBarProps) {
                         <Text class="min-w-0 flex-1 truncate text-[12.5px] font-medium text-ink">{m.name}</Text>
                         <Text class="shrink-0 text-[11px] text-ink-3">{m.tag}</Text>
                         <View class={`text-ink ${m.key === model().key ? "" : "opacity-0"}`}>
-                          <Icon glyph="check" size={13} strokeWidth={2.5} />
+                          <Icon glyph="check" size={13} />
                         </View>
                       </Button>
                     ))}
@@ -488,7 +488,7 @@ function AttachmentChip(props: { file: string; pill: boolean; onRemove: () => vo
       }`}
       style={m.style}
     >
-      <Icon glyph="file" size={12} strokeWidth={1.8} />
+      <Icon glyph="file" size={12} />
       <Text class="max-w-36 truncate text-[11.5px]">{props.file}</Text>
       <Button
         onPress={props.onRemove}
@@ -497,7 +497,7 @@ function AttachmentChip(props: { file: string; pill: boolean; onRemove: () => vo
           props.pill ? "rounded-full" : "rounded-[5px]"
         }`}
       >
-        <Icon glyph="x" size={10} strokeWidth={2.5} />
+        <Icon glyph="x" size={10} />
       </Button>
     </View>
   );

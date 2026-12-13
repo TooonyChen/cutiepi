@@ -59,7 +59,7 @@ const TONES = ["bg-accent", "bg-orange", "bg-green"];
 function SourceDot(props: { index: number }) {
   return (
     <View class={`size-3.5 shrink-0 items-center justify-center rounded-full ${TONES[props.index % 3] ?? ""}`}>
-      <Icon glyph="globe" size={9} strokeWidth={2.5} class="text-white" />
+      <Icon glyph="globe" size={9} class="text-white" />
     </View>
   );
 }
@@ -88,7 +88,7 @@ function Row(props: {
         <SourceDot index={props.index} />
       </If>
       <If when={props.variant === "steps"}>
-        <If when={props.spinning} else={<Icon glyph="check" size={14} strokeWidth={2.5} class="text-ink-3" />}>
+        <If when={props.spinning} else={<Icon glyph="check" size={14} class="text-ink-3" />}>
           <Spinner />
         </If>
       </If>
@@ -211,7 +211,7 @@ export function ThinkingState(props: ThinkingStateProps) {
               {props.activeLabel}
             </Shimmer>
           </If>
-          <Icon glyph="chevronDown" size={14} strokeWidth={2.2} rotate={expanded() ? 180 : 0} class="text-ink-3" />
+          <Icon glyph="chevronDown" size={14} rotate={expanded() ? 180 : 0} class="text-ink-3" />
         </Button>
       </Collapsible>
     </View>

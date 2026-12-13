@@ -143,7 +143,7 @@ export function StreamingText(props: StreamingTextProps) {
             accessibilityLabel={a.label}
             class="size-6 items-center justify-center rounded-[6px] text-ink-3 transition-colors duration-100 hover:bg-hover-2 hover:text-ink-2"
           >
-            <Icon glyph={a.glyph} size={15} strokeWidth={1.8} />
+            <Icon glyph={a.glyph} size={15} />
           </Button>
         ))}
         <Button

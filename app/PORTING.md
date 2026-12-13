@@ -28,10 +28,71 @@ Android, Windows or Linux GTK.
 | agent-screen | Not in the registry; rebuilt from the demo app. Now a block of the conversation (approved design): a bar with who holds the browser, a full-window button and a take over / hand back pill, the picture, a caption. The picture is a slot (children) for the live view. No hover overlay or decorative cursor. | Owner's design; choice. | A native web view inside the clipped, rounded frame. |
 | records-table | Built with views, not a `<table>`: header and footer stay while rows scroll; the grid scrolls sideways. Not ported: column resizing and sorting, the sticky first column, the property popover, the AI column, the "+N" overflow tag. Tag colours mix a base colour with the surface token in `color-mix()`. Empty cells show an en dash. | Missing: no sticky columns; scope. | Nested horizontal and vertical scroll views on phones. |
 | app shell (`AppShell`, `Conversation`, `ActivityList`) | From the demo app's markup, then cut to the approved design: no tab strip and no side panel (one conversation; activity and memory are pages); a header with the name, a status and one 更多 button. Below 1024pt there is no window chrome and the sidebar is a drawer behind a menu button. `Conversation` keeps the reader at the bottom, loads older turns at the top and keeps the reader's place. `SidePanel` was removed. | Owner's design. | Safe-area insets on phones (only checked at 390pt in Chromium). |
-| icons | Inline SVG became path data drawn on a Canvas in `currentColor`. In a terminal, icons are characters. | Missing: no SVG element. | Canvas stroke quality at small sizes on Windows and Linux. |
+| icons | Every icon, the ports' own inline ones included, is a lucide icon (see "Icons" below), drawn on a Canvas in `currentColor` with shadcn-nsh's `drawIcon`, one stroke for the app. In a terminal, icons are characters. | Owner's choice: one set (two side by side differ in stroke); missing: no SVG element. | Canvas stroke quality at small sizes on Windows and Linux. |
 
 `AppShell`, `Conversation`, `ActivityList` and `AgentScreen` come from Beautiful UI's demo app, not its registry. The
 owner decided they count as Beautiful UI components (README.md, "Where components come from") and stay as they are.
+
+## Icons
+
+All icons come from [lucide](https://lucide.dev) (ISC, (c) Lucide Icons and Contributors; license in
+`third-party/lucide/LICENSE`), the set shadcn/ui and shadcn-nsh use. They are the `lucide` package at exactly
+**1.82.0** (the version shadcn-nsh 0.19.0's own apps declare), in `app/package.json` with `app/bun.lock`; NSH
+resolves it from `app/node_modules`. `components/icons.ts` imports each icon by name, so the bundle carries only
+those (the web build's script went from 381,639 to 392,503 bytes, the whole package from 21,671,059 to 21,683,374).
+`Icon` draws a node with shadcn-nsh's `drawIcon` (`lib/ui/icons.tsx`) in `currentColor`, so the text classes still
+colour it. One stroke for the app: 1.75 on lucide's 24-unit grid (lucide's own is 2; the old glyphs were drawn at
+1.8 in navigation and 2 in controls, and 1.75 sits with Inter at 13 to 14 points). shadcn-nsh's MenuItem draws its
+`icon` itself at lucide's 2, so the menus' icons are a little heavier. The hand-drawn glyphs (the sidebar set, drawn
+because Beautiful UI's original uses a commercial set, and the ones added for the app) and the ports' inline icons
+are gone; `compose` and `pause` were unused and went with them. `sparkle` is filled, as Beautiful UI draws it. The
+terminal keeps its characters (`Icon`'s map by name is unchanged).
+
+Kept as they are, not icons: the brand's monogram tile (a letter), the "MD" file chip of the context cards (a
+coloured badge with letters), the loader grid and the task spinner (animations), the records table's mixed-state bar.
+
+| Old glyph | lucide icon |
+|---|---|
+| check | Check |
+| x | X |
+| chevronDown, chevronUp, chevronLeft, chevronRight | ChevronDown, ChevronUp, ChevronLeft, ChevronRight |
+| retry | RotateCw |
+| sparkle | Sparkle (filled) |
+| search | Search |
+| globe, web | Globe |
+| copy | Copy |
+| thumbUp, thumbDown | ThumbsUp, ThumbsDown |
+| reply | CornerDownLeft |
+| pencil | Pencil |
+| terminal | Terminal |
+| file | File |
+| plus | Plus |
+| clock | Clock |
+| ellipsis | Ellipsis |
+| arrowUp | ArrowUp |
+| mic | Mic |
+| clip | Paperclip |
+| chart | ChartColumn |
+| layers | Layers |
+| home | House |
+| userAdd | UserPlus |
+| popsicle | Popsicle |
+| sidebarLeft, sidebarRight | PanelLeftClose, PanelLeftOpen |
+| gear | Settings |
+| menu | Menu |
+| list | List |
+| book | BookOpen |
+| expand, shrink | Maximize, Minimize |
+| stop | Square |
+| browser | AppWindow |
+| activity | Activity |
+| signOut | LogOut |
+| send | Send |
+| bell | Bell |
+| model | Cpu |
+| records table: multi, date, single, url, external, filter, table | ListChecks, Calendar, CircleCheck, Link, ArrowUpRight, ListFilter, PanelsTopLeft (names `multiSelect`, `date`, `singleSelect`, `url`, `external`, `filter`, `table`) |
+| records table: the checkbox's check | Check |
+| context cards: lines, arrow | TextAlignStart (`lines`), ArrowUpRight (`external`) |
 
 ## Kit changes for the app
 
@@ -41,7 +102,7 @@ owner decided they count as Beautiful UI components (README.md, "Where component
 | recommendation-card | `keepAction`: the primary action keeps its label ("回复" focuses the composer instead of accepting). | The question card. |
 | task-rows | A `scheduled` status (a clock), `detailText`, buttons in an open row (`actions`, `onAction`), `pillLabel`, `noRetry`. | The activity page. |
 | context-cards | `wide`, and keys that let two chunks share a title. | The memory page. |
-| icons | menu, list, book, expand, shrink, stop, pause; send, bell, model. | The sidebar, the browser block and the settings sections. |
+| icons | Names for the sidebar, the browser block, the settings sections and the menus (menu, list, book, expand, shrink, stop, send, bell, model, signOut), all lucide icons now. | The sidebar, the browser block and the settings sections. |
 | sidebar-nav | `renderFooter(collapsed)` draws the footer in place of the button, and stays visible when collapsed. | The account row. |
 
 ## shadcn-nsh

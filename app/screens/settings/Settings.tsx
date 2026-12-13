@@ -66,14 +66,14 @@ function SectionList(props: { sections: Section[]; active: SettingsKey | null; c
                       >
                         <Item size="sm" variant={current() ? "muted" : "default"} selectable={false}>
                           <ItemMedia>
-                            <Icon glyph={section().glyph} size={16} strokeWidth={1.8} />
+                            <Icon glyph={section().glyph} size={16} />
                           </ItemMedia>
                           <ItemContent>
                             <ItemTitle>{section().label}</ItemTitle>
                           </ItemContent>
                           <If when={props.compact}>
                             <ItemActions>
-                              <Icon glyph="chevronRight" size={14} strokeWidth={2} />
+                              <Icon glyph="chevronRight" size={14} />
                             </ItemActions>
                           </If>
                         </Item>
@@ -95,7 +95,7 @@ function SectionList(props: { sections: Section[]; active: SettingsKey | null; c
 
 /** An icon-only Beautiful UI Button for the window's bar. */
 const barButton = (glyph: GlyphName, label: string, onPress: () => void, testID: string): JSX.Element => (
-  <Button variant="quiet" size="xs" class="size-8 px-0" leading={<Icon glyph={glyph} size={16} strokeWidth={2} />} accessibilityLabel={label} onPress={onPress} testID={testID} />
+  <Button variant="quiet" size="xs" class="size-8 px-0" leading={<Icon glyph={glyph} size={16} />} accessibilityLabel={label} onPress={onPress} testID={testID} />
 );
 
 export function Settings(props: {

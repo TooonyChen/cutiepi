@@ -93,7 +93,7 @@ function RailButton(props: {
       style={{ width: props.collapsed ? 36 : 208 }}
     >
       <View class={`size-5 shrink-0 items-center justify-center ${props.active ? "text-ink" : "text-ink-2"}`}>
-        <Icon glyph={props.glyph} size={18} strokeWidth={1.8} />
+        <Icon glyph={props.glyph} size={18} />
       </View>
       <Text
         class={`ml-1.5 min-w-0 flex-1 truncate text-[14px] font-medium ${props.active ? "text-ink" : "text-ink-2"}`}
@@ -125,7 +125,7 @@ function WorkspaceMenu(props: {
         </View>
         <Text class="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink">{props.workspace.name}</Text>
         <View class="text-ink">
-          <Icon glyph="check" size={16} strokeWidth={2} />
+          <Icon glyph="check" size={16} />
         </View>
       </Button>
       {props.items.map((item) => (
@@ -133,7 +133,7 @@ function WorkspaceMenu(props: {
           {item.separator ? <View class="my-1 h-px bg-line" /> : null}
           <Button {...glide.row(item.key)} onPress={() => props.onAction(item.key)} class="z-10 h-9 w-full flex-row items-center gap-1.5 rounded-[8px] px-2">
             <View class="size-5 shrink-0 items-center justify-center text-ink-2">
-              <Icon glyph={item.glyph} size={16} strokeWidth={1.8} />
+              <Icon glyph={item.glyph} size={16} />
             </View>
             <Text class="min-w-0 flex-1 truncate text-[13.5px] text-ink">{item.label}</Text>
           </Button>
@@ -207,13 +207,13 @@ export function SidebarNav(props: SidebarNavProps) {
                   class="h-8 w-[164px] flex-row items-center rounded-[8px] px-2 transition-all duration-100 hover:bg-hover-2 active:scale-[0.99]"
                 >
                   <View class="size-5 shrink-0 items-center justify-center text-ink" style={copyStyle(collapsed())}>
-                    <Icon glyph={props.workspace.glyph ?? "popsicle"} size={18} strokeWidth={1.8} />
+                    <Icon glyph={props.workspace.glyph ?? "popsicle"} size={18} />
                   </View>
                   <Text class="ml-1.5 min-w-0 flex-1 truncate text-[14px] font-medium text-ink-2" style={copyStyle(collapsed())}>
                     {props.workspace.name}
                   </Text>
                   <View class="ml-1 text-ink-3" style={copyStyle(collapsed())}>
-                    <Icon glyph="chevronDown" size={16} strokeWidth={2} />
+                    <Icon glyph="chevronDown" size={16} />
                   </View>
                 </View>
               }
@@ -236,7 +236,7 @@ export function SidebarNav(props: SidebarNavProps) {
             class="absolute right-2 top-1 size-8 items-center justify-center rounded-[8px] text-ink-3 transition-all duration-150 hover:bg-hover-2 hover:text-ink"
             style={{ opacity: collapsed() ? 0 : 1 }}
           >
-            <Icon glyph="sidebarLeft" size={18} strokeWidth={1.8} />
+            <Icon glyph="sidebarLeft" size={18} />
           </Button>
           <Button
             onPress={() => setCollapsed(false)}
@@ -245,7 +245,7 @@ export function SidebarNav(props: SidebarNavProps) {
             class="absolute left-2 top-0.5 size-9 items-center justify-center rounded-[8px] text-ink-3 transition-all duration-150 hover:bg-hover-2 hover:text-ink"
             style={{ opacity: collapsed() ? 1 : 0, pointerEvents: collapsed() ? "auto" : "none" }}
           >
-            <Icon glyph="sidebarRight" size={18} strokeWidth={1.8} />
+            <Icon glyph="sidebarRight" size={18} />
           </Button>
         </View>
 
@@ -275,7 +275,7 @@ export function SidebarNav(props: SidebarNavProps) {
                 transitionDuration: 180,
               }}
             >
-              <Icon glyph="chevronDown" size={16} strokeWidth={2} />
+              <Icon glyph="chevronDown" size={16} />
               <Text class="text-[12.5px] font-medium">{t("group")}</Text>
             </View>
             <Button
@@ -285,14 +285,14 @@ export function SidebarNav(props: SidebarNavProps) {
               class="absolute right-0 top-0 z-10 size-8 items-center justify-center rounded-[8px] text-ink-3 transition-all duration-150 hover:bg-hover-2 hover:text-ink active:scale-[0.96]"
               style={{ opacity: searchOpen() ? 0 : 1, pointerEvents: searchOpen() ? "none" : "auto" }}
             >
-              <Icon glyph="search" size={16} strokeWidth={2} />
+              <Icon glyph="search" size={16} />
             </Button>
             <If when={searchOpen()}>
             <View
               class={`absolute right-0 top-0 z-20 h-8 w-full flex-row items-center overflow-hidden rounded-[8px] bg-field text-ink-3 ${shadow.hairline} focus-within:text-ink-2`}
             >
               <View class="ml-2 shrink-0">
-                <Icon glyph="search" size={15} strokeWidth={2} />
+                <Icon glyph="search" size={15} />
               </View>
               <Input
                 autoFocus
@@ -307,7 +307,7 @@ export function SidebarNav(props: SidebarNavProps) {
                 accessibilityLabel="Close search"
                 class="size-8 shrink-0 items-center justify-center rounded-[8px] text-ink-3 transition-all duration-150 hover:bg-hover-2 hover:text-ink active:scale-[0.96]"
               >
-                <Icon glyph="x" size={13} strokeWidth={2} />
+                <Icon glyph="x" size={13} />
               </Button>
             </View>
             </If>

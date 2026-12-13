@@ -55,7 +55,7 @@ function HeaderButton(props: { glyph: GlyphName; label: string; active?: boolean
         props.active ? "bg-hover-2 text-ink" : ""
       }`}
     >
-      <Icon glyph={props.glyph} size={15} strokeWidth={1.8} />
+      <Icon glyph={props.glyph} size={15} />
     </Button>
   );
 }
@@ -111,7 +111,7 @@ export function AppShell(props: AppShellProps) {
                 accessibilityLabel={a.label}
                 class="size-7 items-center justify-center rounded-[7px] text-ink-3 transition-colors duration-100 hover:bg-hover hover:text-ink aria-expanded:bg-hover-2 aria-expanded:text-ink"
               >
-                <Icon glyph={a.glyph} size={15} strokeWidth={1.8} />
+                <Icon glyph={a.glyph} size={15} />
               </View>,
             );
           }
