@@ -8,6 +8,7 @@ import { type Config, isLocalSearchModel, type ModelConfig } from "./config.ts";
 import { type Effort, effortList, FALLBACK_EFFORTS, isEffort, MAX_EFFORTS } from "./effort.ts";
 import { parseQuietHours } from "./outbox.ts";
 import type { StoredModel, StoredSettings } from "./settings-store.ts";
+import { type EffectiveVoice, parseVoicePatch, resolveVoice, type VoiceView, voiceView } from "./voice-settings.ts";
 
 /** The settings in effect, wherever each value comes from. Holds the secrets: never send it anywhere. */
 export interface EffectiveSettings {
@@ -25,6 +26,8 @@ export interface EffectiveSettings {
 	searchModel: string;
 	telegram: { token: string | null; chatId: number | null };
 	quietHours: string;
+	/** Speech to text (voice-settings.ts). */
+	voice: EffectiveVoice;
 }
 
 export type TelegramState = "off" | "starting" | "running" | "error";
@@ -62,6 +65,7 @@ export interface SettingsView {
 	search: { model: string; available: string[] };
 	telegram: { tokenSet: boolean; chatId: number | null } & TelegramStatus;
 	quietHours: string;
+	voice: VoiceView;
 }
 
 /** A saved value wins; `null` was cleared on purpose; absent falls back to the environment. */
@@ -110,6 +114,7 @@ export function resolveSettings(config: Config, stored: StoredSettings): Effecti
 		searchModel: stored.search?.model ?? config.searchModel,
 		telegram: { token: pick(stored.telegram?.token, config.telegram?.token), chatId: pick(stored.telegram?.chatId, config.telegram?.chatId) },
 		quietHours: stored.quietHours ?? config.quietHours,
+		voice: resolveVoice(config.voice, stored.voice),
 	};
 }
 
@@ -155,6 +160,7 @@ export function settingsView(settings: EffectiveSettings, telegram: TelegramStat
 			waiting: telegram.waiting.map((entry) => ({ ...entry })),
 		},
 		quietHours: settings.quietHours,
+		voice: voiceView(settings.voice),
 	};
 }
 
@@ -280,7 +286,7 @@ export interface PatchContext {
 export function applySettingsPatch(stored: StoredSettings, body: unknown, context: PatchContext): PatchResult {
 	try {
 		if (!isObject(body)) throw new PatchError("", "send a JSON object with the settings to change");
-		onlyKeys(body, ["models", "search", "telegram", "quietHours"], "");
+		onlyKeys(body, ["models", "search", "telegram", "quietHours", "voice"], "");
 		const next: StoredSettings = structuredClone(stored);
 
 		if ("models" in body) {
@@ -336,6 +342,12 @@ export function applySettingsPatch(stored: StoredSettings, body: unknown, contex
 				throw new PatchError("quietHours", error instanceof Error ? error.message : String(error));
 			}
 			next.quietHours = quiet.trim().toLowerCase() === "off" ? "off" : quiet.trim();
+		}
+
+		if ("voice" in body) {
+			const voice = parseVoicePatch(body.voice, next.voice ?? {});
+			if (!voice.ok) throw new PatchError(voice.field, voice.error);
+			next.voice = voice.next;
 		}
 
 		// A background model needs a name, from the change or from what is already there.

@@ -12,6 +12,7 @@ import type { BrowserView, ConversationView, MemoryHitView, MessageView, TaskDet
 import { TALK_REFUSAL_REASONS, type TalkResult } from "./task-talk.ts";
 import { TriggerError, type TriggerInput } from "./triggers.ts";
 import { mountSettingsRoutes, type SettingsApiDeps } from "./settings-api.ts";
+import { mountVoiceRoutes, VOICE_TRANSCRIPTIONS_PATH, type VoiceApiDeps } from "./voice-api.ts";
 
 export const API_VERSION = 1;
 const WEBHOOK_MAX_BYTES = 256 * 1024;
@@ -81,6 +82,8 @@ export interface ApiDeps {
 	newSession(): Promise<{ title: string } | { refused: NewSessionRefusal }>;
 	/** The settings the app can change. Absent: no settings routes. */
 	settings?: SettingsApiDeps;
+	/** Speech to text. Absent: no voice routes. */
+	voice?: VoiceApiDeps;
 }
 
 /** A page in a browser names itself in Origin. Other programs send none. */
@@ -166,7 +169,9 @@ export function createApi(deps: ApiDeps): Hono {
 		}),
 	);
 	guarded.use("*", bearerAuth({ token: deps.token, noAuthenticationHeader: { message: fail("unauthorized") }, invalidToken: { message: fail("unauthorized") } }));
-	guarded.use("*", bodyLimit({ maxSize: BODY_MAX_BYTES, onError: (c) => c.json(fail("the request is too large"), 413) }));
+	const generalLimit = bodyLimit({ maxSize: BODY_MAX_BYTES, onError: (c) => c.json(fail("the request is too large"), 413) });
+	// A recording has a larger limit of its own, set on its route.
+	guarded.use("*", (c, next) => (deps.voice && c.req.path === VOICE_TRANSCRIPTIONS_PATH ? next() : generalLimit(c, next)));
 
 	const api = new Hono();
 
@@ -288,6 +293,7 @@ export function createApi(deps: ApiDeps): Hono {
 	});
 
 	if (deps.settings) mountSettingsRoutes(api, deps.settings);
+	if (deps.voice) mountVoiceRoutes(api, deps.voice);
 
 	guarded.route("/api/v1", api);
 	// A plain request to the root reaches the address the WebSocket lives at.

@@ -5,6 +5,7 @@
 
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { type Effort, effortList, isEffort } from "./effort.ts";
+import { cleanVoice, type StoredVoice } from "./voice-settings.ts";
 
 /**
  * One model as saved. A field that is absent comes from the environment. `null` was
@@ -31,6 +32,8 @@ export interface StoredSettings {
 	search?: { model?: string };
 	telegram?: { token?: string | null; chatId?: number | null };
 	quietHours?: string;
+	/** Speech to text (voice-settings.ts). */
+	voice?: StoredVoice;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -69,6 +72,8 @@ export function cleanSettings(raw: unknown): StoredSettings {
 		};
 	}
 	if (typeof raw.quietHours === "string") settings.quietHours = raw.quietHours;
+	const voice = cleanVoice(raw.voice);
+	if (voice) settings.voice = voice;
 	return settings;
 }
 

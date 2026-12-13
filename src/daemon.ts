@@ -49,6 +49,7 @@ import { backgroundModel, mainModel } from "./settings.ts";
 import { SettingsController } from "./settings-controller.ts";
 import { SettingsStore } from "./settings-store.ts";
 import { TelegramLink } from "./telegram-lifecycle.ts";
+import { VoiceService } from "./voice.ts";
 import { findTranscriptFile, loadTranscript, recentTurns, sessionEntryCount } from "./transcript.ts";
 import { createTriggerTools } from "./trigger-tools.ts";
 import { createWebTools, type WebToolsOptions } from "./web-tools.ts";
@@ -224,6 +225,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		},
 		listLocalEmbeddingModels(),
 	);
+	// Speech to text reads the settings for every recording, so a change applies to the next one.
+	const voice = new VoiceService({ settings: () => settings.effective.voice, log });
 	const models = new LiveModels(paths.piAgentDir);
 	models.set(mainModel(settings.effective), backgroundModel(settings.effective));
 	/** Every session gets a model of its own, so a change of model reaches each one separately. */
@@ -379,6 +382,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			effective.main.apiKey,
 			effective.background?.apiKey,
 			effective.telegram.token,
+			effective.voice.apiKey,
 			viewToken,
 			...triggers.list().map((trigger) => trigger.secret),
 		];
@@ -860,6 +864,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			return "handoff" in outcome ? { title: outcome.handoff.title } : outcome;
 		},
 		settings: { view: () => settings.view(), update: (body) => settings.update(body), testModel: (body) => settings.testModel(body), listModels: (body) => settings.listModels(body) },
+		voice: { transcribe: (audio, contentType) => voice.transcribe(audio, contentType, "app"), test: (body) => voice.test(body) },
 	});
 
 	const userChannel = startWsChannel(
@@ -889,6 +894,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		log,
 		onClientMessage,
 		onChange: () => userChannel.send({ type: "settings" }),
+		voice: { precheck: (facts) => voice.precheck(facts), transcribe: (audio, contentType) => voice.transcribe(audio, contentType, "telegram"), limits: () => voice.limits() },
 	});
 
 	/** Errors and notices that no single client asked for. */
