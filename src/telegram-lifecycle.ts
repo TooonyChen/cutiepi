@@ -6,6 +6,7 @@
 import type { ClientMessage, ServerMessage } from "./channel.ts";
 import type { TelegramStatus } from "./settings.ts";
 import { startTelegramChannel, type TelegramChannel } from "./telegram-channel.ts";
+import type { TelegramVoice } from "./telegram-voice.ts";
 
 /** How many chats that wrote without being bound are remembered. Memory only. */
 const WAITING_MAX = 5;
@@ -17,6 +18,8 @@ export interface TelegramLinkOptions {
 	onClientMessage(message: ClientMessage, respond: (message: ServerMessage) => void): void;
 	/** The state, the bot's name or the waiting list changed. */
 	onChange(): void;
+	/** Speech to text for voice messages from the bound chat. */
+	voice?: TelegramVoice;
 }
 
 export class TelegramLink {
@@ -93,6 +96,7 @@ export class TelegramLink {
 				chatId: () => this.chatId ?? undefined,
 				...(this.options.apiRoot ? { apiRoot: this.options.apiRoot } : {}),
 				log: this.options.log,
+				voice: this.options.voice,
 				onReady: (username) => {
 					if (!live()) return;
 					this.current = { state: "running", bot: username };

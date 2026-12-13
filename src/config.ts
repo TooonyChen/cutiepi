@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 import type { BrowserConfig } from "./browser.ts";
 import type { Effort } from "./effort.ts";
 import { parseQuietHours } from "./outbox.ts";
+import type { VoiceStyle } from "./voice-formats.ts";
+import type { VoiceDraft } from "./voice-settings.ts";
 
 export interface ModelConfig {
 	/** Base URL of an OpenAI-compatible endpoint, including the /v1 suffix if it has one. */
@@ -63,6 +65,8 @@ export interface Config {
 		chatId?: number;
 		apiRoot?: string;
 	};
+	/** Speech to text from the environment (CUTIEPI_VOICE_*). The settings saved from the app win over this. */
+	voice?: VoiceDraft;
 	/** Web origins whose pages may use the channel and the API, for a client that runs in a browser. */
 	allowedOrigins: string[];
 	/** Present when background sessions get a browser. */
@@ -219,6 +223,22 @@ function telegram(env: Record<string, string | undefined>): Pick<Config, "telegr
 	return { telegram: { ...(token ? { token } : {}), ...(chatId !== undefined ? { chatId } : {}), ...(apiRoot ? { apiRoot } : {}) } };
 }
 
+/** Speech to text: CUTIEPI_VOICE_STYLE, _BASE_URL, _API_KEY, _MODEL and _LANGUAGE. */
+function voice(env: Record<string, string | undefined>): Pick<Config, "voice"> {
+	const style = text(env, "CUTIEPI_VOICE_STYLE");
+	if (style && style !== "qwen" && style !== "openai") throw new ConfigError(`CUTIEPI_VOICE_STYLE must be qwen or openai, got "${style}".`);
+	const language = text(env, "CUTIEPI_VOICE_LANGUAGE");
+	if (language && !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(language)) throw new ConfigError(`CUTIEPI_VOICE_LANGUAGE must be a language code such as zh or en, got "${language}".`);
+	const draft: VoiceDraft = {
+		...(style ? { style: style as VoiceStyle } : {}),
+		...optional("baseUrl", text(env, "CUTIEPI_VOICE_BASE_URL")?.replace(/\/+$/, "")),
+		...optional("apiKey", text(env, "CUTIEPI_VOICE_API_KEY")),
+		...optional("id", text(env, "CUTIEPI_VOICE_MODEL")),
+		...optional("language", language),
+	};
+	return Object.keys(draft).length > 0 ? { voice: draft } : {};
+}
+
 const optional = <K extends string>(key: K, value: string | undefined) => (value ? ({ [key]: value } as Record<K, string>) : {});
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -252,6 +272,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 		quietHours: quietHours(env),
 		allowedOrigins: allowedOrigins(env),
 		...telegram(env),
+		...voice(env),
 		...browser(env),
 		web: {
 			fetchMaxChars: integer(env, "CUTIEPI_WEB_FETCH_MAX_CHARS", 20_000, 1000),

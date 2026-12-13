@@ -6,7 +6,7 @@ Design rules are in [AGENTS.md](AGENTS.md), the build order is in [PLAN.md](PLAN
 
 ## Status
 
-M0 to M15 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools and cannot operate a browser: it looks up a page or searches the web itself when that answers the question at once, and delegates other work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over. You can open a background task, follow what it does, and talk to it directly; the assistant can write to a task it started too, and a long task says where it stands.
+M0 to M16 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools and cannot operate a browser: it looks up a page or searches the web itself when that answers the question at once, and delegates other work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over. You can open a background task, follow what it does, and talk to it directly; the assistant can write to a task it started too, and a long task says where it stands. A voice message on Telegram, or a recording from the app's microphone, becomes text.
 
 Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. This is a decision, the same as the default local backend of Hermes Agent, and no separate sandbox for background sessions is planned.
 
@@ -45,17 +45,28 @@ To reach the assistant from your phone, and to get its messages while no termina
 2. Write anything to your bot. The daemon answers nobody yet, lists your chat in the app's settings and logs `ignored a message from chat <number>`.
 3. Pick your chat in the app's settings, or put that number in `.env` as `CUTIEPI_TELEGRAM_CHAT_ID` and restart.
 
-Only that one chat is served. The bot uses long polling, so the machine needs no public address. The same commands work there: `/tasks`, `/triggers`, `/new`, `/kill <id>`, `/fire <name>`, `/task <id> <text>`.
+Only that one chat is served. The bot uses long polling, so the machine needs no public address. A voice message from that chat is transcribed once speech to text is set up (see "Voice" below). The same commands work there: `/tasks`, `/triggers`, `/new`, `/kill <id>`, `/fire <name>`, `/task <id> <text>`.
 
 For messages to arrive while your laptop is closed, the daemon has to run on a machine that stays on.
 
 ## Settings
 
-The app's settings window sets the main model, an optional separate model for background sessions, the embedding model of history search, the Telegram bot and its chat, and quiet hours. A change takes effect without a restart: the conversation moves to a new model at its next turn, and background tasks started afterwards use it.
+The app's settings window sets the main model, an optional separate model for background sessions, the embedding model of history search, the Telegram bot and its chat, quiet hours, and speech to text (see "Voice"). A change takes effect without a restart: the conversation moves to a new model at its next turn, and background tasks started afterwards use it.
 
 For each model, "Fetch models" asks the endpoint which models it offers (its `/models`, with the address and key typed in the window, before anything is saved), and the model name becomes a choice from that list; the name can still be typed by hand, for endpoints that list nothing. Choosing a listed model also fills its context window and output limit when the endpoint gives them. Each model has a thinking effort: default sends nothing and leaves it to the endpoint; otherwise the choices are the levels the endpoint lists for that model, in its order and under its own names (such as low, high, xhigh or ultra), sent verbatim as `reasoning_effort`. They are remembered with the model, so they need no new fetch. A model the endpoint says has no thinking levels gets none, and a model it said nothing about (or one typed by hand) is offered minimal, low, medium, high, xhigh and max. "Test connection" sends the same effort, so a refusal shows there. A separate background model uses the main model's effort, where it has that level, unless it has its own.
 
 What is saved there goes to `~/.cutiepi/settings.json` and wins over `.env`. The environment still supplies everything the window does not set (address, port, limits, the browser, rotation), and the default for anything the window leaves empty. The file holds your API keys and the bot token in plain text, readable by you only; the API never shows them again, it only says whether one is set. Only zg's local embedding models can be chosen, so search never sends your history anywhere. The routes are in [docs/api.md](docs/api.md#settings).
+
+## Voice
+
+Speech to text, so you can talk instead of type. There are no spoken replies.
+
+- In the app, the microphone in the composer records, and the text appears in the input box. You read it, change it if needed, and send it like anything you typed.
+- On Telegram, a voice message (or an audio file) from your chat is transcribed and handled as if you had typed it. The bot first answers with one line, `Heard: ...`, so you see what was understood, then the assistant replies as usual. When voice is not set up, or the transcription fails, the bot says so in one line and nothing reaches the assistant.
+
+What is sent where: a recording goes to the speech to text provider in the settings, and only there. With the hosted Qwen model (`qwen3-asr-flash`, good at Chinese, English and a mix of both) that is Alibaba Cloud Model Studio, in the region of the address you set. The daemon holds a recording in memory only: it is not saved to disk and not logged, and nothing but the text and the detected language is taken from the provider's answer. A Telegram voice message also passes through Telegram, as every message there does. The text of a Telegram voice message becomes your message in the conversation, as typed text would; the app's text does so only once you send it.
+
+Set it up in the app's settings under voice, or in `.env`: the address (for Model Studio it holds your workspace and region, such as `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`), the API key of that region, and optionally the language. "Test" sends half a second of a tone made in code. The style `openai` sends the recording to an OpenAI-style `/audio/transcriptions` instead, such as a vLLM server of the open Qwen3-ASR weights on your own machine, which keeps recordings at home. A recording may be at most 10 MB and, with the hosted model, 5 minutes. The routes, the codes and which formats to record are in [docs/api.md](docs/api.md#voice).
 
 ## Talking to a task
 
@@ -153,7 +164,7 @@ Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DAT
 | `search/` | Markdown views of handoffs and transcripts, and zg's index over them. Derived: delete it and it is rebuilt |
 | `workspace/` | Working directory of background sessions (override with `CUTIEPI_WORKSPACE_DIR`) |
 | `channel-token` | Bearer token for the local user channel and the API, readable by you only |
-| `settings.json` | Settings saved from the app. Wins over `.env`. Holds API keys and the bot token, readable by you only |
+| `settings.json` | Settings saved from the app. Wins over `.env`. Holds API keys (the models' and speech to text's) and the bot token, readable by you only |
 | `timeline.jsonl` | The conversation as you saw it: what you wrote, what the assistant said to you, errors you were shown. A client reads its history from here |
 | `browser/` | The browser's profile (cookies, logins), the page snapshots its tools write, and the token of the live view |
 | `logs/browser.log` | Output of the display, the tool server and the live view |

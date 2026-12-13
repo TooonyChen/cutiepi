@@ -20,6 +20,7 @@ import {
 	type TelegramStatus,
 } from "./settings.ts";
 import type { SettingsStore, StoredSettings } from "./settings-store.ts";
+import { voiceChangeLine } from "./voice-settings.ts";
 
 export interface SettingsHooks {
 	/** `main` undefined: no model is configured. `background` undefined: the main model. */
@@ -114,6 +115,8 @@ export class SettingsController {
 			this.hooks.applyQuietHours(after.quietHours);
 			this.hooks.log(`settings: quiet hours are now ${after.quietHours}`);
 		}
+		// Speech to text reads the settings for every recording; there is nothing to restart.
+		if (!sameJson(before.voice, after.voice)) this.hooks.log(voiceChangeLine(after.voice));
 		if (!sameJson(before.telegram, after.telegram)) await this.hooks.applyTelegram(after.telegram.token, after.telegram.chatId);
 		this.hooks.changed();
 		return { ok: true, view: await this.view() };

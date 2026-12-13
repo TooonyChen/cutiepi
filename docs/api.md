@@ -9,7 +9,7 @@ What a client with a screen talks to. Everything is served by the daemon on one 
 - A page in a browser also sends `Origin`. It is let in when that origin is listed in `CUTIEPI_ALLOWED_ORIGINS` (comma-separated, for example `http://localhost:5173`), or when its host and port are those of the request's own `Host` header: the app the daemon serves itself (see below). Any other page gets 403, with or without the token. Programs that send no `Origin`, such as a native app, are not affected.
 - A browser cannot set a header on a WebSocket, so the socket also accepts the token in the address: `ws://host:port/?token=<token>`.
 
-Errors are JSON: `{"error": "what went wrong"}` with status 400, 401, 403, 404, 409 or 413. A refused settings change also names the `field`.
+Errors are JSON: `{"error": "what went wrong"}` with status 400, 401, 403, 404, 409 or 413 (and, for [voice](#voice), 415, 422, 502 and 504). A refused settings change also names the `field`.
 
 ## The web app
 
@@ -277,7 +277,8 @@ What the app's settings window reads and changes. A value saved here goes to `se
   },
   "search": { "model": "local/multilingual-e5-small", "available": ["local/all-minilm-l6-v2", "local/multilingual-e5-small"] },
   "telegram": { "tokenSet": true, "chatId": null, "state": "running", "bot": "my_cutiepi_bot", "waiting": [{ "chatId": 123456, "name": "Ada", "at": "…" }] },
-  "quietHours": "23:00-08:00"
+  "quietHours": "23:00-08:00",
+  "voice": { "style": "qwen", "baseUrl": "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "id": "qwen3-asr-flash", "apiKeySet": true, "language": null, "ready": true, "maxBytes": 10485760, "maxSeconds": 300, "accepts": ["audio/webm", "audio/ogg", "audio/opus", "audio/wav", "audio/mpeg", "audio/aac", "audio/flac", "audio/amr", "audio/aiff", "audio/x-ms-wma"] }
 }
 ```
 
@@ -290,6 +291,7 @@ What the app's settings window reads and changes. A value saved here goes to `se
 - `telegram.state` is `off` (no token), `starting`, `running` or `error`, with `error` saying what went wrong, for example a token Telegram did not accept. `bot` is the bot's user name once Telegram has said it. `waiting` lists the chats that wrote to the bot while no chat was bound, newest first, at most five, kept in memory only. Only the bound chat is ever served.
 - `quietHours` is `"HH:MM-HH:MM"` in local time, or `"off"`.
 - Secrets are never returned, only whether one is set.
+- `voice` is speech to text (since M16), described under [Voice](#voice).
 
 `PATCH /api/v1/settings` with any part of:
 
@@ -298,7 +300,8 @@ What the app's settings window reads and changes. A value saved here goes to `se
   "models": { "main": { "baseUrl": "…", "id": "…", "apiKey": "…", "contextWindow": 128000, "maxTokens": 8192, "effort": "high" }, "background": null },
   "search": { "model": "local/multilingual-e5-small" },
   "telegram": { "token": "…", "chatId": 123456 },
-  "quietHours": "23:00-08:00"
+  "quietHours": "23:00-08:00",
+  "voice": { "style": "qwen", "baseUrl": "…", "id": "qwen3-asr-flash", "apiKey": "…", "language": "zh" }
 }
 ```
 
@@ -321,6 +324,65 @@ What the app's settings window reads and changes. A value saved here goes to `se
 ```
 
 sorted by `id`, one entry per id, at most 1000. Each model carries what the endpoint said about it, and a field it did not say is absent: `name` from `display_name` (or `name`) when it differs from the id; `efforts` from `reasoning_levels`, else from `supported_reasoning_levels[].effort`, in the endpoint's order, words that cannot be an effort left out, and `[]` when `reasoning` is false; `contextWindow` from `context_window`, else `context_length`, else `max_input_tokens` (whole numbers of at least 1024 only, as the settings take); `maxTokens` from `max_output_tokens` (at least 16). The answer is otherwise or `{"ok": false, "error": "…"}` when the endpoint could not be reached, refused the key, or did not answer with a list (an empty list is such an answer). The common shapes are read: `{"data": [{"id": …}]}` (OpenAI), `{"models": […]}` and a bare array, of objects or of names. A name with a space is left out, as it cannot be saved. The error never contains the key. A body that is not valid is 400 with `error` and `field`. Many endpoints list models; some do not, or route by names they do not list, so a model name can still be typed.
+
+### Voice
+
+Speech to text, since M16: a recording becomes text. The app's microphone sends the recording here and puts the text in the input box, where the person reads it and sends it as an ordinary message. A Telegram voice message from the bound chat is transcribed by the daemon itself and handled as if the person had typed it (see the README). There are no spoken replies.
+
+#### The settings
+
+`voice` in `GET` and `PATCH /api/v1/settings`:
+
+| Field | Meaning |
+|---|---|
+| `style` | How the provider is asked. `qwen`: `POST {baseUrl}/chat/completions` with the recording as a Base64 data URI in an `input_audio` part, as Alibaba Cloud Model Studio's Qwen3-ASR-Flash takes it. `openai`: `POST {baseUrl}/audio/transcriptions`, a multipart upload with `file` and `model`, as OpenAI and a vLLM server of the open Qwen3-ASR weights take it. `qwen` unless set |
+| `baseUrl` | The provider's address. For the hosted Qwen model it holds the workspace and the region, such as `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` or `https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1`; keys differ between regions |
+| `id` | The model. `qwen3-asr-flash` when the style is `qwen` and nothing else is set |
+| `apiKeySet`, `apiKey` | The key, write-only as for the models. Sent as `Authorization: Bearer`. Required for `qwen`; a self-hosted `openai` server may need none |
+| `language` | The language of what is said, such as `zh` or `en`, or `null` to let the model detect it (best for mixed or unknown language) |
+| `ready` | Read only. True when a recording can be transcribed: an address, a model and, for `qwen`, a key |
+| `maxBytes`, `maxSeconds`, `accepts` | Read only. The largest recording (10 MB), the longest (300 seconds for `qwen`, `null` for `openai`: the server decides), and the media types the style takes |
+
+In `PATCH`, `baseUrl`, `id`, `apiKey` and `language` take `null` to clear; a cleared value does not fall back to the environment. The environment supplies the defaults: `CUTIEPI_VOICE_STYLE`, `CUTIEPI_VOICE_BASE_URL`, `CUTIEPI_VOICE_API_KEY`, `CUTIEPI_VOICE_MODEL`, `CUTIEPI_VOICE_LANGUAGE`. A change applies to the next recording, without a restart. A wrong field is 400 with `field`, such as `voice.language`.
+
+`POST /api/v1/settings/voice/test` with `{}`, or with any of `style`, `baseUrl`, `id`, `apiKey`, `language` to replace the saved values for this check only, sends half a second of a tone made in code (a 16 kHz WAV, no recording of a person) to the provider, 15 seconds at most. Nothing is saved. The answer is `{"ok": true, "ms": 640}`, whatever the transcript (a tone may come back empty), or `{"ok": false, "code": "provider_refused", "error": "The provider refused the API key (HTTP 401): …"}` with a code from the table below. The error never contains the key. A body that is not valid is 400 with `error` and `field`.
+
+#### Transcribing a recording
+
+`POST /api/v1/voice/transcriptions`, with the token like every other route. The body is either
+
+- the recording itself, with its media type as `Content-Type` (for example `audio/webm;codecs=opus`), or
+- a `multipart/form-data` form with exactly one file, under any field name, whose part carries the media type.
+
+The answer is 200 with
+
+```json
+{ "text": "明天下午三点 meeting with Ana", "language": "zh" }
+```
+
+`language` is present when the provider said which language it heard. The text goes back to this client only: the daemon does not send it to the assistant and it does not enter the conversation. The client shows it in the input box, and the person reviews it and sends it as a message (`POST /api/v1/messages` or `user_message` on the WebSocket), which is when it becomes the person's own words.
+
+A refusal is `{"code": "...", "reason": "...", "error": "..."}`, where `reason` and `error` are the same English text for a person and `code` is stable:
+
+| `code` | Status | Cause |
+|---|---|---|
+| `not_configured` | 409 | Speech to text is not set up (`voice.ready` is false). Nothing was sent anywhere |
+| `too_large` | 413 | Larger than 10 MB, a WAV longer than 5 minutes (read from its header, for `qwen`), or the provider said the recording is too large or too long. Checked before the provider is called where possible |
+| `unsupported_format` | 415 | A media type the style does not take, a recording whose format cannot be told, or one the provider could not read. For `qwen` this includes mp4, m4a and mov, which is what Safari records by default; the bytes are looked at, so a mislabelled mp4 is refused too. Record another format: nothing is converted |
+| `empty` | 400 or 422 | 400: the request held no audio, or a form held no file or more than one. 422: the provider heard no speech |
+| `provider_refused` | 502 | The provider refused the request: a wrong key, an unknown model or address, no quota, or another refusal. `reason` says which, with a short piece of what the provider said and never the key. Fix the settings |
+| `provider_unreachable` | 504 | The provider could not be reached, did not answer within 60 seconds, or failed on its side (HTTP 5xx). Try again later |
+
+New codes may be added; a client treats an unknown one like a generic refusal.
+
+#### What a client should record
+
+- WebM with Opus (`audio/webm;codecs=opus`) where the browser offers it (Chrome, Firefox, Edge, Android). Ogg with Opus works too.
+- Otherwise WAV (`audio/wav`), for example 16 kHz, 16-bit, mono, which the provider resamples to anyway. Safari's MediaRecorder records mp4 by default, which the hosted Qwen model refuses; where `MediaRecorder.isTypeSupported("audio/webm;codecs=opus")` is false, a client records PCM itself (for example through an AudioWorklet) and wraps it as WAV.
+- At most 5 minutes and 10 MB. Five minutes of 16 kHz mono WAV is 9.6 MB; its Base64 form is a third larger, and the provider's documentation does not say whether its 10 MB limit applies before or after encoding, so a client keeps WAV recordings well under 5 minutes or uses Opus.
+- `voice.accepts` lists what the configured style takes. `MediaRecorder.isTypeSupported()` says what the browser can record.
+
+What happens to a recording: it is held in memory only, never written to disk and never logged, and sent to the configured provider; with the hosted Qwen model that is Alibaba Cloud. The daemon logs one line per recording with its size, the entry point, the language or the refusal, and no audio, transcript or key. Of the provider's answer only the transcript and its language are used.
 
 ## Webhooks
 
