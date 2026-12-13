@@ -554,7 +554,7 @@ function Purpose(props: { which: ModelSlot; models: ModelsState; settings: Daemo
   return (
     <View testID={`purpose-${which}`}>
       <Row title={name} description={purposeHint(which)} stacked={props.compact} error={m.errors()[which]} testID={`settings-row-${which}-purpose`}>
-        <View class="items-end gap-2" style={props.compact ? {} : { maxWidth: 340 }}>
+        <View class="items-end gap-2" style={props.compact ? {} : { maxWidth: 480 }}>
           <View class={`flex-row flex-wrap items-center gap-2 ${props.compact ? "self-start" : "justify-end"}`}>
             {/* The rows are given as `items`, so a list arriving while it is open shows in it. */}
                 <Select
@@ -579,7 +579,7 @@ function Purpose(props: { which: ModelSlot; models: ModelsState; settings: Daemo
                     class="rounded-full"
                     accessibilityLabel={s.modelPick(name)}
                     testID={`model-${which}-pick`}
-                    style={{ maxWidth: 220 }}
+                    style={{ maxWidth: 260 }}
                   />
                   <SelectContent
                     items={modelItems()}
@@ -596,7 +596,14 @@ function Purpose(props: { which: ModelSlot; models: ModelsState; settings: Daemo
               <Each of={[effortItems().map((item) => `${item.value}=${item.title}`).join(" ")]} key={(k: string) => k}>
                 {() => (
                   <Select value={effortValue()} placeholder={effortPlaceholder()} disabled={none()} onValueChange={chooseEffort}>
-                    <SelectTrigger variant="outline" icon={glyphs.effort} class="rounded-full" accessibilityLabel={s.effortPick(name)} testID={`model-${which}-effort`} />
+                    <SelectTrigger
+                      variant="outline"
+                      icon={glyphs.effort}
+                      class="rounded-full"
+                      accessibilityLabel={s.effortPick(name)}
+                      testID={`model-${which}-effort`}
+                      style={{ maxWidth: 200 }}
+                    />
                     <SelectContent>
                       <Each of={effortItems()} key={(item: { value: string; title: string }) => item.value}>
                         {(item) => <SelectItem value={item().value}>{item().title}</SelectItem>}

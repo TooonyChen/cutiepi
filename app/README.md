@@ -106,7 +106,9 @@ runtime records them: one that changed three hours ago (its evidence holds marku
 app shows as text, and an https address it offers as a link), one simply watched, one that cannot be checked and
 backs off to every 2 days, one that ended done and one ended by hand; the latest checks keep a record of their
 steps. 现在检查 runs the real checker against the fake model, which lists the workspace and after a few seconds finds
-the delivery (顺丰快递) arrived and anything else unchanged, so the turning icon and the live update show. With `--browser` it uses the Camoufox and voxl builds named by
+the delivery (顺丰快递) arrived and anything else unchanged, so the turning icon and the live update show. With
+`--due-soon` the delivery falls due 40 seconds after start and the runtime looks for due items every 5 seconds, so
+a check the daemon starts by itself can be watched turning. With `--browser` it uses the Camoufox and voxl builds named by
 `DEV_CAMOUFOX` and `DEV_VOXL`, which it needs (there are no defaults), on X display 97. With `--app` the daemon
 serves the web build (`nsh package . --target web` writes `app/.nsh/out/cutiepi`), so the app is same-origin and its
 first run asks only for the token. A real model and API
@@ -115,7 +117,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 176 headless tests
+nsh test .                                          # 182 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -136,29 +138,30 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   app's words; 结束跟进 and 删除 asking first, a no changing nothing, 删除 only once ended; the list kept live (one added,
   one deleted elsewhere, its open page saying so); a daemon without follow-ups (404: nothing new, triggers as before,
   a page opened anyway saying so) and one without check records (no steps, no back-off); the empty state; the
-  sidebar's rows; an address naming a follow-up; English; a phone. `tests/format.test.tsx` checks the times in both
+  sidebar's rows; an address naming a follow-up; the daemon's `checking` (a check it starts turning in the list, the sidebar and the page and stopping when it says, the short acknowledgement after 现在检查 when a check never starts, an older daemon's own turn until the check is recorded); English; a phone. `tests/format.test.tsx` checks the times in both
   languages.
 - `tests/settings.test.tsx`: the account row, its menu (设置, Ctrl+, and 断开连接 asking first), the name, language
   and appearance kept across a restart, the connection section (the token never in a field or the tree, and its
   断开连接 asking the same question as the menu, a no keeping the connection), the sections (the active one selected,
   Escape closing the window, Ctrl+, opening it again), and the window on a phone. The app tests pin the system language to Chinese (`locale: "zh-CN"`); `tests/format.test.tsx`
   also checks the English dates and schedules.
-- `tests/webSearch.test.tsx`: 设置 > 模型's 使用接口自带的联网搜索 on the fake daemon (which keeps `webSearch` per
-  model, gives the background model's in effect, and answers the search test by the model's name: a search, none, no
-  count, an endpoint that fails): the switch and its text, saved only by 保存 with the other fields; 测试搜索 with
-  unsaved values, its pending line while the form stays usable, each outcome (the unconfirmed answer as literal text,
-  first line only), a refused value under its field, nothing saved; the background model following the main model
-  and set on its own; a daemon without `webSearch`; English; a phone.
+- `tests/models.test.tsx`: 设置 > 模型's three purposes on the fake daemon, which keeps the background and checker
+  models' own fields, shows them with `inherited`, and refuses `which: "checker"` when told it is older: the rows
+  and what is shown followed; the list fetched on first opening, once, searchable, a choice saving at once with the
+  efforts and limits the endpoint gave and an effort the model lacks dropped; 默认 and the fallback efforts, a model
+  without levels disabling the picker, efforts the daemon kept offered without a fetch; a background model of its
+  own, its effort or the conversation's, following again without asking when only its name is its own and asking
+  first otherwise; the checker following background tasks; a name typed by hand; the endpoint area (the key never
+  shown, 获取模型 and 测试连接 with what is typed, a refusal under its field); another endpoint for one purpose (named
+  with the model it runs on, shown open when its own, back to the same one); 高级; daemons from before the checker,
+  `inherited`, efforts and model lists; English; a phone.
+- `tests/webSearch.test.tsx`: 使用接口自带的联网搜索 (the switch and its text, saving at once; 测试搜索 with unsaved
+  values, its pending line while the form stays usable, each outcome with the unconfirmed answer as literal text,
+  first line only, or empty; a refused value under its field; nothing saved), background tasks and checks following
+  it with a switch of their own only on an endpoint of their own, a daemon without `webSearch`, English, a phone.
 - `tests/daemonSettings.test.tsx`: the daemon's settings on the fake daemon, which answers `GET` and `PATCH /settings`
-  the model test and the model list with the daemon's checks and pushes the `settings` event: 模型 (the saved model
-  shown and the key never, an empty key field sending no key, a new key sent once and gone from the tree, refusals shown
-  under their own field in the app's words, a number refused before sending, 测试连接 passing, failing and refused by
-  field, the background model on the main one or its own with a required name, 获取模型 with the typed endpoint and key
-  turning the name into a searchable choice with the current name kept, a failed fetch keeping the text field, 手动填写
-  and back, 思考强度 tested, saved and cleared, the efforts following the chosen model in the endpoint's order and in
-  English, one it lacks falling back to 默认, a model without thinking levels disabling the choice, limits filled from
-  the endpoint unless typed, a typed name getting the fallback list, efforts the daemon kept offered without a fetch,
-  a daemon from before model lists and efforts and one whose list answers 404, the search model and the case with no models listed), 渠道 (the bot's state, a refused token, binding a chat from the waiting list, unbinding, a new token sent once,
+  the model test and the model list with the daemon's checks and pushes the `settings` event: the search model and
+  the case with no models listed (the rest of 模型 is in `tests/models.test.tsx`), 渠道 (the bot's state, a refused token, binding a chat from the waiting list, unbinding, a new token sent once,
   removing it after a question), 通知 (quiet hours on, off, and a wrong time), a change made elsewhere shown at once on
   the event, the not-ready conversation and its jump to 设置 > 模型 (wide and on a phone), a daemon without settings
   (404), the repository link, and 模型, 渠道 and 通知 in English. Also what an action came to as a Toast that goes away, while a refusal by field stays under its field.
@@ -228,9 +231,10 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   page, a trigger's the activity page. A daemon without follow-ups (404) shows 在留意 as before: triggers only, no
   headings, no icons.
 - **跟进页** (a follow-up's own page, like a task's: in place of the main window's content, with 返回): its title and
-  state icon; 现在检查 (a toast says it started, or why not by the daemon's `code` in the app's words; the item turns
-  until the daemon's `followups_changed` records the check, or for six minutes at most, since the API says nothing
-  while a check runs) and 结束跟进 (asking first) for an active item, 删除 (asking first) only for an ended one, so a
+  state icon; 现在检查 (a toast says it started, or why not by the daemon's `code` in the app's words). An item
+  turns while the daemon's `checking` says a check runs, whoever started it, in the list, the sidebar and its page;
+  after 现在检查 the app's own turn lasts only until the daemon's next `followups_changed`, or 5 seconds. With a daemon
+  from before `checking`, the app's own turn lasts until the check is recorded, or six minutes at most and 结束跟进 (asking first) for an active item, 删除 (asking first) only for an ended one, so a
   watched item is ended before it is deleted; 这件事 (what is watched, how it is checked, when it ends, how often, how
   it ended), 最近看到的 (the last observation and when), and 最近几次检查 newest first: when and why it ran, the verdict
   as an icon named for screen readers, the observation, for a change or an end the sentence and the evidence. A check
@@ -295,34 +299,38 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
     daemon sends a short tone with what is typed; nothing is saved) and 保存, and a muted line saying that recordings
     go to this address. A refused value is shown under its own field; a daemon without speech to text gets one plain
     line.
-  - **模型**: the main model and the background model, each with 地址, API 密钥, 模型名, 思考强度, 上下文窗口 and 输出上限,
-    测试连接 (one small request with what is typed, nothing saved; the time it took, or why it failed) and 保存.
-    获取模型, under the model name, lists the endpoint's models with the endpoint and key in the form (so it works before
-    saving); the name then becomes a choice from that list, searchable, with the current name kept chosen when the list
-    has it, and 手动填写 / 从列表选择 switch between the choice and typing (for endpoints that list nothing or route by
-    names they do not list). A failed fetch says why under the button and leaves the text field. Choosing a listed model
-    fills 上下文窗口 and 输出上限 from the endpoint when it gave them, with a muted 已按接口给的值填入, unless they were
-    typed by hand since. 思考强度 is 默认 (nothing sent; for the background model, the main model's) or one of the model's
-    own efforts, in the endpoint's order and under its names (low, xhigh, ultra, ...; only 默认 is translated). The
-    daemon keeps them with the model (`efforts`), so they survive a reload. A model the endpoint says has no thinking
-    levels has the choice disabled with a line saying so, and saves no effort; a model nothing is known about (or a name
-    typed by hand) gets the daemon's `models.fallbackEfforts`. An effort the newly chosen model lacks falls back to
-    默认. 测试连接 sends the chosen effort, so a model that refuses it says so there. A daemon from before these (no
-    `models.fallbackEfforts`) shows neither the button nor the effort, and one whose list answers 404 loses the button. The
-    key is typed masked and never shown or kept: an empty field keeps the saved one, and after a save the field is
-    empty again. An emptied 地址 or 模型名 clears it (no fallback to the environment). The background model runs on the
-    main one (跟主模型一样) or has its own (单独设置), which needs a model name; an empty endpoint or key there is the
-    main model's. 历史搜索: zg's local models only, or the current one alone when the daemon lists none. A refused
-    value is shown under its own field, in the app's words, by the `field` the daemon names.
-    使用接口自带的联网搜索 (`webSearch`, a shadcn-nsh Switch) says under it what it means (the queries go to the
-    endpoint's provider, each search adds tokens, often thousands) and the fallback in one line (the search API when
-    the endpoint's search is not available and one is configured); it is saved by 保存 with the model's other fields.
-    测试搜索 asks the endpoint's own search one question with what is typed, saving nothing: the button waits (it can
-    take half a minute) with a line saying so, while the rest of the form stays usable, then says under it 搜索了 (the
-    searches, tokens and seconds), 接口没有搜索, 没法确认它搜索了 with the answer's first line as literal text, or why it
-    failed; a refused value goes under its field. On the background model the switch shows the choice in effect,
-    which is the main model's unless it has its own (the daemon's view does not say which), with a line naming the
-    main model's choice and 改为跟主模型 to send `null`. A daemon without `webSearch` shows neither.
+  - **模型**, around the three things models are used for: **前台对话** (the conversation, `models.main`), **后台任务**
+    (background tasks, `models.background`) and **跟进检查** (follow-up checks, `models.checker`, a row only when the
+    daemon has it). Each purpose is one row: its name and one line on what runs on it, and two outline pickers
+    (shadcn-nsh Select in its outline variant, rounded, with the Cpu and Gauge icons), the model and the thinking
+    effort; they sit beside the text in a window and wrap under it on a phone. Choosing in a picker saves at once (a
+    toast; a refusal by the row). The model picker fetches the endpoint's list the first time it opens (once per
+    endpoint), searchable, with 手动填写… for a name it does not list (an inline field under the row); background
+    tasks and follow-up checks also offer 跟前台对话一样 / 跟后台任务一样. A value a purpose follows is shown muted with the
+    followed value ("fake-chat · 跟前台对话一样"), as the daemon's `inherited` says. Choosing a model sends its name,
+    what the endpoint said of its efforts and limits, and `effort: null` when the new model lacks the effort. The
+    effort picker is 默认 (main) or the follow entry (the others), then the model's own levels in the endpoint's order
+    and under its names, or the daemon's `models.fallbackEfforts` for a model nothing is known about; it is disabled
+    and says 没有思考强度 for a model without levels. Following again sets the whole slot to `null` (the API needs a
+    model name on a slot object, so the name alone cannot be cleared); it asks first unless `inherited` shows that
+    nothing but the name is its own. A change to a slot that follows as a whole also names the model it runs on, as
+    the daemon requires. 用另一个接口 opens a purpose's own address and key (shown open when they are its own), its own
+    测试连接, its own web search switch with 测试搜索, and 改回同一个接口. 高级 holds the context window and output limit,
+    saved with 保存 (a number that is not one is refused before sending), with 改回跟…一样 for the others.
+    Below, **接口**: the main address and the API key (typed masked, never shown or kept; an empty field keeps it),
+    saved with 保存; 获取模型 with what is typed (the pickers then use that list); 测试连接 with what is typed (the time
+    it took, or why it failed, as a toast; a refused value under its field); and 使用接口自带的联网搜索, a shadcn-nsh
+    Switch that saves at once, with what it means (the queries go to the endpoint's provider, each search adds
+    tokens, often thousands) and the fallback in one line (the search API when the endpoint's search is not
+    available and one is configured). Background tasks and follow-up checks follow it; only a purpose with its own
+    endpoint shows its own switch, with 改回跟…一样 while it has a choice of its own. 测试搜索 asks the endpoint's own
+    search one question with what is typed, saving nothing: the button waits (it can take half a minute) with a line
+    saying so while the rest stays usable, then says 搜索了 (the searches, tokens and seconds), 接口没有搜索,
+    没法确认它搜索了 with the answer's first line as literal text (or that it was empty), or why it failed. 历史搜索:
+    zg's local models only, or the current one alone when the daemon lists none. Older daemons: without `checker`
+    two rows; without `inherited` a slot of its own is shown as its own and following always asks; without efforts
+    no effort picker and no 获取模型; a list route answering 404 loses 获取模型 and keeps typing; without `webSearch`
+    no switch.
   - **渠道**: the Telegram bot's state (没有开启, 正在启动, 在运行 with the bot's name, or the error), its token (as the
     key above; 移除令牌 asks first) and the chat it serves. Until one is bound, the chats that wrote to the bot are
     listed with 绑定; once bound, the chat (with the name it had in that list) and 解除绑定.
