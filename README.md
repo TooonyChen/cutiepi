@@ -128,7 +128,7 @@ The app is in [`app/`](app/README.md), written with [NSH](https://nsh.dev) 0.9.0
 
 ![The conversation](app/docs/screenshots/app-chat-1440.png)
 
-The daemon can serve the web build itself: run `nsh package . --target web` in `app/`, set `CUTIEPI_APP_DIR` to the folder it writes (`app/.nsh/out/<app name>/`), and open the daemon's address in a browser, on the same machine or, with `CUTIEPI_HOST` set to a private network address, on a phone.
+The daemon can serve the web build itself: run `bun install` and then `nsh package . --target web` in `app/`, set `CUTIEPI_APP_DIR` to the folder it writes (`app/.nsh/out/<app name>/`), and open the daemon's address in a browser, on the same machine or, with `CUTIEPI_HOST` set to a private network address, on a phone.
 
 ## Where things live
 
