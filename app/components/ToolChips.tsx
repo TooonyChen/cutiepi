@@ -22,6 +22,7 @@ export type ToolStep = {
   key?: string;
   kind: ToolKind;
   label: string;
+  /** Empty: no chip; the row is its icon, its label and a chevron at the end (an extension for the app, see PORTING.md). */
   chip: string;
   /** The chip is a file name or a command. */
   mono?: boolean;
@@ -81,6 +82,7 @@ function KindIcon(props: { step: ToolStep }) {
 }
 
 function StepRow(props: { step: ToolStep; open: boolean; onToggle: () => void; renderDetail?: (step: ToolStep) => JSX.Element }) {
+  const chipped = () => props.step.chip !== "";
   const m = createMotion({ enter: fadeUp({ duration: 300 }) });
   return (
     <View style={m.style}>
@@ -114,24 +116,37 @@ function StepRow(props: { step: ToolStep; open: boolean; onToggle: () => void; r
         <Button
           onPress={props.onToggle}
           expanded={props.open}
+          testID={props.step.key ? `step-row-${props.step.key}` : undefined}
           class="group/row -mx-[3px] h-7 min-w-0 flex-row items-center gap-2 rounded-control px-[3px] transition-colors duration-100 hover:bg-hover-2"
         >
           <View class="relative size-4 shrink-0 items-center justify-center text-ink-3">
-            <View class={`transition-opacity duration-100 group-hover/row:opacity-0 ${props.open ? "opacity-0" : ""}`}>
+            {/* With a chip, hovering swaps the icon for the chevron; without one the chevron is at the end. */}
+            <View class={`transition-opacity duration-100 ${chipped() ? `group-hover/row:opacity-0 ${props.open ? "opacity-0" : ""}` : ""}`}>
               <KindIcon step={props.step} />
             </View>
-            <View
-              class={`absolute transition-opacity duration-150 group-hover/row:opacity-100 ${props.open ? "opacity-100" : "opacity-0"}`}
-            >
-              <Icon glyph="chevronDown" size={12} rotate={props.open ? 0 : -90} />
-            </View>
+            <If when={chipped()}>
+              <View
+                class={`absolute transition-opacity duration-150 group-hover/row:opacity-100 ${props.open ? "opacity-100" : "opacity-0"}`}
+              >
+                <Icon glyph="chevronDown" size={12} rotate={props.open ? 0 : -90} />
+              </View>
+            </If>
           </View>
-          <Text class="shrink-0 text-[12.5px] font-medium text-ink">{props.step.label}</Text>
-          <View
-            class={`h-[22px] min-w-0 flex-1 flex-row items-center rounded-chip bg-field px-1.5 ${shadow.hairline} transition-colors duration-100 hover:bg-hover-2`}
+          <Text class={`text-[12.5px] font-medium text-ink ${chipped() ? "shrink-0" : "min-w-0 flex-1 truncate"}`}>{props.step.label}</Text>
+          <If
+            when={chipped()}
+            else={
+              <View class="shrink-0 text-ink-3">
+                <Icon glyph="chevronDown" size={12} rotate={props.open ? 0 : -90} />
+              </View>
+            }
           >
-            <Text class={`truncate text-[11.5px] text-ink-2 ${props.step.mono ? "font-mono" : ""}`}>{props.step.chip}</Text>
-          </View>
+            <View
+              class={`h-[22px] min-w-0 flex-1 flex-row items-center rounded-chip bg-field px-1.5 ${shadow.hairline} transition-colors duration-100 hover:bg-hover-2`}
+            >
+              <Text class={`truncate text-[11.5px] text-ink-2 ${props.step.mono ? "font-mono" : ""}`}>{props.step.chip}</Text>
+            </View>
+          </If>
         </Button>
       </Collapsible>
     </View>

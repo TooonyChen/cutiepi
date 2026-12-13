@@ -69,7 +69,8 @@ export function toolSteps(steps: readonly StepEntry[]): ToolStep[] {
       key: stepKey(step),
       kind: toolKind(step.tool),
       label: toolName(step.tool),
-      chip: step.summary,
+      // No chip: nothing of what a step was called with shows until its row is opened.
+      chip: "",
       mono: true,
       detailMono: true,
       detail,
@@ -81,7 +82,7 @@ export function toolSteps(steps: readonly StepEntry[]): ToolStep[] {
 function stepsHeader(item: Extract<TaskItem, { kind: "steps" }>): string {
   if (item.part === "latest") return s.taskLatestStep;
   const n = item.steps.length;
-  const header = item.part === "earlier" ? s.taskEarlierFor(n) : s.taskStepsFor(n);
+  const header = s.taskRanFor(n);
   const failed = item.steps.filter((step) => step.status === "error" || step.status === "interrupted").length;
   return failed > 0 ? s.taskStepsFailed(header, failed) : header;
 }

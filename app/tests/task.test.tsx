@@ -113,7 +113,7 @@ test("entries: every kind the API documents, a reopened task's count, and an unk
   expect(app.shows("label:重新打开过 1 次")).toBe(true);
   expect(app.texts()).toContain("它问：只看直飞吗？");
   expect(app.texts()).toContain("cutiepi 替你回答：只看直飞。");
-  expect(app.texts()).toContain("1 步");
+  expect(app.texts()).toContain("运行了 1 条命令");
   expect(app.texts()).toContain("它交出去的任务说：比价任务说：最低 1460 元。");
   expect(has(app, "你重新打开了这个任务，今天 08:30")).toBe(true);
   expect(app.texts()).toContain("回程也查一下。");
@@ -125,7 +125,7 @@ test("entries: every kind the API documents, a reopened task's count, and an unk
   await app.press("对话");
   await app.press("id:question-chip-t2");
   await app.waitFor("text:模型请求失败了一次，已经重试。");
-  expect(app.texts()).toContain("2 步，1 步出错");
+  expect(app.texts()).toContain("运行了 2 条命令，1 条出错");
   // What the session wrote is its Markdown.
   expect(has(app, "附近的酒店。")).toBe(true);
 });
@@ -145,15 +145,17 @@ test("steps: a run folds into one line that opens, and each step opens to its ou
   const app = await open("./fixtures/AppTasks.fixture.tsx", wide);
   await app.waitFor("text:整理待办");
   await app.press("整理待办");
-  await app.waitFor("text:3 步");
-  expect(app.shows("text:wc -l todo.md")).toBe(false);
-  await app.press("3 步");
-  await app.waitFor("text:wc -l todo.md");
+  // Folded: one line that counts the commands, and nothing of any of them.
+  await app.waitFor("text:运行了 3 条命令");
+  for (const hidden of ["read", "bash", "write", "wc -l todo.md", "todo.md", "result.md"]) expect(app.texts()).not.toContain(hidden);
+  // Opened once: each step is its icon, its tool's name and a chevron; still no command, path or address.
+  await app.press("运行了 3 条命令");
+  await app.waitFor("text:bash");
   expect(app.texts()).toContain("read");
-  expect(app.texts()).toContain("todo.md");
   expect(app.texts()).toContain("write");
-  expect(app.shows("text:3 todo.md")).toBe(false);
-  await app.press("bash");
+  for (const hidden of ["wc -l todo.md", "todo.md", "result.md", "3 todo.md"]) expect(app.texts()).not.toContain(hidden);
+  // A row opened: the code blocks.
+  await app.press("id:step-row-call_4");
   // Opened, a step is two code blocks: what it was called with, and what came back.
   await app.waitFor("id:step-output-4");
   expect(app.texts()).toContain("命令");
@@ -169,21 +171,23 @@ test("steps: a run folds into one line that opens, and each step opens to its ou
   // The button says so, in shadcn-nsh's own words.
   await app.waitFor("label:已拷贝");
   // A file tool's input is its path.
-  await app.press("read");
+  await app.press("id:step-row-call_3");
   await app.waitFor("id:step-input-3");
   expect(app.texts()).toContain("路径");
-  await app.press("3 步");
-  await app.waitUntil(() => !app.shows("text:wc -l todo.md"));
+  await app.press("运行了 3 条命令");
+  await app.waitUntil(() => !app.shows("text:wc -l todo.md") && !app.shows("text:bash"));
 });
 
 test("steps: while the task runs its latest step stays open beside the fold of the ones before it", async () => {
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
   await app.waitFor("text:最新一步");
-  expect(app.texts()).toContain("前面 9 步");
-  // The step it is on turns (an icon, not a word), and the line under it names the tool.
+  expect(app.texts()).toContain("运行了 9 条命令");
+  // The step it is on: a turning icon and the tool's name; its command only once its row is opened.
   expect(app.count("id:step-running")).toBe(1);
-  expect(app.texts()).toContain("curl -s https://example.com/hotel/70");
-  expect(app.texts()).toContain("bash");
+  expect(app.texts()).not.toContain("curl -s https://example.com/hotel/70");
+  expect(app.texts().filter((t) => t === "bash")).toHaveLength(2); // the row, and the line at the bottom
+  await app.press("id:step-row-call_78");
+  await app.waitFor("text:curl -s https://example.com/hotel/70");
   expect(app.shows("label:正在做")).toBe(true);
   expect(app.shows("id:task-stop")).toBe(true);
   expect(has(app, "正在")).toBe(false);
@@ -193,11 +197,11 @@ test("tool output is plain text: markup, Markdown and links in it are shown as w
   const app = await open("./fixtures/AppTasks.fixture.tsx", wide);
   await app.waitFor("id:question-chip-t2");
   await app.press("id:question-chip-t2");
-  await app.waitFor("text:2 步，1 步出错");
-  await app.press("2 步，1 步出错");
+  await app.waitFor("text:运行了 2 条命令，1 条出错");
+  await app.press("运行了 2 条命令，1 条出错");
   await app.waitFor("text:browser_navigate");
-  expect(app.texts()).toContain("https://example.com/hotels");
-  await app.press("browser_navigate");
+  expect(app.texts()).not.toContain("https://example.com/hotels");
+  await app.press("id:step-row-call_3");
   // In the output's code block, each line as written: no tags, Markdown or links made of it.
   await app.waitFor("id:step-output-3");
   expect(app.texts()).toContain("网址");
@@ -211,7 +215,7 @@ test("tool output is plain text: markup, Markdown and links in it are shown as w
   expect(app.openedUrls()).toEqual([]);
   // A failed step keeps its icon, and its error output is in the block.
   expect(has(app, "出错")).toBe(true); // only the fold's count
-  await app.press("bash");
+  await app.press("id:step-row-call_4");
   await app.waitFor("id:step-output-4");
   expect(app.texts()).toContain("rate limited");
 });
@@ -220,14 +224,14 @@ test("steps: a running step shows its command at once, and its output once it ha
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
   await app.waitFor("text:最新一步");
   // Opened while it runs: its command at once, and no output yet.
-  await app.press("curl -s https://example.com/hotel/70");
+  await app.press("id:step-row-call_78");
   await app.waitFor("id:step-input-78");
   expect(app.texts()).toContain("curl -s https://example.com/hotel/70");
   expect(app.shows("id:step-output-78")).toBe(false);
   await app.waitUntil(() => calls(app).includes('WS {"type":"follow_task","taskId":"t4"}'));
   await app.press("id:ctl-step");
-  await app.press("前面 10 步");
-  await app.press("curl -s https://example.com/hotel/70");
+  await app.press("运行了 10 条命令");
+  await app.press("id:step-row-call_78");
   await app.waitFor("id:step-output-78");
   expect(app.texts()).toContain("<script>alert(1)</script> & **not bold**");
 });
@@ -237,13 +241,13 @@ test("live: the text being written shows as it comes, the finished entry replace
   await app.waitFor("text:最新一步");
   await app.waitUntil(() => calls(app).includes('WS {"type":"follow_task","taskId":"t4"}'));
   await app.press("id:ctl-step");
-  await app.waitFor("text:https://example.com/page/79");
+  await app.waitUntil(() => app.texts().filter((t) => t === "browser_snapshot").length === 2);
   expect(app.count("id:step-running")).toBe(1);
-  expect(app.texts().filter((t) => t === "browser_snapshot")).toHaveLength(2);
+  expect(app.texts()).not.toContain("https://example.com/page/79");
   // The step that finished went into the fold before the new one, with its output as plain text.
-  expect(app.texts()).toContain("前面 10 步");
-  await app.press("前面 10 步");
-  await app.press("curl -s https://example.com/hotel/70");
+  expect(app.texts()).toContain("运行了 10 条命令");
+  await app.press("运行了 10 条命令");
+  await app.press("id:step-row-call_78");
   await app.waitFor("text:<script>alert(1)</script> & **not bold**");
   await app.press("id:ctl-delta");
   await app.waitUntil(() => has(app, "我比较了三家，A 最便宜。"));
@@ -434,9 +438,9 @@ test("English: the task page in English", async () => {
   expect(app.texts()).toContain("Back");
   expect(app.shows("label:Waiting for you")).toBe(true);
   expect(app.texts()).toContain("It asks: 要订带早餐的房间吗？");
-  expect(app.texts()).toContain("2 steps, 1 failed");
-  await app.press("2 steps, 1 failed");
-  await app.press("bash");
+  expect(app.texts()).toContain("Ran 2 commands, 1 failed");
+  await app.press("Ran 2 commands, 1 failed");
+  await app.press("id:step-row-call_4");
   await app.waitFor("id:step-output-4");
   expect(app.texts()).toContain("Command");
   expect(app.texts()).toContain("Output");
@@ -450,7 +454,7 @@ test("English: the task page in English", async () => {
   await app.waitFor("text:整理待办");
   await app.press("整理待办");
   await app.waitFor("text:This is where the task began");
-  expect(app.texts()).toContain("3 steps");
+  expect(app.texts()).toContain("Ran 3 commands");
   expect(app.shows("text:Writing here reopens the task")).toBe(true);
 });
 

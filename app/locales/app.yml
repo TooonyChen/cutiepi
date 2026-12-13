@@ -202,8 +202,6 @@ app.sending:
   en: Sending
   zh: 发送中
 
-
-
 app.brief:
   en: Brief
   zh: 任务说明
@@ -331,7 +329,6 @@ app.completed:
 app.failed:
   en: Failed
   zh: 没做成
-
 
 app.lastRun:
   en: "Last: %{when}"
@@ -1221,31 +1218,13 @@ app.taskResultFailed:
   en: Did not work out
   zh: 没做成
 
-app.taskStepsOne:
-  en: 1 step
-  zh: 1 步
-
-app.taskSteps:
-  en: "%{n} steps"
-  zh: "%{n} 步"
-
-app.taskEarlierOne:
-  en: 1 earlier step
-  zh: 前面 1 步
-
-app.taskEarlier:
-  en: "%{n} earlier steps"
-  zh: "前面 %{n} 步"
-
 app.taskStepsFailed:
   en: "%{steps}, %{n} failed"
-  zh: "%{steps}，%{n} 步出错"
+  zh: "%{steps}，%{n} 条出错"
 
 app.taskLatestStep:
   en: Latest step
   zh: 最新一步
-
-
 
 app.taskStepStillRunning:
   en: Still running
@@ -1382,3 +1361,11 @@ app.stepInput:
 app.stepOutput:
   en: Output
   zh: 输出
+
+app.taskRanOne:
+  en: Ran 1 command
+  zh: 运行了 1 条命令
+
+app.taskRan:
+  en: "Ran %{n} commands"
+  zh: "运行了 %{n} 条命令"
