@@ -21,6 +21,14 @@ import {
 } from "./task-talk.ts";
 import { sessionEntryCount } from "./transcript.ts";
 
+/** Tokens one model call spent, as the supervisor counts them. */
+export interface Usage {
+	input: number;
+	output: number;
+	cacheRead?: number;
+	cacheWrite?: number;
+}
+
 export interface Limits {
 	maxLiveSessions: number;
 	taskTimeoutMs: number;
@@ -165,14 +173,36 @@ export class Supervisor implements PeerOps {
 	 * time limit and token budget; the session is stopped when it passes either. It has no
 	 * requester and sends nothing on the bus: the caller reads what it handed in.
 	 */
-	async runDetached(spec: { label: string; spawn: () => Promise<AgentSession>; prompt: string; timeoutMs: number; tokenBudget: number }): Promise<DetachedOutcome> {
+	async runDetached(spec: {
+		label: string;
+		/** `charge` counts tokens spent outside the session's own model calls (a web search's call) against its budget. */
+		spawn: (charge: (usage: Usage) => void) => Promise<AgentSession>;
+		prompt: string;
+		timeoutMs: number;
+		tokenBudget: number;
+	}): Promise<DetachedOutcome> {
 		if (this.stopped) return { ended: "refused", reason: "shutting_down", tokens: 0 };
 		if (this.occupied() >= this.deps.limits.maxLiveSessions) return { ended: "refused", reason: "live_sessions_full", tokens: 0 };
 		// The place is taken before the first await, as in delegate.
 		this.starting++;
+		/** Set once the session exists, so a charge during its creation can still stop it. */
+		let current: AgentSession | undefined;
+		let tokens = 0;
+		let stoppedFor: "timed_out" | "over_budget" | undefined;
+		const stop = (why: "timed_out" | "over_budget") => {
+			if (stoppedFor) return;
+			stoppedFor = why;
+			this.deps.log?.(`${spec.label}: stopped, ${why === "timed_out" ? `it ran past ${Math.round(spec.timeoutMs / 1000)} seconds` : `it spent ${tokens} tokens, past its budget of ${spec.tokenBudget}`}`);
+			current?.abort().catch(() => undefined);
+		};
+		const charge = (usage: Usage) => {
+			tokens += usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0) + usage.output;
+			if (tokens > spec.tokenBudget) stop("over_budget");
+		};
 		let session: AgentSession;
 		try {
-			session = await spec.spawn();
+			session = await spec.spawn(charge);
+			current = session;
 		} catch (error) {
 			return { ended: "failed", error: `the session could not be created: ${errorText(error)}`, tokens: 0 };
 		} finally {
@@ -183,19 +213,9 @@ export class Supervisor implements PeerOps {
 			return { ended: "refused", reason: "shutting_down", tokens: 0 };
 		}
 		this.detached.add(session);
-		let tokens = 0;
-		let stoppedFor: "timed_out" | "over_budget" | undefined;
-		const stop = (why: "timed_out" | "over_budget") => {
-			if (stoppedFor) return;
-			stoppedFor = why;
-			this.deps.log?.(`${spec.label}: stopped, ${why === "timed_out" ? `it ran past ${Math.round(spec.timeoutMs / 1000)} seconds` : `it spent ${tokens} tokens, past its budget of ${spec.tokenBudget}`}`);
-			session.abort().catch(() => undefined);
-		};
 		const unsubscribe = session.subscribe((event) => {
 			if (event.type !== "message_end" || event.message.role !== "assistant") return;
-			const usage = event.message.usage;
-			tokens += usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0) + usage.output;
-			if (tokens > spec.tokenBudget) stop("over_budget");
+			charge(event.message.usage);
 		});
 		const timer = setTimeout(() => stop("timed_out"), spec.timeoutMs);
 		this.stopDetached.set(session, () => session.abort().catch(() => undefined));
@@ -676,7 +696,16 @@ export class Supervisor implements PeerOps {
 		return true;
 	}
 
-	private recordSpend(worker: Worker, usage: { input: number; output: number; cacheRead?: number; cacheWrite?: number }): void {
+	/**
+	 * Counts tokens a task spent outside its session's own model calls (a web search's call to
+	 * the endpoint) against the task's budget, as if the session had spent them.
+	 */
+	chargeTask(taskId: string, usage: Usage): void {
+		const worker = this.workers.get(taskId);
+		if (worker) this.recordSpend(worker, usage);
+	}
+
+	private recordSpend(worker: Worker, usage: Usage): void {
 		// A provider with prompt caching reports only the uncached part as input. What the
 		// model read from or wrote to the cache was still processed, so it counts.
 		const input = usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);

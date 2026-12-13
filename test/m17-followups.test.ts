@@ -20,7 +20,9 @@ import { createModel } from "../src/model.ts";
 import { createPeerTools, type PeerOps } from "../src/peer-tools.ts";
 import { createSession } from "../src/session-factory.ts";
 import { Supervisor } from "../src/supervisor.ts";
-import { createWebTools } from "../src/web-tools.ts";
+import { endpointSearch } from "../src/endpoint-search.ts";
+import { SearchRouter } from "../src/search-router.ts";
+import { createWebTools, type WebSearchToolOptions } from "../src/web-tools.ts";
 import { conversationOf, type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf, toolNamesOf } from "./support/fake-llm.ts";
 import { channelToken, connect, testConfig, waitFor } from "./support/harness.ts";
 
@@ -62,12 +64,25 @@ const toolTexts = (request: RecordedRequest) => {
 
 // ---------- the checker is read-only by construction ----------
 
-async function checkerSession(options: { mistake?: boolean } = {}) {
+/** web_search on the fake endpoint's own search, as the daemon gives a checker when the background model's search is on. */
+function endpointSearchTool(charge?: WebSearchToolOptions["charge"]): WebSearchToolOptions {
+	const target = { baseUrl: `${llm.url}/v1`, apiKey: "fake-key", id: "fake-chat" };
+	return {
+		router: new SearchRouter({ searchApiKey: () => undefined, endpoint: (t, q, signal) => endpointSearch(t, q, signal ? { signal } : {}), searchApi: async () => "" }),
+		target: () => target,
+		maxEndpointSearches: 8,
+		per: "check",
+		...(charge ? { charge } : {}),
+		withFetch: true,
+	};
+}
+
+async function checkerSession(options: { mistake?: boolean; search?: WebSearchToolOptions } = {}) {
 	const workspace = join(dir, "workspace");
 	mkdirSync(workspace, { recursive: true });
 	const model = await createModel({ baseUrl: `${llm.url}/v1`, apiKey: "fake-key", id: "fake-chat", contextWindow: 128_000, maxTokens: 1024 }, join(dir, "agent"));
 	const collector = new VerdictCollector(["f1"]);
-	const spec = checkerSessionSpec({ workspace, web: createWebTools({}), search: false, collector });
+	const spec = checkerSessionSpec({ workspace, web: createWebTools(options.search ? { search: options.search } : {}), search: options.search !== undefined, collector });
 	const delegated: string[] = [];
 	if (options.mistake) {
 		// As if someone attached the shell, the file writers and the peer tools by mistake.
@@ -142,6 +157,62 @@ test("a checker cannot write a file, run a command or call a peer tool, even whe
 	// Reading inside the workspace works, and the file is unchanged.
 	expect(toolTexts(llm.requests[3] as RecordedRequest).join("\n")).toContain("INSIDE-THE-WORKSPACE");
 	expect(collector.verdicts.get("f1")?.verdict).toBe("unknown");
+});
+
+test("a checker with the endpoint's search gets only web_search on top, which reads through the endpoint, and still cannot write, run or delegate", async () => {
+	llm.setWebSearch("searches");
+	const { session, collector, workspace, delegated } = await checkerSession({ mistake: true, search: endpointSearchTool() });
+	llm.setResponder((request) => {
+		if (request.asksSearch) return undefined;
+		if (request.seq === 1) {
+			return calls(["web_search", { query: "fare to Tokyo" }], ["bash", { command: `touch ${join(workspace, "ran.txt")}` }], ["write", { path: "w.txt", content: "x" }], ["delegate", { brief: "book it" }]);
+		}
+		return call("followup_verdict", { id: "f1", verdict: "unknown", observation: "Nothing to see." });
+	});
+	await session.prompt("check f1", { expandPromptTemplates: false });
+
+	const checkerRequests = llm.requests.filter((request) => !request.asksSearch);
+	// The checker's own tool list: the read-only set with web_search, plus what was attached by mistake. Nothing else came in.
+	expect(toolNamesOf(checkerRequests[0] as RecordedRequest).sort()).toEqual([...checkerTools({ search: true }), "bash", "write", "edit", "delegate", "report"].sort());
+	// The search went to the endpoint as one separate call: the query only, no function tools, so the endpoint's search can reach nothing of ours.
+	const searches = llm.requests.filter((request) => request.asksSearch);
+	expect(searches).toHaveLength(1);
+	expect(searches[0]?.body.tools).toBeUndefined();
+	expect(JSON.stringify(searches[0]?.body.messages)).toContain("fare to Tokyo");
+	expect(JSON.stringify(searches[0]?.body.messages)).not.toContain("check f1");
+	// Its answer came back wrapped as web content and marked as the endpoint's; the rest was refused.
+	const results = toolTexts(checkerRequests[1] as RecordedRequest);
+	expect(results[0]).toStartWith('<web_content source="search" via="endpoint" query="fare to Tokyo">');
+	for (const text of results.slice(1)) expect(text).toContain("is not available: the follow-up checker can only read");
+	expect(existsSync(join(workspace, "ran.txt"))).toBe(false);
+	expect(existsSync(join(workspace, "w.txt"))).toBe(false);
+	expect(delegated).toEqual([]);
+	expect(collector.verdicts.get("f1")?.verdict).toBe("unknown");
+});
+
+test("a check's endpoint searches count against its own token budget", async () => {
+	llm.setWebSearch("searches");
+	llm.setResponder((request) => (request.asksSearch ? undefined : { ...call("web_search", { query: "q" }), usage: { input: 100, output: 5 } }));
+	const workspace = join(dir, "workspace");
+	mkdirSync(workspace, { recursive: true });
+	const outcome = await supervisor(2).runDetached({
+		label: "check",
+		spawn: async (charge) => {
+			const model = await createModel({ baseUrl: `${llm.url}/v1`, apiKey: "fake-key", id: "fake-chat", contextWindow: 128_000, maxTokens: 1024 }, join(dir, "agent"));
+			const search = endpointSearchTool(charge);
+			return createSession(
+				{ model, piAgentDir: join(dir, "agent"), sessionsDir: join(dir, "sessions") },
+				checkerSessionSpec({ workspace, web: createWebTools({ search }), search: true, collector: new VerdictCollector(["f1"]) }),
+			);
+		},
+		prompt: "look",
+		timeoutMs: 20_000,
+		tokenBudget: 2000,
+	});
+	// The checker's own call spent 105 tokens; the search's call 3015 more, which is past the budget.
+	expect(outcome).toMatchObject({ ended: "over_budget" });
+	expect(outcome.tokens).toBeGreaterThanOrEqual(3120);
+	expect(llm.requests.filter((request) => request.asksSearch)).toHaveLength(1);
 });
 
 test("a changed verdict needs a sentence for the person and evidence; a second verdict for one item is refused", async () => {

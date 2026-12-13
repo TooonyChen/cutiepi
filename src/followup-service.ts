@@ -14,7 +14,8 @@ import type { ModelLog } from "./model-log.ts";
 import { createSession, type SessionFactoryDeps } from "./session-factory.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { localTime } from "./triggers.ts";
-import { createWebTools, type WebToolsOptions } from "./web-tools.ts";
+import type { Usage } from "./supervisor.ts";
+import { createWebTools, type WebSearchToolOptions, type WebToolsOptions } from "./web-tools.ts";
 
 /** The `from` of a follow-up finding on the bus. The session that checked is gone by the time it is read. */
 export const CHECKER_PEER_ID = "followup-checker";
@@ -29,7 +30,13 @@ export interface FollowupServiceDeps {
 	/** A model for one check session: the background model. */
 	sessionDeps: () => Promise<SessionFactoryDeps>;
 	/** The web tools' options, without the browser. */
-	web: Omit<WebToolsOptions, "browserRead">;
+	web: Omit<WebToolsOptions, "browserRead" | "search">;
+	/**
+	 * What a check's web_search searches with (the endpoint's own search, the search API as its
+	 * fallback), given how to count its cost against the check's budget and the check's call log.
+	 * Undefined: no web_search. Absent: web_search with the search API alone when its key is set.
+	 */
+	search?: (use: { charge: (usage: Usage) => void; calls: ModelLog }) => WebSearchToolOptions | undefined;
 	/** The model call log of a session, by label. */
 	calls: (label: string) => ModelLog;
 	/** Extensions that record requests in development. */
@@ -61,13 +68,15 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 		const startedAt = Date.now();
 		const outcome = await deps.supervisor.runDetached({
 			label,
-			spawn: async () => {
+			spawn: async (charge) => {
+				// The same web_search name as before: the checker's tool list and guard know it already.
+				const search = deps.search ? deps.search({ charge, calls }) : undefined;
 				const session = await createSession(
 					await deps.sessionDeps(),
 					checkerSessionSpec({
 						workspace: deps.workspaceDir,
-						web: createWebTools(deps.web),
-						search: Boolean(deps.web.braveApiKey),
+						web: createWebTools({ ...deps.web, ...(search ? { search } : {}), ...(deps.search && !search ? { braveApiKey: undefined } : {}) }),
+						search: deps.search ? search !== undefined : Boolean(deps.web.braveApiKey),
 						collector,
 						observers: [calls.extension, ...deps.requestLog(label)],
 					}),

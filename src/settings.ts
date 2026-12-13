@@ -7,12 +7,22 @@
 import { type Config, isLocalSearchModel, type ModelConfig } from "./config.ts";
 import { type Effort, effortList, FALLBACK_EFFORTS, isEffort, MAX_EFFORTS } from "./effort.ts";
 import { parseQuietHours } from "./outbox.ts";
-import type { StoredModel, StoredSettings } from "./settings-store.ts";
+import type { EndpointSearchTarget } from "./endpoint-search.ts";
+import { isWebSearchMode, type StoredModel, type StoredSettings, type WebSearchMode } from "./settings-store.ts";
 import { type EffectiveVoice, parseVoicePatch, resolveVoice, type VoiceView, voiceView } from "./voice-settings.ts";
 
 /** The settings in effect, wherever each value comes from. Holds the secrets: never send it anywhere. */
 export interface EffectiveSettings {
-	main: { baseUrl: string | null; id: string | null; apiKey: string | null; contextWindow: number; maxTokens: number; effort: Effort | null; efforts: Effort[] | null };
+	main: {
+		baseUrl: string | null;
+		id: string | null;
+		apiKey: string | null;
+		contextWindow: number;
+		maxTokens: number;
+		effort: Effort | null;
+		efforts: Effort[] | null;
+		webSearch: WebSearchMode;
+	};
 	/** null: background sessions run on the main model. */
 	background: {
 		baseUrl: string | null;
@@ -22,6 +32,7 @@ export interface EffectiveSettings {
 		maxTokens: number;
 		effort: Effort | null;
 		efforts: Effort[] | null;
+		webSearch: WebSearchMode;
 	} | null;
 	searchModel: string;
 	telegram: { token: string | null; chatId: number | null };
@@ -51,6 +62,8 @@ export interface ModelView {
 	effort: Effort | null;
 	/** The efforts the endpoint said this model has, in its order; [] when it has none; null when not known. */
 	efforts: Effort[] | null;
+	/** "endpoint": web searches use the endpoint's own search, with the search API as the fallback. "off": the search API only. */
+	webSearch: WebSearchMode;
 }
 
 /** What GET /api/v1/settings answers. No secret is in it, only whether one is set. */
@@ -82,6 +95,7 @@ export function resolveSettings(config: Config, stored: StoredSettings): Effecti
 		// A model the endpoint said has no thinking levels is never sent an effort.
 		effort: savedMain.efforts?.length === 0 ? null : (savedMain.effort ?? null),
 		efforts: savedMain.efforts ?? null,
+		webSearch: savedMain.webSearch ?? "off",
 	};
 
 	// The background model takes the main model's endpoint and key unless it has its own.
@@ -104,6 +118,8 @@ export function resolveSettings(config: Config, stored: StoredSettings): Effecti
 						? null
 						: (own.effort ?? (main.effort && (!own.efforts || own.efforts.includes(main.effort)) ? main.effort : null)),
 				efforts: own.efforts ?? null,
+				// Like its other fields, the main model's choice unless it has one of its own.
+				webSearch: own.webSearch ?? main.webSearch,
 			};
 		}
 	}
@@ -118,7 +134,7 @@ export function resolveSettings(config: Config, stored: StoredSettings): Effecti
 	};
 }
 
-function complete(model: Omit<EffectiveSettings["main"], "efforts">): ModelConfig | undefined {
+function complete(model: Omit<EffectiveSettings["main"], "efforts" | "webSearch">): ModelConfig | undefined {
 	const { baseUrl, id, apiKey, effort } = model;
 	return baseUrl && id && apiKey
 		? { baseUrl, id, apiKey, contextWindow: model.contextWindow, maxTokens: model.maxTokens, ...(effort ? { effort } : {}) }
@@ -131,11 +147,23 @@ export const mainModel = (settings: EffectiveSettings): ModelConfig | undefined 
 /** The model background sessions run on. Undefined means the main model. */
 export const backgroundModel = (settings: EffectiveSettings): ModelConfig | undefined => (settings.background ? complete(settings.background) : undefined);
 
+/**
+ * Where a session's web searches go first: its model's endpoint while that model's own search is
+ * switched on, else undefined. `background` is the model background sessions and follow-up
+ * checks run on: the background model, or the main model when there is none.
+ */
+export function searchTarget(settings: EffectiveSettings, which: "main" | "background"): EndpointSearchTarget | undefined {
+	const model = which === "background" && settings.background ? settings.background : settings.main;
+	const config = which === "background" ? (backgroundModel(settings) ?? mainModel(settings)) : mainModel(settings);
+	if (!config || model.webSearch !== "endpoint") return undefined;
+	return { baseUrl: config.baseUrl, id: config.id, apiKey: config.apiKey };
+}
+
 export function settingsView(settings: EffectiveSettings, telegram: TelegramStatus, searchModels: readonly string[]): SettingsView {
 	const { main, background } = settings;
 	return {
 		models: {
-			main: { baseUrl: main.baseUrl, id: main.id, apiKeySet: main.apiKey !== null, contextWindow: main.contextWindow, maxTokens: main.maxTokens, effort: main.effort, efforts: main.efforts && [...main.efforts] },
+			main: { baseUrl: main.baseUrl, id: main.id, apiKeySet: main.apiKey !== null, contextWindow: main.contextWindow, maxTokens: main.maxTokens, effort: main.effort, efforts: main.efforts && [...main.efforts], webSearch: main.webSearch },
 			background: background
 				? {
 						baseUrl: background.baseUrl ?? "",
@@ -145,6 +173,7 @@ export function settingsView(settings: EffectiveSettings, telegram: TelegramStat
 						maxTokens: background.maxTokens,
 						effort: background.effort,
 						efforts: background.efforts && [...background.efforts],
+						webSearch: background.webSearch,
 					}
 				: null,
 			ready: mainModel(settings) !== undefined,
@@ -246,9 +275,14 @@ function efforts(value: unknown, field: string): Effort[] | null {
 	return list;
 }
 
+function webSearch(value: unknown, field: string): WebSearchMode | null {
+	if (value === null || isWebSearchMode(value)) return value;
+	throw new PatchError(field, `${field} must be "endpoint" (the endpoint's own web search), "off", or null`);
+}
+
 function modelPatch(raw: unknown, path: string, base: StoredModel): StoredModel {
 	if (!isObject(raw)) throw new PatchError(path, `${path} must be an object`);
-	onlyKeys(raw, ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens", "effort", "efforts"], path);
+	onlyKeys(raw, ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens", "effort", "efforts", "webSearch"], path);
 	const next: StoredModel = { ...base };
 	if ("baseUrl" in raw) next.baseUrl = baseUrl(raw.baseUrl, `${path}.baseUrl`);
 	if ("id" in raw) next.id = modelId(raw.id, `${path}.id`);
@@ -256,6 +290,7 @@ function modelPatch(raw: unknown, path: string, base: StoredModel): StoredModel 
 	if ("contextWindow" in raw) next.contextWindow = count(raw.contextWindow, `${path}.contextWindow`, 1024);
 	if ("maxTokens" in raw) next.maxTokens = count(raw.maxTokens, `${path}.maxTokens`, 16);
 	if ("effort" in raw) next.effort = effort(raw.effort, `${path}.effort`);
+	if ("webSearch" in raw) next.webSearch = webSearch(raw.webSearch, `${path}.webSearch`);
 	if ("efforts" in raw) next.efforts = efforts(raw.efforts, `${path}.efforts`);
 	// What the endpoint said about one model says nothing about another.
 	else if ("id" in raw && next.id !== base.id) delete next.efforts;

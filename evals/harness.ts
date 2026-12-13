@@ -14,6 +14,7 @@ import { DEFAULT_FOLLOWUP_LIMITS } from "../src/followup-runner.ts";
 import type { Followup } from "../src/followups.ts";
 import { parseQuietHours } from "../src/outbox.ts";
 import { Notes } from "../src/notes.ts";
+import { SettingsStore } from "../src/settings-store.ts";
 import { readSessionFile } from "../src/transcript.ts";
 import { conversationOf, type FakeReply, lastMessageOf, startFakeLlm } from "../test/support/fake-llm.ts";
 import { type CaseResult, type Category, type Check, completeChecks } from "./score.ts";
@@ -129,6 +130,11 @@ export interface EvalCase {
 	checks: readonly string[];
 	/** The durable notes the assistant starts with. */
 	notes?: string;
+	/**
+	 * Switches the main model's own web search on, and scripts what that search finds for a query.
+	 * The evals never reach the real web: the endpoint is not asked, this answers in its place.
+	 */
+	endpointSearch?: (query: string) => string;
 	run(ctx: CaseContext): Promise<void>;
 }
 
@@ -138,6 +144,7 @@ export function evalCase<const Name extends string>(spec: {
 	name: string;
 	checks: readonly Name[];
 	notes?: string;
+	endpointSearch?: (query: string) => string;
 	run(ctx: CaseContext<Name>): Promise<void>;
 }): EvalCase {
 	return spec as EvalCase;
@@ -238,7 +245,19 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 
 	try {
 		if (evalCase.notes) new Notes(dataPaths(dataDir).notesDir).edit(0, { action: "append", text: evalCase.notes });
-		const running = await startDaemon(config, (line) => options.log?.(`[${evalCase.name}] ${line}`), { web: scriptedWeb });
+		const scriptedSearch = evalCase.endpointSearch;
+		if (scriptedSearch) new SettingsStore(dataPaths(dataDir).settingsFile, () => {}).write({ models: { main: { webSearch: "endpoint" } } });
+		const running = await startDaemon(config, (line) => options.log?.(`[${evalCase.name}] ${line}`), {
+			web: scriptedWeb,
+			...(scriptedSearch
+				? {
+						endpointSearch: async (_target, query) => {
+							trace.push(`web_search (endpoint): ${query}`);
+							return { ok: true, text: scriptedSearch(query), usage: { input: 3000, output: 80 }, searches: 1, ms: 0 };
+						},
+					}
+				: {}),
+		});
 		daemon = running;
 
 		const token = (await Bun.file(dataPaths(dataDir).channelTokenFile).text()).trim();

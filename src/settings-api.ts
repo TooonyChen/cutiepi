@@ -3,7 +3,7 @@
 // No Pi imports here.
 
 import type { Hono } from "hono";
-import type { ModelListOutcome, ModelTestOutcome, SettingsUpdate } from "./settings-controller.ts";
+import type { ModelListOutcome, ModelTestOutcome, SearchTestOutcome, SettingsUpdate } from "./settings-controller.ts";
 import type { SettingsView } from "./settings.ts";
 
 export interface SettingsApiDeps {
@@ -11,6 +11,7 @@ export interface SettingsApiDeps {
 	update(body: unknown): Promise<SettingsUpdate>;
 	testModel(body: unknown): Promise<ModelTestOutcome>;
 	listModels(body: unknown): Promise<ModelListOutcome>;
+	testSearch(body: unknown): Promise<SearchTestOutcome>;
 }
 
 const NOT_JSON = Symbol("not json");
@@ -29,6 +30,14 @@ export function mountSettingsRoutes(api: Hono, deps: SettingsApiDeps): void {
 		const body: unknown = await c.req.json().catch(() => NOT_JSON);
 		if (body === NOT_JSON) return c.json({ error: "send a JSON object", field: "" }, 400);
 		const outcome = await deps.testModel(body);
+		if ("invalid" in outcome) return c.json({ error: outcome.error, field: outcome.field }, 400);
+		return c.json(outcome);
+	});
+
+	api.post("/settings/models/search-test", async (c) => {
+		const body: unknown = await c.req.json().catch(() => NOT_JSON);
+		if (body === NOT_JSON) return c.json({ error: "send a JSON object", field: "" }, 400);
+		const outcome = await deps.testSearch(body);
 		if ("invalid" in outcome) return c.json({ error: outcome.error, field: outcome.field }, 400);
 		return c.json(outcome);
 	});

@@ -24,7 +24,7 @@ import {
 	type UserChannel,
 } from "./channel.ts";
 import { type Config, dataPaths } from "./config.ts";
-import { FRONT_SYSTEM_PROMPT, frontTools } from "./front-prompt.ts";
+import { FRONT_SYSTEM_PROMPT, FRONT_TOOLS, frontTools } from "./front-prompt.ts";
 import { type Handoff, HandoffStore, writeHandoff } from "./handoff.ts";
 import { Ledger, type Task } from "./ledger.ts";
 import { createZgIndex, type HistoryIndex } from "./history-index.ts";
@@ -45,14 +45,16 @@ import { Supervisor } from "./supervisor.ts";
 import { pageConversation, redactor, taskConversation } from "./task-conversation.ts";
 import { TaskFeed } from "./task-feed.ts";
 import { HISTORY_TOOLS_NOTE, OUTWARD_STEPS_NOTE, TALK_REFUSAL_REASONS, TASK_CONVERSATION_NOTE, type TalkResult } from "./task-talk.ts";
-import { backgroundModel, mainModel } from "./settings.ts";
+import { backgroundModel, mainModel, searchTarget } from "./settings.ts";
 import { SettingsController } from "./settings-controller.ts";
 import { SettingsStore } from "./settings-store.ts";
 import { TelegramLink } from "./telegram-lifecycle.ts";
 import { VoiceService } from "./voice.ts";
 import { findTranscriptFile, loadTranscript, recentTurns, sessionEntryCount } from "./transcript.ts";
 import { createTriggerTools } from "./trigger-tools.ts";
-import { createWebTools, type WebToolsOptions } from "./web-tools.ts";
+import { createWebSearchTool, createWebTools, searchApiBody, WEB_SEARCH_NOTE, WEB_SEARCH_TOOL, type WebSearchToolOptions, type WebToolsOptions } from "./web-tools.ts";
+import { type EndpointSearchResult, type EndpointSearchTarget, endpointSearch } from "./endpoint-search.ts";
+import { ENDPOINT_SEARCH_CAPS, SearchRouter } from "./search-router.ts";
 import { DEFAULT_FOLLOWUP_LIMITS } from "./followup-runner.ts";
 import { type Followups, startFollowups } from "./followup-service.ts";
 import { createFollowupTools } from "./followup-tools.ts";
@@ -204,6 +206,8 @@ export interface DaemonOptions {
 	web?: Pick<WebToolsOptions, "resolve" | "allow" | "fetch">;
 	/** Pi's compaction budgets for background sessions: a test makes a short task compact. Pi's defaults otherwise. */
 	backgroundCompaction?: CompactionTuning;
+	/** Replaces the call to the endpoint's own search: an eval scripts what the search finds. */
+	endpointSearch?: (target: EndpointSearchTarget, query: string, signal?: AbortSignal) => Promise<EndpointSearchResult>;
 }
 
 export async function startDaemon(config: Config, log: (line: string) => void = () => {}, options: DaemonOptions = {}): Promise<Daemon> {
@@ -230,6 +234,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			log,
 		},
 		listLocalEmbeddingModels(),
+		undefined,
+		undefined,
+		{ ...(config.web?.endpointSearchShape ? { shape: config.web.endpointSearchShape } : {}) },
 	);
 	// Speech to text reads the settings for every recording, so a change applies to the next one.
 	const voice = new VoiceService({ settings: () => settings.effective.voice, log });
@@ -244,6 +251,45 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const requestLog = (label: string) =>
 		config.logRequests ? [requestLogExtension(join(paths.logsDir, "requests.jsonl"), label)] : [];
 	const modelLog = (label: string) => createModelLog(join(paths.logsDir, "model-calls.jsonl"), label);
+
+	// ---------- web search ----------
+
+	/** The web tools' settings from the environment, with what a test or an eval replaces. */
+	const webBase: WebToolsOptions = { ...(config.web ? { maxChars: config.web.fetchMaxChars, braveApiKey: config.web.braveApiKey } : {}), ...options.web };
+	/** Decides which search answers a web_search call: the endpoint's own, or the search API as its fallback. */
+	const searchRouter = new SearchRouter({
+		searchApiKey: () => webBase.braveApiKey,
+		endpoint:
+			options.endpointSearch ??
+			((target, query, signal) =>
+			endpointSearch(target, query, { ...(config.web?.endpointSearchShape ? { shape: config.web.endpointSearchShape } : {}), ...(signal ? { signal } : {}) })),
+		searchApi: (query, count, apiKey, signal) => searchApiBody(query, count, { ...webBase, braveApiKey: apiKey }, signal),
+		log,
+	});
+	/** The endpoint a session's searches go to first, read at every search: the switch and the model can change while it runs. */
+	const endpointFor = (which: "main" | "background") => () => searchTarget(settings.effective, which);
+	/**
+	 * What a session's web_search searches with, or undefined when it has no search: its model's
+	 * own search switched off and no search API key. `endpointOnly`: no web_search unless the
+	 * model's own search is on (background tasks, which never had the search API).
+	 */
+	const searchToolFor = (
+		which: "main" | "background",
+		use: Pick<WebSearchToolOptions, "per" | "charge" | "withFetch"> & { calls: ModelLog },
+		endpointOnly = false,
+	): WebSearchToolOptions | undefined => {
+		const target = endpointFor(which);
+		if (endpointOnly ? target() === undefined : !searchRouter.available(target())) return undefined;
+		return {
+			router: searchRouter,
+			target,
+			maxEndpointSearches: ENDPOINT_SEARCH_CAPS[use.per],
+			per: use.per,
+			...(use.charge ? { charge: use.charge } : {}),
+			record: (line) => use.calls.write({ event: "search", ...line }),
+			withFetch: use.withFetch,
+		};
+	};
 
 	const ledger = new Ledger(paths.ledgerFile);
 	const notes = new Notes(paths.notesDir);
@@ -338,9 +384,18 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			const peer = createPeerTools(supervisor);
 			const calls = modelLog(taskId);
 			workerCalls.set(taskId, calls);
+			// web_search only while the background model's own search is on; its call's tokens count against the task.
+			const search = searchToolFor("background", { per: "task", charge: (usage) => supervisor.chargeTask(taskId, usage), withFetch: false, calls }, true);
 			const session = await createSession(await sessionDeps("background"), {
 				cwd: config.workspaceDir,
-				appendSystemPrompt: [PEER_PROTOCOL_NOTE, TASK_CONVERSATION_NOTE, OUTWARD_STEPS_NOTE, HISTORY_TOOLS_NOTE, ...(browser ? [BROWSER_NOTE] : [])].join("\n\n"),
+				appendSystemPrompt: [
+					PEER_PROTOCOL_NOTE,
+					TASK_CONVERSATION_NOTE,
+					OUTWARD_STEPS_NOTE,
+					HISTORY_TOOLS_NOTE,
+					...(browser ? [BROWSER_NOTE] : []),
+					...(search ? [WEB_SEARCH_NOTE] : []),
+				].join("\n\n"),
 				contextFiles: true,
 				// Pi compacts a long task. What the task must keep word for word is carried past it.
 				...(options.backgroundCompaction ? { compaction: options.backgroundCompaction } : {}),
@@ -350,6 +405,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 					peer.extension,
 					keepAcrossCompaction,
 					createHistoryTools({ index, sessionsDir: paths.sessionsDir }),
+					...(search ? [createWebSearchTool({ ...webBase, search })] : []),
 					calls.extension,
 					...browserTools(taskId),
 					...requestLog(taskId),
@@ -408,7 +464,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		bus,
 		sessionDeps: () => sessionDeps("background"),
 		// The checker reads pages plainly, never in the browser with the person's logins.
-		web: { ...(config.web ? { maxChars: config.web.fetchMaxChars, braveApiKey: config.web.braveApiKey } : {}), ...options.web },
+		web: webBase,
+		// It searches with the background model's endpoint when that model's search is on; the search counts against the check's budget.
+		search: ({ charge, calls }) => searchToolFor("background", { per: "check", charge, withFetch: true, calls }),
 		calls: modelLog,
 		requestLog,
 		front: () => ({ sessionId: front.session.sessionId, busy: front.session.isStreaming || rotating }),
@@ -467,7 +525,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		const session = await createSession(await sessionDeps("main"), {
 			cwd: paths.frontCwd,
 			systemPrompt,
-			tools: frontTools({ search: Boolean(config.web?.braveApiKey) }),
+			// web_search is allowed always, so it can be switched on and off as the settings change (syncFrontTools).
+			tools: [...FRONT_TOOLS, WEB_SEARCH_TOOL],
 			contextFiles: false,
 			// We rotate the front session ourselves, so Pi must not summarise it behind our back.
 			compaction: false,
@@ -478,9 +537,17 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				createTriggerTools(() => triggers),
 				createFollowupTools(() => followups.store),
 				createWebTools({
-					...(config.web ? { maxChars: config.web.fetchMaxChars, braveApiKey: config.web.braveApiKey } : {}),
+					...webBase,
 					...(frontBrowserRead ? { browserRead: frontBrowserRead } : {}),
-					...options.web,
+					// Registered always; active only while a search is available. The front session has no token budget: its searches are recorded.
+					search: {
+						router: searchRouter,
+						target: endpointFor("main"),
+						maxEndpointSearches: ENDPOINT_SEARCH_CAPS.turn,
+						per: "turn",
+						record: (line) => calls.write({ event: "search", ...line }),
+						withFetch: true,
+					},
 				}),
 				calls.extension,
 				noticeExtension,
@@ -488,6 +555,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			],
 		});
 		calls.attach(session);
+		syncFrontTools(session);
 		personTurn = false;
 		session.subscribe((event) => {
 			if (event.type !== "message_end") return;
@@ -676,9 +744,23 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		} else void prompt();
 	};
 
+	/**
+	 * Lists web_search to the front session while a search is available to it (its model's own
+	 * search, or the search API), and not otherwise, so that it is told in its tool list rather
+	 * than by a failing call. Only between turns.
+	 */
+	function syncFrontTools(session: AgentSession): void {
+		if (session.isStreaming) return;
+		const want = frontTools({ search: searchRouter.available(endpointFor("main")()) });
+		const have = session.getActiveToolNames();
+		if (want.length === have.length && want.every((name) => have.includes(name))) return;
+		session.setActiveToolsByName(want);
+	}
+
 	/** Moves the front session to the model in the settings, when it is between turns. */
 	function syncFrontModel(): void {
 		const target = front.session;
+		syncFrontTools(target);
 		if (!models.behind(target) || target.isStreaming) return;
 		models.sync(target).then(
 			(moved) => {
@@ -913,7 +995,13 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			check: (id, n) => followups.store.checkOf(id, n),
 			runNow: (id) => followups.runner.runNow(id),
 		},
-		settings: { view: () => settings.view(), update: (body) => settings.update(body), testModel: (body) => settings.testModel(body), listModels: (body) => settings.listModels(body) },
+		settings: {
+			view: () => settings.view(),
+			update: (body) => settings.update(body),
+			testModel: (body) => settings.testModel(body),
+			listModels: (body) => settings.listModels(body),
+			testSearch: (body) => settings.testSearch(body),
+		},
 		voice: { transcribe: (audio, contentType) => voice.transcribe(audio, contentType, "app"), test: (body) => voice.test(body) },
 	});
 

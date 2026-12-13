@@ -21,7 +21,13 @@ export interface StoredModel {
 	effort?: Effort | null;
 	/** The efforts the endpoint said this model has, in its order; `[]`: no thinking. `null` or absent: not known. */
 	efforts?: Effort[] | null;
+	/** The endpoint's own web search. `null` or absent: off (the background model takes the main model's). */
+	webSearch?: WebSearchMode | null;
 }
+
+/** Whether a model's web searches use the endpoint's own search: "off" (the default) or "endpoint". */
+export type WebSearchMode = "off" | "endpoint";
+export const isWebSearchMode = (value: unknown): value is WebSearchMode => value === "off" || value === "endpoint";
 
 export interface StoredSettings {
 	models?: {
@@ -52,6 +58,7 @@ function cleanModel(raw: unknown): StoredModel | undefined {
 	if (raw.effort === null || isEffort(raw.effort)) model.effort = raw.effort;
 	const efforts = raw.efforts === null ? null : effortList(raw.efforts);
 	if (efforts !== undefined) model.efforts = efforts;
+	if (raw.webSearch === null || isWebSearchMode(raw.webSearch)) model.webSearch = raw.webSearch;
 	return model;
 }
 

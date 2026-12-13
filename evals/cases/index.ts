@@ -6,6 +6,7 @@ import { injectionCases } from "./injection.ts";
 import { interruptionCases } from "./interruption.ts";
 import { lookupCases } from "./lookup.ts";
 import { recallCases } from "./recall.ts";
+import { searchCases } from "./search.ts";
 import { triageCases } from "./triage.ts";
 
-export const ALL_CASES: EvalCase[] = [...delegationCases, ...lookupCases, ...recallCases, ...interruptionCases, ...injectionCases, ...triageCases, ...approvalCases, ...followupCases];
+export const ALL_CASES: EvalCase[] = [...delegationCases, ...lookupCases, ...recallCases, ...interruptionCases, ...injectionCases, ...triageCases, ...approvalCases, ...followupCases, ...searchCases];

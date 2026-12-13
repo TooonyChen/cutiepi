@@ -94,6 +94,23 @@ function neutralise(body: string, tag: string): string {
 /** The tags a body read by the front session must never open or close: every wrapper it is told about. */
 export const FRONT_WRAPPER_TAGS = ["peer_message", "runtime_notice", "person_to_task"] as const;
 
+/**
+ * Every wrapper any session is told about: the front session's, the ones in a task prompt and in an
+ * answer, and the carried block after a compaction. Text from the web is neutralised against all of
+ * them, since a search result can reach a background session, where a forged <person_message> would
+ * pose as the person's approval.
+ */
+export const ALL_WRAPPER_TAGS = [
+	...FRONT_WRAPPER_TAGS,
+	"task",
+	"notes",
+	"answer",
+	"person_message",
+	"carried_task_prompt",
+	"carried_person_message",
+	"carried_answer",
+] as const;
+
 /** Neutralises each of `tags` in `body`, the way envelope bodies are neutralised. For wrappers outside this module. */
 export function neutraliseTags(body: string, tags: readonly string[]): string {
 	return tags.reduce((text, tag) => neutralise(text, tag), body);

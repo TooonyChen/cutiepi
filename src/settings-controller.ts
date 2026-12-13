@@ -5,6 +5,7 @@
 
 import type { Config, ModelConfig } from "./config.ts";
 import type { Effort } from "./effort.ts";
+import { type SearchShape, type SearchTestResult, testEndpointSearch } from "./endpoint-search.ts";
 import { checkModel, type ModelCheckResult } from "./model-check.ts";
 import { listModels, type ModelListResult } from "./model-list.ts";
 import {
@@ -38,6 +39,7 @@ export type SettingsUpdate = { ok: true; view: SettingsView } | { ok: false; err
 type Invalid = { invalid: true; error: string; field: string };
 export type ModelTestOutcome = ModelCheckResult | Invalid;
 export type ModelListOutcome = ModelListResult | Invalid;
+export type SearchTestOutcome = SearchTestResult | { ok: false; error: string } | Invalid;
 
 /** A model as a check or a list sees it: the saved values with the ones in the request over them. */
 interface CheckedModel {
@@ -60,6 +62,8 @@ export class SettingsController {
 		private readonly searchModels: Promise<string[]>,
 		private readonly checkTimeoutMs = 15_000,
 		private readonly listTimeoutMs = 10_000,
+		/** How the search test asks for the endpoint's search, and how long it waits. */
+		private readonly searchTest: { shape?: SearchShape; timeoutMs?: number } = {},
 	) {
 		this.stored = store.read();
 		this.settings = resolveSettings(config, this.stored);
@@ -102,7 +106,8 @@ export class SettingsController {
 
 		if (!sameJson([before.main, before.background], [after.main, after.background])) {
 			this.hooks.applyModels(mainModel(after), backgroundModel(after));
-			const effort = (model: { effort: Effort | null }) => (model.effort ? ` (effort ${model.effort})` : "");
+			const effort = (model: { effort: Effort | null; webSearch: string }) =>
+				[model.effort ? `effort ${model.effort}` : "", model.webSearch === "endpoint" ? "the endpoint's own web search" : ""].filter(Boolean).map((part) => ` (${part})`).join("");
 			this.hooks.log(
 				`settings: the model is now ${mainModel(after) ? `${after.main.id}${effort(after.main)}` : "not configured"}${after.background ? `, background tasks use ${after.background.id}${effort(after.background)}` : ""}`,
 			);
@@ -159,6 +164,22 @@ export class SettingsController {
 		if (!id) return { ok: false, error: "no model name is set" };
 		if (!apiKey) return { ok: false, error: "no API key is set for this model" };
 		return checkModel({ baseUrl, id, apiKey, ...(effort ? { effort } : {}) }, this.checkTimeoutMs);
+	}
+
+	/**
+	 * Asks the endpoint's own web search one question that needs a search, and says whether it
+	 * evidently searched and what it cost. Values in the body replace the saved ones for this test
+	 * only; nothing is saved. The switch itself does not matter: this is how to find out whether to
+	 * turn it on.
+	 */
+	async testSearch(body: unknown): Promise<SearchTestOutcome> {
+		const model = this.requested(body, ["baseUrl", "id", "apiKey"], "a search test");
+		if ("invalid" in model) return model;
+		const { baseUrl, id, apiKey } = model;
+		if (!baseUrl) return { ok: false, error: "no endpoint address is set for this model" };
+		if (!id) return { ok: false, error: "no model name is set" };
+		if (!apiKey) return { ok: false, error: "no API key is set for this model" };
+		return testEndpointSearch({ baseUrl, id, apiKey }, this.searchTest);
 	}
 
 	/** Lists the models an endpoint offers. Values in the body replace the saved ones for this call only. */

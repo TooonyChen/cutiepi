@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { BrowserConfig } from "./browser.ts";
 import type { Effort } from "./effort.ts";
+import type { SearchShape } from "./endpoint-search.ts";
 import { DEFAULT_FOLLOWUP_LIMITS, type FollowupLimits } from "./followup-runner.ts";
 import { parseQuietHours } from "./outbox.ts";
 import type { VoiceStyle } from "./voice-formats.ts";
@@ -76,8 +77,10 @@ export interface Config {
 	web?: {
 		/** The text of one fetched page is cut at this many characters. */
 		fetchMaxChars: number;
-		/** A Brave Search API key. Without one the front session has no web_search. */
+		/** A Brave Search API key: the search API, and the fallback of the endpoint's own search. */
 		braveApiKey?: string;
+		/** How a request asks for the endpoint's own web search. Absent: `options` (`web_search_options: {}`). */
+		endpointSearchShape?: SearchShape;
 	};
 	/** The web build of the app, served at the daemon's address. Absent when no app is served. */
 	appDir?: string;
@@ -256,6 +259,14 @@ function followupLimits(env: Record<string, string | undefined>): FollowupLimits
 	};
 }
 
+/** CUTIEPI_ENDPOINT_SEARCH_SHAPE=tool asks with a `web_search` entry in `tools` instead of `web_search_options`. */
+function endpointSearchShape(env: Record<string, string | undefined>): { endpointSearchShape?: SearchShape } {
+	const shape = text(env, "CUTIEPI_ENDPOINT_SEARCH_SHAPE");
+	if (!shape) return {};
+	if (shape !== "options" && shape !== "tool") throw new ConfigError(`CUTIEPI_ENDPOINT_SEARCH_SHAPE must be options or tool, got "${shape}".`);
+	return { endpointSearchShape: shape };
+}
+
 const optional = <K extends string>(key: K, value: string | undefined) => (value ? ({ [key]: value } as Record<K, string>) : {});
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -294,6 +305,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 		web: {
 			fetchMaxChars: integer(env, "CUTIEPI_WEB_FETCH_MAX_CHARS", 20_000, 1000),
 			...optional("braveApiKey", text(env, "BRAVE_SEARCH_API_KEY")),
+			...endpointSearchShape(env),
 		},
 		...(appDir ? { appDir: resolve(appDir) } : {}),
 		followups: followupLimits(env),

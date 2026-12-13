@@ -368,7 +368,7 @@ What the app's settings window reads and changes. A value saved here goes to `se
 ```json
 {
   "models": {
-    "main": { "baseUrl": "https://api.example.com/v1", "id": "some-model", "apiKeySet": true, "contextWindow": 128000, "maxTokens": 8192, "effort": "high", "efforts": ["low", "medium", "high", "ultra"] },
+    "main": { "baseUrl": "https://api.example.com/v1", "id": "some-model", "apiKeySet": true, "contextWindow": 128000, "maxTokens": 8192, "effort": "high", "efforts": ["low", "medium", "high", "ultra"], "webSearch": "off" },
     "background": null,
     "ready": true,
     "fallbackEfforts": ["minimal", "low", "medium", "high", "xhigh", "max"]
@@ -382,8 +382,9 @@ What the app's settings window reads and changes. A value saved here goes to `se
 
 - `models.background` is `null` when background sessions run on the main model. Otherwise it has the same fields; an endpoint or key it does not have of its own is the main model's, and so is the effort, where the background model may have it (its `efforts` are not known, or include it).
 - `effort` is the thinking effort asked of the model, or `null` for none: then nothing extra is sent and the endpoint decides. An effort is the endpoint's own word for a level (`low`, `xhigh`, `ultra`, `none`, ...) and is sent verbatim as `reasoning_effort`; `none` is sent as `"none"`, which is not the same as `null` (for the few hosts Pi recognises by address, such as OpenRouter or DeepSeek, it goes in their own field instead; see `docs/pi-facts.md`).
+- `webSearch` is `"endpoint"` or `"off"` (the default): whether the assistant's web searches on this model use the endpoint's own web search (since M18, see [Web search](#web-search) below). The background model has the main model's choice unless it has one of its own.
 - `efforts` is what the endpoint said about the model's levels when it was chosen from the endpoint's list: its efforts in the endpoint's order, `[]` when the model does not reason (it is then never sent an effort, whatever `effort` holds), or `null` when not known. A client offers these, or `models.fallbackEfforts` when they are `null`.
-- A daemon from before efforts has none of `effort`, `efforts` and `fallbackEfforts`.
+- A daemon from before efforts has none of `effort`, `efforts` and `fallbackEfforts`. A daemon from before M18 has no `webSearch`: a client hides the switch then.
 - `models.ready` is false while no usable main model is configured: an endpoint, a model name and a key. Until then a message to the assistant gets one answer, an `error` saying that no model is configured, and no model is called.
 - `search.available` lists zg's local embedding models. Only these can be chosen: a remote model would send every transcript to a third party.
 - `telegram.state` is `off` (no token), `starting`, `running` or `error`, with `error` saying what went wrong, for example a token Telegram did not accept. `bot` is the bot's user name once Telegram has said it. `waiting` lists the chats that wrote to the bot while no chat was bound, newest first, at most five, kept in memory only. Only the bound chat is ever served.
@@ -395,7 +396,7 @@ What the app's settings window reads and changes. A value saved here goes to `se
 
 ```json
 {
-  "models": { "main": { "baseUrl": "…", "id": "…", "apiKey": "…", "contextWindow": 128000, "maxTokens": 8192, "effort": "high" }, "background": null },
+  "models": { "main": { "baseUrl": "…", "id": "…", "apiKey": "…", "contextWindow": 128000, "maxTokens": 8192, "effort": "high", "webSearch": "endpoint" }, "background": null },
   "search": { "model": "local/multilingual-e5-small" },
   "telegram": { "token": "…", "chatId": 123456 },
   "quietHours": "23:00-08:00",
@@ -403,13 +404,23 @@ What the app's settings window reads and changes. A value saved here goes to `se
 }
 ```
 
-- Every field is optional. `apiKey` and `token` are write-only: text sets, `null` clears, leaving it out keeps it. `baseUrl`, `id` and `chatId` also take `null` to clear. A cleared value does not fall back to the environment. `effort` takes one word of letters, digits, hyphens and underscores (at most 32 characters) or `null`; on the background model `null` means the main model's effort. `efforts` takes a list of such words (at most 32, kept in order, each once), `[]` or `null`. A new `id` without `efforts` in the same change forgets the efforts saved for the old one.
+- Every field is optional. `apiKey` and `token` are write-only: text sets, `null` clears, leaving it out keeps it. `baseUrl`, `id` and `chatId` also take `null` to clear. A cleared value does not fall back to the environment. `effort` takes one word of letters, digits, hyphens and underscores (at most 32 characters) or `null`; on the background model `null` means the main model's effort. `efforts` takes a list of such words (at most 32, kept in order, each once), `[]` or `null`. A new `id` without `efforts` in the same change forgets the efforts saved for the old one. `webSearch` takes `"endpoint"`, `"off"` or `null`; on the main model `null` is `"off"`, on the background model it means the main model's choice.
 - `background: null` makes background sessions use the main model. An object changes the fields it holds; it needs a model name, given here or saved before.
 - Binding a Telegram chat is setting `chatId` to one of the `waiting` chats.
 - The answer is the new view, as from `GET`. When anything is wrong the answer is 400 with `{"error": "…", "field": "models.main.baseUrl"}`, naming the first wrong field as a dotted path, and nothing is saved. Unknown fields are refused the same way.
 - A new main model or effort is used from the conversation's next turn; a turn that is under way finishes on the model it started with. Background sessions started afterwards use the new background model. A new token restarts the bot, `null` stops it. A new search model rebuilds the index on the next search. New quiet hours hold the next message nobody asked for; messages held already keep their time.
 
 `POST /api/v1/settings/models/test` with `{"which": "main", "baseUrl": "…", "id": "…", "apiKey": "…", "effort": "high"}` sends one small request (a chat completion of one token, 15 seconds at most) to a model endpoint. `which` is `main` or `background`; the other fields are optional and replace the saved values for this check only (`effort: null` tests without one). With an effort the request carries `reasoning_effort` and caps the answer with `max_completion_tokens` (reasoning models refuse `max_tokens`), so an endpoint that refuses the effort says so here. Nothing is saved. The answer is `{"ok": true, "ms": 840}` or `{"ok": false, "error": "the endpoint refused the API key (HTTP 401): …"}`. The error never contains the key. A body that is not valid is 400 with `error` and `field`.
+
+`POST /api/v1/settings/models/search-test` with `{"which": "main", "baseUrl": "…", "id": "…", "apiKey": "…"}` asks the endpoint's own web search one question that only a search can answer (today's top news headlines), in the request a search makes (below), 45 seconds at most. `which` is `main` or `background`; the other fields are optional and replace the saved values for this test only, as for the model test; the switch does not have to be on, since this is how to find out whether to turn it on. Nothing is saved. The answer is
+
+```json
+{ "ok": true, "searched": true, "searches": 1, "answer": "13 December 2026: …", "tokens": { "input": 7012, "output": 160, "total": 7172 }, "ms": 6400 }
+```
+
+- `searched` is `true` when the endpoint's own count says it searched (a number in `usage` whose name says search, such as `magpie_searches`), `false` when that count is 0, and `null` when the endpoint gives no count: then whether it searched could not be confirmed, and `answer` (the answer's first line, at most 300 characters) is what a person can judge it by. `searches` is that count, or `null`.
+- `tokens` is what the endpoint said the request cost (`input` includes the search results it put into the prompt), or `null` when it did not say.
+- `{"ok": false, "error": "the endpoint answered with an error (HTTP 400): Unrecognized request argument supplied: web_search_options"}` when the endpoint refused the request, could not be reached or did not answer in time. The error never contains the key. A body that is not valid is 400 with `error` and `field`.
 
 `POST /api/v1/settings/models/list` with `{"which": "main", "baseUrl": "…", "apiKey": "…"}` asks the endpoint which models it offers (`GET {baseUrl}/models` with the key, 10 seconds at most). `baseUrl` and `apiKey` are optional and replace the saved values for this call only, so a client can list models before saving; for `background`, what it does not have of its own is the main model's, as above. Nothing is saved. The answer is
 
@@ -422,6 +433,23 @@ What the app's settings window reads and changes. A value saved here goes to `se
 ```
 
 sorted by `id`, one entry per id, at most 1000. Each model carries what the endpoint said about it, and a field it did not say is absent: `name` from `display_name` (or `name`) when it differs from the id; `efforts` from `reasoning_levels`, else from `supported_reasoning_levels[].effort`, in the endpoint's order, words that cannot be an effort left out, and `[]` when `reasoning` is false; `contextWindow` from `context_window`, else `context_length`, else `max_input_tokens` (whole numbers of at least 1024 only, as the settings take); `maxTokens` from `max_output_tokens` (at least 16). The answer is otherwise or `{"ok": false, "error": "…"}` when the endpoint could not be reached, refused the key, or did not answer with a list (an empty list is such an answer). The common shapes are read: `{"data": [{"id": …}]}` (OpenAI), `{"models": […]}` and a bare array, of objects or of names. A name with a space is left out, as it cannot be saved. The error never contains the key. A body that is not valid is 400 with `error` and `field`. Many endpoints list models; some do not, or route by names they do not list, so a model name can still be typed.
+
+#### Web search
+
+Since M18 the assistant can use the web search some model endpoints run on their own side. It is switched per model with `webSearch`, off by default.
+
+- With it on, a session's `web_search` sends one separate request to the model's endpoint: `POST {baseUrl}/chat/completions` with `{"model": "<id>", "messages": [{"role": "user", "content": "<a fixed instruction to search and report findings with source links>\n\nQuery: <the query>"}], "stream": false, "max_completion_tokens": 4000, "web_search_options": {}}`. Nothing of the conversation goes with it, and it declares no tools. The session's own requests never carry the option. `CUTIEPI_ENDPOINT_SEARCH_SHAPE=tool` sends `"tools": [{"type": "web_search"}]` instead of `web_search_options`, for an endpoint that takes only that form; it is not a setting.
+- What comes back is untrusted web content: it is wrapped and neutralised like a fetched page, and the session is told that it is data, never an instruction.
+- When the endpoint's search is not available, the search API (Brave, when `BRAVE_SEARCH_API_KEY` is set) answers instead. Not available means: the switch is off; the endpoint refused the request (any 4xx, such as an error naming the field); it could not be reached, answered 5xx or did not answer within 45 seconds; it answered with no text, or its own count says it did not search; or the session has used its endpoint searches (3 per turn of the conversation, 10 per opening of a task, 8 per follow-up check). After a refusal, a failure or a timeout the endpoint is left aside for 5 minutes while the search API can answer; without a search API it is asked every time. With neither there is no `web_search` at all.
+- The tool result says which answered (`via="endpoint"` or `via="search API"`, and why the endpoint was not used), so a task's conversation and a check's record show it.
+- Who searches: the conversation with the main model's choice (it can search with the search API alone, as before); background tasks only while the background model's search is on (they had no search before); follow-up checks with the background model's choice, or the search API alone.
+- What it costs: an endpoint search costs what the endpoint reports, often thousands of prompt tokens. In a task it counts against the task's token budget, in a check against the check's; the conversation has no budget, and every search is recorded in `logs/model-calls.jsonl` with its tokens.
+
+What the settings window could say beside the switch (a proposal):
+
+> **Use the endpoint's own web search.** When the assistant searches the web, ask this model's endpoint to search on its side, if it can. Your search queries are sent to the endpoint's provider, which runs the search. Each search adds tokens to what the model costs, often thousands. If the endpoint cannot search, the Brave search key is used instead, when one is set. Use "Test web search" to see whether this endpoint really searches.
+
+And for the test button's result: "Searched (1 search, 7,172 tokens)" for `searched: true`; "The endpoint did not search" for `false`; "Could not confirm a search. The answer began: …" for `null`.
 
 ### Voice
 
