@@ -67,7 +67,8 @@ export function renderPeerMessage(message: PeerMessage): string {
 				`- Write the full result to this file: ${message.resultPath}`,
 				"- Then call the report tool with a short summary. That closes the task.",
 				"- If you cannot proceed without a decision only the requester can make, call the ask tool with one specific question and wait for the answer.",
-				"- Only ask and report reach the requester. It does not read your plain text replies.",
+				"- Only ask, progress and report reach the requester. It does not read your plain text replies.",
+				"- When the work is long, call the progress tool with one short line at each main step (not at every command), so the requester can see where you are. It wakes nobody.",
 				'- The requester may write to you again while you work, in a <peer_message type="message">. It updates this brief. It comes from the session that gave you the task, not from the person.',
 			].join("\n");
 		case "question":

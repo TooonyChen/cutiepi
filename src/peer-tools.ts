@@ -1,5 +1,5 @@
-// The peer tools, as one Pi extension: delegate, ask, reply, report, tasks and
-// message. Every session gets the same extension. None of the tools takes a
+// The peer tools, as one Pi extension: delegate, ask, reply, report, tasks, message
+// and progress. Every session gets the same extension. None of the tools takes a
 // target session, so a task can never be sent back to its requester: message takes
 // a task id and only reaches that task's assignee, and only from its requester.
 
@@ -15,6 +15,8 @@ export interface PeerOps {
 	describeTasks(callerId: string): string;
 	/** The requester writes to a task it gave: steers it while it works, or reopens it once it has finished. */
 	message(callerId: string, taskId: string, text: string): Promise<{ outcome: "steered" | "reopened" }>;
+	/** Sets the latest progress note of the caller's running task. Returns the line as stored. */
+	progress(callerId: string, note: string): string;
 }
 
 /** Explains the envelope to a session. Shared by the front prompt and background sessions. */
@@ -123,9 +125,24 @@ export function createPeerTools(ops: PeerOps): { extension: ExtensionFactory; se
 		});
 
 		api.registerTool({
+			name: "progress",
+			label: "Progress",
+			description:
+				"Say in one short line where your current task stands, for example which main step you are on. The requester can see the latest line when it looks at its tasks; it wakes nobody and is not a message. Use it at the main steps of long work only. Not available outside a delegated task.",
+			promptSnippet: "Note in one line where your current task stands",
+			parameters: Type.Object({
+				note: Type.String({ description: "One short line, for example: Read 40 of 120 invoices." }),
+			}),
+			async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+				const line = ops.progress(ctx.sessionManager.getSessionId(), params.note);
+				return text(`Progress noted: ${line}`);
+			},
+		});
+
+		api.registerTool({
 			name: "tasks",
 			label: "Tasks",
-			description: "List the tasks you have delegated, with their status and summaries.",
+			description: "List the tasks you have delegated: id, status, the latest progress note of a running task, and the summary of a finished one.",
 			promptSnippet: "List the tasks you have delegated and their status",
 			parameters: Type.Object({}),
 			async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {

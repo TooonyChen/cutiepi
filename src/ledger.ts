@@ -35,6 +35,14 @@ export type TaskEvent =
 			requester?: string;
 	  };
 
+/** A progress note longer than this is cut. */
+export const MAX_PROGRESS_CHARS = 200;
+
+/** A progress note as the ledger keeps it: one line, whitespace collapsed, cut to MAX_PROGRESS_CHARS. */
+export function progressLine(note: string): string {
+	const line = note.replace(/\s+/g, " ").trim();
+	return line.length > MAX_PROGRESS_CHARS ? `${line.slice(0, MAX_PROGRESS_CHARS - 3)}...` : line;
+}
 
 export interface Task {
 	id: string;
@@ -60,6 +68,8 @@ export interface Task {
 	questions: Question[];
 	/** Closings and reopenings, oldest first. Absent in records from before M9. */
 	events?: TaskEvent[];
+	/** The latest progress note of the running task's session, with its time. Cleared when the task closes. */
+	progress?: { text: string; at: string };
 }
 
 interface LedgerFile {
@@ -166,6 +176,16 @@ export class Ledger {
 		return task;
 	}
 
+	/** Sets the latest progress note of a running task. Returns the line as kept, or undefined when the task is not running. */
+	setProgress(taskId: string, note: string): string | undefined {
+		const task = this.mustGet(taskId);
+		if (task.status !== "running") return undefined;
+		const text = progressLine(note);
+		task.progress = { text, at: this.now().toISOString() };
+		this.touch(task);
+		return text;
+	}
+
 	/**
 	 * Closes a running task. Returns false when it was already closed, so the first outcome wins.
 	 * `anchor` is the number of entries in the task's session file at this moment.
@@ -178,6 +198,7 @@ export class Ledger {
 		if (outcome.summary !== undefined) task.summary = outcome.summary;
 		if (outcome.status === "failed") task.failure = outcome.failure;
 		task.finishedAt = time;
+		delete task.progress;
 		(task.events ??= []).push({
 			kind: "closed",
 			at: time,
@@ -218,6 +239,7 @@ export class Ledger {
 		delete task.summary;
 		delete task.failure;
 		delete task.finishedAt;
+		delete task.progress;
 		this.touch(task);
 		return true;
 	}

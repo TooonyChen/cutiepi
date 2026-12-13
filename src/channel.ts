@@ -40,6 +40,8 @@ export interface TaskView {
 	waiting: boolean;
 	/** How often the task was reopened after it had finished, by the person or by its requester. Absent when never. */
 	reopened?: number;
+	/** The latest progress note of a running task: one line its session wrote, and when. Absent once the task has closed. */
+	progress?: { text: string; at: string };
 }
 
 /**
@@ -228,7 +230,10 @@ export function renderServerMessage(message: ServerMessage): string | undefined 
 		case "tasks":
 			if (message.tasks.length === 0) return "No tasks yet.";
 			return message.tasks
-				.map((task) => `${task.id} [${task.status}]${task.failure ? ` (${task.failure})` : ""} ${task.tokens} tokens: ${task.brief.slice(0, 100).replace(/\s+/g, " ")}`)
+				.map((task) => {
+					const progress = task.progress ? `\n  now: ${task.progress.text} (${task.progress.at.slice(11, 16)} UTC)` : "";
+					return `${task.id} [${task.status}]${task.failure ? ` (${task.failure})` : ""} ${task.tokens} tokens: ${task.brief.slice(0, 100).replace(/\s+/g, " ")}${progress}`;
+				})
 				.join("\n");
 		case "triggers":
 			if (message.triggers.length === 0) return "No triggers yet.";

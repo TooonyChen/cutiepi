@@ -96,12 +96,13 @@ Done when: a daemon started with no model is set up from the app, the conversati
 
 Done when: a task asks a question and the person answers it in the task's view while the assistant stays quiet; a working task is told to change course and does; a finished task is continued and its new result reaches the main conversation; a client that follows nothing sees no difference; and a task that is talked to still times out.
 
-## M10. The requester writes to its task
+## M10. The requester writes to its task, and a task says where it stands
 
 - `message(taskId, text)`: the requester writes to a task it delegated (issue #4). A working task gets it as a steering custom message; a finished task is reopened on the person's machinery and in the same per-task queue, so it is reopened once however many write at once. A task waiting on a question is refused with a pointer to `reply`. Only the requester may call it, or the front session of now when the requester is gone.
 - It is the fourth peer message type, `<peer_message type="message">`, built by the bus. The background prompt says it comes from the session that gave the task, updates the brief, and is not the person's own words (issue #2). The ledger records who reopened a task (`by`), and the task's conversation shows the message as a `requester` entry.
+- `progress(note)`: a background session notes in one line where its task stands (issue #7). The ledger keeps the latest note with its time and clears it when the task closes. Shown by the `tasks` tool, `/tasks` and the API. It wakes nobody.
 
-Done when: a working task that gets a message changes course; a finished one is reopened and its new result reaches the front session; two messages at once reopen it once; a session that is not the requester, and a message to a task waiting on a question, are refused; and the limits hold.
+Done when: a working task that gets a message changes course; a finished one is reopened and its new result reaches the front session; two messages at once reopen it once; a session that is not the requester, and a message to a task waiting on a question, are refused; the limits hold; and a progress note shows in `tasks` and the API without waking the front session.
 
 ## Later, not now
 

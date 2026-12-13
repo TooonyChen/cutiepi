@@ -438,9 +438,18 @@ export class Supervisor implements PeerOps {
 			.map((task) => {
 				const outcome = task.status === "failed" ? ` Failure: ${task.failure ?? "unknown"}.` : "";
 				const summary = task.summary ? ` Summary: ${task.summary.slice(0, 300)}` : "";
-				return `${task.id} [${task.status}] ${task.brief.slice(0, 120).replace(/\s+/g, " ")}${outcome}${summary}`;
+				const progress = task.status === "running" && task.progress ? ` Progress (${task.progress.at}): ${task.progress.text}` : "";
+				return `${task.id} [${task.status}] ${task.brief.slice(0, 120).replace(/\s+/g, " ")}${outcome}${progress}${summary}`;
 			})
 			.join("\n");
+	}
+
+	progress(callerId: string, note: string): string {
+		const task = this.deps.ledger.runningTaskOf(callerId);
+		if (!task) throw new Error("progress is only available while you are working on a delegated task.");
+		if (!note.trim()) throw new Error("The progress note is empty.");
+		// Stored in the ledger only. No peer message: it wakes nobody.
+		return this.deps.ledger.setProgress(task.id, note) as string;
 	}
 
 	// ---------- supervision ----------

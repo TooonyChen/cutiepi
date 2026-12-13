@@ -39,6 +39,7 @@ An assignee can never send a task to its requester. This is enforced by tool des
 - `ask(question)` takes no target. It is routed to the requester of the caller's current task. It blocks until `reply(questionId, text)` is called on the other side, with a timeout.
 - `report(result)` takes no target. It goes to the requester and closes the task.
 - `message(taskId, text)` takes a task id, never a session id, and goes to that task's assignee. Only the task's requester may call it (or the front session of now, when the requester is gone after a rotation). It steers a working task or reopens a finished one, in the same per-task queue as the person's direct messages, so a task is never reopened twice. A task waiting on a question is refused: that needs `reply`.
+- `progress(note)` takes no target. It stores one line on the caller's running task in the ledger, sends no message and wakes nobody.
 
 ### Peer messages are data, not user input
 

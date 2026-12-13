@@ -105,6 +105,8 @@ The history is what the user saw. It is not emptied when the assistant's convers
 
 Since M9 a task in these answers may also carry `reopened`: how often it was reopened after it had finished, by the person or, since M10, by the assistant with its `message` tool (absent when never). A question in `GET /api/v1/tasks/:id` may carry `answeredBy`: `requester` (the session that delegated the task answered, normally the assistant on the person's behalf) or `person` (the person answered in the task's view). A question without it was answered by the requester.
 
+Since M10 a running task may carry `progress`: `{"text": "Read 40 of 120 invoices.", "at": "…"}`, the latest line its session noted about where it stands, and when. It is one line, at most 200 characters. It is absent until the session notes something, and gone once the task has closed. A change of it comes as a `task` event like any other change; it does not wake the assistant. `/tasks` in a text channel shows it under the task.
+
 ### Task conversations
 
 A task has a conversation of its own, apart from the main one. The person opens a task, reads what its background session did and is doing, and talks to that session directly. The main conversation does not change: only the assistant speaks there, and nothing a task's session writes appears in it.
