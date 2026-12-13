@@ -87,6 +87,13 @@ export interface Config {
 	};
 	/** The web build of the app, served at the daemon's address. Absent when no app is served. */
 	appDir?: string;
+	/**
+	 * The redirect URI connectors' OAuth sign-ins use, served by the daemon at `/oauth/callback`
+	 * (CUTIEPI_OAUTH_REDIRECT_URL). Absent: a loopback callback on the daemon's machine per sign-in.
+	 */
+	oauthRedirectUrl?: string;
+	/** The GitHub CLI program (CUTIEPI_GH). Absent: `gh` on the PATH. */
+	gh?: string;
 	/** When follow-ups are checked and what a check may spend. Absent: DEFAULT_FOLLOWUP_LIMITS. */
 	followups?: FollowupLimits;
 	limits: {
@@ -330,6 +337,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 			...endpointSearchShape(env),
 		},
 		...(appDir ? { appDir: resolve(appDir) } : {}),
+		...optional("oauthRedirectUrl", text(env, "CUTIEPI_OAUTH_REDIRECT_URL")),
+		...optional("gh", text(env, "CUTIEPI_GH")),
 		followups: followupLimits(env),
 		rotation: {
 			atTokens: integer(env, "CUTIEPI_ROTATE_AT_TOKENS", Math.round(contextWindow * 0.6)),
@@ -372,5 +381,7 @@ export function dataPaths(dataDir: string) {
 		timelineFile: join(dataDir, "timeline.jsonl"),
 		/** Settings saved from the app. Holds secrets: an API key and a bot token. */
 		settingsFile: join(dataDir, "settings.json"),
+		/** The skills cutiepi manages: Pi's user skills directory for the daemon's own Pi agent directory. */
+		skillsDir: join(dataDir, "pi-agent", "skills"),
 	};
 }

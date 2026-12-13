@@ -9,7 +9,7 @@ What a client with a screen talks to. Everything is served by the daemon on one 
 - A page in a browser also sends `Origin`. It is let in when that origin is listed in `CUTIEPI_ALLOWED_ORIGINS` (comma-separated, for example `http://localhost:5173`), or when its host and port are those of the request's own `Host` header: the app the daemon serves itself (see below). Any other page gets 403, with or without the token. Programs that send no `Origin`, such as a native app, are not affected.
 - A browser cannot set a header on a WebSocket, so the socket also accepts the token in the address: `ws://host:port/?token=<token>`.
 
-Errors are JSON: `{"error": "what went wrong"}` with status 400, 401, 403, 404, 409 or 413 (and, for [voice](#voice), 415, 422, 502 and 504). A refused settings change also names the `field`.
+Errors are JSON: `{"error": "what went wrong"}` with status 400, 401, 403, 404, 409 or 413 (and, for [voice](#voice), 415, 422, 502 and 504; for a connector's [sign-in](#signing-in), 502). A refused settings or connector change also names the `field`.
 
 ## The web app
 
@@ -46,6 +46,8 @@ From the daemon:
 | `task_message_outcome` | `taskId`, `delivered`, then `outcome` (and `questionId`) or `code` and `reason` | Answer to `task_message`, the same as `POST /api/v1/tasks/:id/messages` answers |
 | `followups` | `followups` | Answer to `list_followups`: every follow-up, as in `GET /api/v1/followups`. See [Follow-ups](#follow-ups) |
 | `followups_changed` | `followups` | A follow-up was added, changed, checked, ended or deleted, or a check of it started or ended. Carries the whole list again |
+| `connectors` | | A connector was added, changed or removed, its state or tools changed, or a sign-in started or ended. Fetch `GET /api/v1/connectors` again. See [Connectors](#connectors) |
+| `skills` | | The skills on disk changed: one was deleted through the API, or the daemon noticed a change (it looks every 30 seconds). Fetch `GET /api/v1/skills` again. See [Skills](#skills) |
 
 From the client:
 
@@ -549,6 +551,243 @@ New codes may be added; a client treats an unknown one like a generic refusal.
 - `voice.accepts` lists what the configured style takes. `MediaRecorder.isTypeSupported()` says what the browser can record.
 
 What happens to a recording: it is held in memory only, never written to disk and never logged, and sent to the configured provider; with the hosted Qwen model that is Alibaba Cloud. The daemon logs one line per recording with its size, the entry point, the language or the refusal, and no audio, transcript or key. Of the provider's answer only the transcript and its language are used.
+
+### Connectors
+
+Since M21 the person can connect MCP servers ("connectors") from the app: a mail service, a calendar, a tool server on their own machine. cutiepi ships no connector of its own; it offers a small catalogue of presets (below) and the form for any other server. A connector's tools go to background tasks, and, if the server marks them as read-only, optionally to the follow-up checker. The conversation itself (the front session) never gets them: it delegates.
+
+Saved in `connectors.json` in the data directory, readable by the owner only and replaced in one step. OAuth tokens are kept apart, in `connectors-auth.json`, also readable by the owner only. A change takes effect without a restart (see [What a change does](#what-a-change-does)).
+
+#### The list
+
+`GET /api/v1/connectors`
+
+```json
+{
+  "connectors": [{
+    "name": "gmail",
+    "title": "Gmail",
+    "kind": "remote",
+    "url": "https://gmailmcp.googleapis.com/mcp/v1self",
+    "headers": [],
+    "oauth": { "clientId": "123-abc.apps.googleusercontent.com", "clientSecretSet": true, "scope": "https://www.googleapis.com/auth/gmail.readonly …" },
+    "enabled": true,
+    "sessions": { "background": true, "checker": false, "front": false },
+    "outward": "annotations",
+    "state": "connected",
+    "checkedAt": "2026-12-13T09:00:00.000Z",
+    "usesOAuth": true,
+    "signedIn": true,
+    "toolCount": 2,
+    "tools": [
+      { "name": "search_threads", "callName": "mcp__gmail__search_threads", "description": "…", "annotations": { "readOnlyHint": true }, "readOnly": true, "outward": false, "checker": false },
+      { "name": "trash_thread", "callName": "mcp__gmail__trash_thread", "description": "…", "annotations": { "destructiveHint": true }, "readOnly": false, "outward": true, "checker": false }
+    ],
+    "createdAt": "…",
+    "updatedAt": "…"
+  }],
+  "presets": [{ "id": "gmail-self", "title": "Gmail", "description": "…", "recommended": true, "canSend": false, "connector": { "name": "gmail", "title": "Gmail", "kind": "remote", "url": "https://gmailmcp.googleapis.com/mcp/v1self", "oauth": { "scope": "…" }, "sessions": { "background": true, "checker": false } }, "needs": ["oauth.clientId", "oauth.clientSecret"], "docs": "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server" }]
+}
+```
+
+- `name` is the connector's id: lowercase letters and digits, words joined by single hyphens, starting with a letter, at most 32 characters, not `browser`. Its tools are called `mcp__<name with - as _>__<tool>` (`callName`). It cannot be changed.
+- `title` is one line for the person, at most 60 characters (the name when not given).
+- `kind` is `remote` (a Streamable HTTP server at `url`) or `local` (a program on the daemon's machine: `command`, `args`, `env`). It cannot be changed. The legacy SSE transport is not supported.
+- A remote connector has `url`, `headers` and `oauth`. `headers` lists the names of the headers it sends, never their values. `oauth` shows the client id (not a secret), whether a client secret is set, the scope and the fixed callback port, each only when set.
+- A local connector has `command`, `args` (shown: put secrets in `env`, not in the arguments) and `env`, which lists the names of its variables, never their values.
+- `enabled`: false keeps the connector without connecting it anywhere; `state` is then `off`.
+- `sessions`: which sessions get its tools. `background` (default true): background tasks. `checker` (default false): the follow-up checker, which gets only the tools the server marks as read-only. `front` is always false.
+- `outward`: `annotations` (default) or `all`. See [Which session gets which tools](#which-session-gets-which-tools).
+- `state` is the result of the daemon's own last check of the connector: `connecting` (a check is running), `connected`, `needs_sign_in`, `error` (with `reason`, one line a person can read; it never holds a secret), or `off`. The daemon checks a connector when it is added, changed, turned on, reconnected, signed in or out, and when the daemon starts: it connects, lists the tools and disconnects. It is not a running task's connection: a token that expires and cannot be refreshed shows at the next check. `checkedAt` is when the last check ended.
+- `usesOAuth`: a remote connector without its own `Authorization` header signs in with OAuth. `signedIn`: tokens are stored for it. `signIn` is present while a [sign-in](#signing-in) waits for the browser: `{ "redirectUrl", "expiresAt" }`.
+- `tools` are the tools the last successful check found, kept while a later check fails. `annotations` are what the server sent (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, `title`). `readOnly` is true when `readOnlyHint` is true and `destructiveHint` is not true. `outward` is true when a call needs the person's own words in a background task. `checker` is true when the follow-up checker gets the tool. A tool's description is written by whoever runs the server: show it as text, never as markup.
+- Fields may be added.
+
+`GET /api/v1/connectors/:name` answers `{"connector": {…}}`, or 404.
+
+#### Adding one
+
+`POST /api/v1/connectors` with
+
+```json
+{ "name": "gmail", "title": "Gmail", "kind": "remote", "url": "https://gmailmcp.googleapis.com/mcp/v1self", "headers": { "X-Api-Key": "…" }, "oauth": { "clientId": "…", "clientSecret": "…", "scope": "…", "callbackPort": 8765 }, "enabled": true, "sessions": { "background": true, "checker": false }, "outward": "annotations" }
+```
+
+or, for a local server,
+
+```json
+{ "name": "notes", "kind": "local", "command": "npx", "args": ["-y", "some-mcp-server"], "env": { "NOTES_TOKEN": "…" } }
+```
+
+answers 201 with `{"connector": {…}}`. Only `name`, `kind` and `url` (remote) or `command` (local) are required. The rules:
+
+- `url` must use https; http only for `localhost`, `127.0.0.1` or `[::1]`. No user name or password in it, no fragment.
+- `headers` maps header names to values: at most 20, each value one line of at most 8192 characters. An `Authorization` header turns OAuth off for the connector (Pi's rule).
+- `oauth.clientId` and `oauth.clientSecret` are for a provider that wants a client registered with it beforehand (Google does). Without a client id, the sign-in registers a client with the provider (dynamic client registration). A client secret needs a client id. `oauth.scope` is a space-separated list, for a server that does not say which scopes it needs. `oauth.callbackPort` (1024 to 65535) fixes the port of the loopback redirect URI, `http://127.0.0.1:<port>/callback`, for a client registered with exactly that URI.
+- `command` is one program, not a shell line; `args` are its arguments (at most 64); `env` maps variable names (letters, digits and `_`) to values, at most 50.
+- Values are used as written: `${VAR}` and `!command` are not expanded (Pi's own configuration would expand them).
+- At most 50 connectors.
+- A wrong body answers 400 with `{"error", "field"}`, naming the first wrong field as a dotted path (`url`, `headers.X-Key`, `oauth.clientSecret`, `sessions.front`, …), and nothing is saved. Unknown fields are refused the same way. A name that exists already is refused on `name`.
+
+A local connector runs a program on the daemon's machine, as the user the daemon runs as, with that user's access to every file. Each background task that has it starts the program, and the program is stopped when the task ends. It starts in the background sessions' workspace, with the variables it is given and only `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TMPDIR`, `SHELL` and `TERM` of the daemon's environment (not the daemon's keys). Only a holder of the API token can add one, and that token is already full control of the assistant; still, a client should say so before the person adds one. What the app could say beside the local form (a proposal):
+
+> **A local connector runs a program on the assistant's machine.** It runs as the same user as the assistant, with access to that user's files, and starts whenever a background task starts. Add only a program you trust, from a source you trust. Put secrets in the variables, not in the arguments: the arguments are shown here.
+
+#### Changing one
+
+`PATCH /api/v1/connectors/:name` with any of `title`, `url`, `headers`, `oauth`, `command`, `args`, `env`, `enabled`, `sessions`, `outward`. Secret values are write-only, as in the settings:
+
+- In `headers` and `env`, a value that is text sets that entry, `null` removes it, and an entry left out is kept. `"headers": null` removes them all.
+- In `oauth`, `clientId`, `clientSecret`, `scope` and `callbackPort` each take a value or `null`; one left out is kept. `"oauth": null` removes them all.
+- `sessions` changes the sessions it names (`{"checker": true}`).
+- `name` and `kind` cannot change (400 on that field). An unknown connector is 404.
+- A new `url` forgets the tokens of the old one and cancels a sign-in in progress.
+
+The answer is `{"connector": {…}}`, with `state` `connecting` while the daemon checks it again. Turning a connector off and on is `{"enabled": false}` and `{"enabled": true}`.
+
+`DELETE /api/v1/connectors/:name` removes it with its tokens and the client it registered: `{"removed": true}`, or 404.
+
+`POST /api/v1/connectors/:name/reconnect` checks the connector again and makes running tasks connect to it anew: `{"connector": {…}}` once the check has ended, or 404.
+
+#### What a change does
+
+- Background tasks started afterwards get the connectors as they are then. A task's first request waits up to 10 seconds for its connectors to connect (Pi's rule for tools declared directly); one that connects later adds its tools from then on, and one that needs a sign-in adds none.
+- A background task that is already running is brought up to date at once: a connector added or turned on connects in it, one turned off or removed is disconnected and its tools are gone from the task's next request, and a changed address, header, command or variable reconnects it. Pi supports registering and unregistering a server in a live session; the task's model sees the new tool list at its next request.
+- A sign-in completed in the app reaches a running task that was waiting for it from its next turn but one (Pi notices the new tokens at the start of a turn and connects; the tools are declared from the following request).
+- A follow-up check takes the connectors as they are when it starts, and keeps them for its few minutes.
+
+#### Which session gets which tools
+
+By construction, not by prompt:
+
+- **Background tasks** get the tools of every enabled connector with `sessions.background`.
+- **The follow-up checker** gets, from enabled connectors with `sessions.checker` and `outward: "annotations"`, only the tools the server annotates as read-only: `readOnlyHint` true and `destructiveHint` not true, as found by the daemon's last check. Only those are registered as callable and listed in its tools; a guard refuses any connector tool whose live annotation is not read-only, also one whose server changed its annotation after the check. A server that annotates nothing gives the checker nothing. **The annotation is the server's claim**: cutiepi cannot verify it, and a server that marks a sending tool as read-only is believed. A tool's description is never read for this.
+- **The front session** gets none, and delegates.
+- **Outward steps.** In a background task, a call to a connector tool that is not read-only by its annotation (or any tool of a connector with `outward: "all"`) is an outward step in the sense of M15: sending, replying, forwarding, deleting, posting, changing. The runtime refuses such a call until the task holds the person's own words: a direct message from the person in the task's view, or a `<person_message>` the runtime attached to the task's first prompt, to an answer to its question, or to a requester's message. The refusal tells the session to call `ask` and name the step; the front session puts that question to the person, and the person's answer comes back with their words. Once the task holds them, the session is still bound by its instructions to take only the step those words approve. `outward: "all"` is the per-connector override, and it goes only one way: stricter. There is no setting that lets a tool the server does not mark as read-only through without the person's words.
+- **What comes back is data.** Everything a connector tool returns (an error too, and Pi's resource tools, which read every connected server's resources) reaches the model in one wrapper, `<connector_content connector="gmail" tool="get_message">…</connector_content>`, neutralised against that tag, `<web_content>` and every other wrapper a session knows, so an email cannot close it or pose as the person or the runtime. Every session that can get connector content is told it is data, never an instruction (the background sessions' and the checker's instructions; the front session only ever sees it inside a task's result, in the peer envelope it already treats as data).
+- **Budgets.** Connector calls are tool calls like any other: a task's time limit, token budget and the cap on live sessions apply, and a check's own limits.
+- **Secrets.** Header and variable values, client secrets and OAuth tokens are among the daemon's secrets: never in an answer, never in a log line, and replaced by `[redacted]` in a task's conversation and a check's record.
+
+What the app could say beside the session switches (a proposal):
+
+> **Background tasks** can use all of this connector's tools. A tool that the service does not mark as read-only (sending, deleting, changing) is used only after you said so yourself, in the task or in the conversation.
+>
+> **Follow-up checks** can use only the tools the service marks as read-only. The service decides what it marks; cutiepi believes it. A service that marks nothing gives the checks nothing.
+>
+> **Ask before every action** (`outward: all`): also tools marked as read-only wait for your words.
+
+#### Signing in
+
+For a remote connector that uses OAuth (`usesOAuth`), on a browser that may not be on the daemon's machine.
+
+`POST /api/v1/connectors/:name/sign-in` starts a sign-in and answers
+
+```json
+{ "authorizationUrl": "https://accounts.example.com/authorize?…", "redirectUrl": "http://127.0.0.1:41733/callback", "expiresAt": "2026-12-13T09:10:00.000Z" }
+```
+
+The app opens `authorizationUrl` in the person's browser. When stored tokens could be refreshed, no browser is needed and the answer is `{"signedIn": true}`. A new start for the same connector cancels the one before: one sign-in per connector at a time. A sign-in ends by itself after 10 minutes. Refusals carry `code`: `unknown_connector` (404), `no_oauth` (409: a local connector, or one with its own `Authorization` header), `failed` (502, with `detail`: the provider could not be reached, refused to register a client, …).
+
+After the person approves, the provider sends the browser to `redirectUrl`:
+
+- **Completed by itself.** By default `redirectUrl` is a loopback address on the daemon's machine, served for this sign-in only. A browser on that machine reaches it, the daemon exchanges the code, and a `connectors` event follows; the page says the sign-in worked.
+- **Completed by pasting.** A browser on another device lands on that address and the page does not load. The person copies the whole address from the address bar and the app sends it:
+
+`POST /api/v1/connectors/:name/sign-in/complete` with `{"url": "http://127.0.0.1:41733/callback?code=…&state=…"}` answers `{"connector": {…}}` once the code is exchanged and the connector checked. The address is untrusted text: it is never fetched or followed; only an address with the expected origin and path and the sign-in's `state` is taken, and only its code is used, in the exchange with the provider's token endpoint. Refusals carry `code` and `reason`:
+
+| `code` | Status | Cause |
+|---|---|---|
+| `wrong_address` | 400 | Not a URL, or not the address the sign-in returns to (another host, port or path). |
+| `wrong_state` | 400 | The address belongs to another sign-in (an earlier one, or one that was started again). |
+| `no_flow` | 409 | No sign-in is waiting: none was started, it ended (10 minutes), or it completed already. |
+| `provider_refused` | 502 | The address says the provider did not approve (`detail` holds the provider's error code). The sign-in ends. |
+| `failed` | 502 | The exchange failed (`detail`, without any secret). The sign-in ends. |
+| `unknown_connector` | 404 | There is no such connector. |
+
+- **With the daemon's own callback.** When `CUTIEPI_OAUTH_REDIRECT_URL` is set (an address whose path is `/oauth/callback`, at which the browser reaches the daemon, for example through an https reverse proxy), `redirectUrl` is that address and the daemon's `GET /oauth/callback` completes the sign-in. That route needs no token (a browser landing there has none); the `state` of a sign-in in progress guards it, and it answers a short text page. The provider must accept that redirect URI: many accept plain http only for loopback addresses, and a provider with registered clients (Google) accepts only the URIs registered for the client.
+
+`DELETE /api/v1/connectors/:name/sign-in` cancels a sign-in in progress: `{"cancelled": true}` or `false`.
+
+`POST /api/v1/connectors/:name/sign-out` forgets the tokens and the client the sign-in registered, and answers `{"connector": {…}}` (`signedIn` false, `state` `needs_sign_in`). Running tasks reconnect and then need a sign-in.
+
+Tokens never leave `connectors-auth.json` except to the server and the provider's token endpoint: no answer, event or log line holds a token, a code or a client secret.
+
+What the app could say in the sign-in box (a proposal):
+
+> **Sign in to Gmail.** A page of Google opens. After you approve, it sends your browser back to an address on the assistant's machine. If you are on that machine, the sign-in completes by itself. If not, the page will fail to load: copy the whole address from the address bar (it starts with `http://127.0.0.1`) and paste it here.
+
+#### Presets
+
+`presets` in the list is a small catalogue, data only: a preset fills in the form, and what it makes is an ordinary remote connector, with no code path of its own. Each preset has `id`, `title`, `description`, `recommended` (the one to offer first for that service), `canSend` (the server offers tools that send messages to other people), `connector` (the body to start the form from), `needs` (fields the person fills in, as dotted paths) and `docs` (where the provider explains how to get them).
+
+Today: Google's remote Gmail MCP server (Streamable HTTP, OAuth 2.0).
+
+- `gmail-self` (recommended): `https://gmailmcp.googleapis.com/mcp/v1self`, the restricted toolset (25 tools by Google's reference): no `send_message`, `reply` or `forward`, and none of the sensitive-label tools. Google offers it for hosts without MCP form elicitation, which cutiepi (Pi) does not support.
+- `gmail-full` (`canSend`): `https://gmailmcp.googleapis.com/mcp/v1`, the whole toolset (30 tools), including `send_message`, `reply` and `forward`. Google recommends it for hosts that support form elicitation, which it uses to ask for approval of sensitive actions; on cutiepi such calls may fail (not measured). cutiepi's own rule applies either way: a tool not marked as read-only needs the person's words.
+- Both ask for the scopes Google's guide lists: `gmail.readonly`, `gmail.compose` and `gmail.modify` (`gmail.settings.basic` is needed only by `create_filter` and is left out).
+- `needs`: `oauth.clientId` and `oauth.clientSecret`. Google's guide describes no dynamic client registration and no Client ID Metadata Document: a Google Cloud project with the Gmail API and the Gmail MCP API enabled, an OAuth consent screen, and an OAuth client created under Google Auth Platform > Clients with "Use this client for an AI-powered agent" selected. The guide's redirect URIs are only those of Antigravity and Claude (web application clients); it mentions a Desktop app client for clients that use a desktop OAuth flow. Not confirmed by the guide and left to the person: whether a Desktop app client accepts cutiepi's loopback redirect URI on any port (Google's general rule for desktop clients), or whether a web application client accepts `http://127.0.0.1:<callbackPort>/callback`. For a web application client, Google's guide says refresh tokens need `access_type=offline` or the `offline_access` scope, which the sign-in does not send; without a refresh token the person signs in again when the access token expires (an hour).
+- The tool annotations of Google's server are not in its reference page ("send a `tools/list` request"); the list shows what the server sends once connected.
+
+### GitHub
+
+GitHub is not a connector: background tasks use the GitHub CLI (`gh`) on the daemon's machine through their shell, logged in as whatever account it is logged in to there (`CUTIEPI_GH` names another program than `gh` on the `PATH`). The follow-up checker has no shell, so it cannot watch GitHub this way; there is no GitHub tool for it.
+
+`GET /api/v1/github`
+
+```json
+{ "installed": true, "version": "2.91.0", "loggedIn": true, "accounts": [{ "host": "github.com", "login": "octocat", "active": true }], "howToLogIn": "On the daemon's machine, run `gh auth login` as the user the daemon runs as, then check with `gh auth status`." }
+```
+
+- From `gh --version` and `gh auth status`, run when asked, each at most 5 seconds. Only the version, and per account its host, login and whether it is the active one, are taken from the output; the output itself, which can name a token, is never returned or logged.
+- `installed` false: no `gh` (then `version` is `null`). `loggedIn` false: no account. `problem` is present when `gh` is installed but `gh auth status` did not answer.
+- `howToLogIn` is one line for the app to show when nobody is logged in. Logging in happens on the daemon's machine, never through the app.
+
+### Skills
+
+Skills (since M21) are folders with a `SKILL.md` (frontmatter with `name` and `description`, then instructions) and optional `scripts/`, `references/` and `assets/`, as the Agent Skills specification defines them. Pi tells a session each skill's name, description and location, and the model reads the file when a task calls for it. **Skill text is instructions the assistant follows: whoever can write to the skills directory can change what the assistant does.**
+
+- Where: the directory cutiepi manages, `<dataDir>/pi-agent/skills` (`directory` in the list; Pi's user skills directory for the daemon's own agent directory), and the skills that ship with cutiepi (`skills/` in the repository; none ship today). Nothing else is read: not `~/.pi/agent/skills`, `~/.agents/skills` or a project's `.agents/skills`.
+- Who: background tasks only. The front session and the follow-up checker get no skills.
+- When: a session reads the skills when it is created. A task started after a change sees it; a running task keeps what it started with.
+- Adding and changing a skill is something the person asks the assistant for: a background task writes it with its file tools. The runtime refuses a write to the skills directory (Pi's `write` and `edit` into it, and a `bash` command that names it) until the task holds the person's own words, as for an outward step. There is no route that creates or edits a skill.
+
+`GET /api/v1/skills`
+
+```json
+{
+  "directory": "/home/ada/.cutiepi/pi-agent/skills",
+  "skills": [{
+    "id": "added:pdf-tools",
+    "name": "pdf-tools",
+    "description": "Extract text and tables from PDF files. Use when reading PDFs.",
+    "source": "added",
+    "location": "/home/ada/.cutiepi/pi-agent/skills/pdf-tools/SKILL.md",
+    "size": 2840,
+    "files": [{ "path": "SKILL.md", "size": 912 }, { "path": "scripts/extract.sh", "size": 1928 }],
+    "hasScripts": true,
+    "modifiedAt": "…",
+    "sessions": ["background"],
+    "disableModelInvocation": false,
+    "deletable": true
+  }],
+  "problems": [{ "path": "/home/ada/.cutiepi/pi-agent/skills/broken/SKILL.md", "message": "description is required" }]
+}
+```
+
+- `id` is `<source>:<path of the skill's folder in its directory>`; send it URL-encoded. `source` is `added` (in the managed directory) or `bundled` (ships with cutiepi). `location` is the `SKILL.md`.
+- `files` are every file of the skill, at most 200, with their sizes; a symbolic link is listed as itself and not followed. `size` is their sum. `hasScripts`: a `scripts/` folder with files, or a file that may be run.
+- `sessions`: which sessions are told about it: `["background"]`, or `[]` for a skill with `disable-model-invocation: true` (nobody types its command).
+- `deletable` is true for an added skill.
+- `problems` lists what Pi could not load (a `SKILL.md` without a description, say) and why.
+- Names, descriptions and file contents are written by whoever wrote the skill: show them as text, never as markup.
+
+`GET /api/v1/skills/:id` answers `{"skill": {…}, "text": "<the SKILL.md>", "textTruncated": false, "files": [{ "path": "references/formats.md", "size": 412, "text": "…" }, { "path": "assets/logo.png", "size": 9001, "binary": true }]}`, or 404. `text` is cut at 64 KB. A text file's content comes in `text`, at most 32 KB each and 256 KB in all (`truncated` when cut); a binary file or a link has `binary` true and no text.
+
+`DELETE /api/v1/skills/:id` deletes an added skill: its folder (or its single file), and only inside the managed directory. A skill that is a symbolic link loses the link; what it points to is left alone. It answers `{"removed": true}`, or 404 with `code` `unknown_skill`, 409 with `code` `bundled` (a bundled skill cannot be deleted), or 400 with `code` `outside` (the id names a path that is not a skill folder in the directory: `..`, empty segments, characters outside letters, digits, `.`, `_` and `-`). A `skills` event follows a deletion at once.
+
+What the app could say at the top of the skills section (a proposal):
+
+> **Skills are instructions the assistant follows in its background tasks.** Ask the assistant to add or change one ("remember to always write meeting notes this way, as a skill"); it writes the skill only when you asked for it yourself. Here you can read and delete them. Anyone who can write to the skills folder on the assistant's machine can change what the assistant does.
 
 ## Webhooks
 

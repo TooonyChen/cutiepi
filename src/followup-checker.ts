@@ -179,14 +179,20 @@ export function checkerSessionSpec(options: {
 	collector: VerdictCollector;
 	/** The model call log and the request log. They watch and change nothing. */
 	observers?: ExtensionFactory[];
+	/**
+	 * Connector tools the server annotates as read-only (connector-sessions.ts): their names join the
+	 * tool list and the guard's list, their extensions come before the guard, and the note is added
+	 * to the prompt. Absent: no connector tools, and the prompt is unchanged.
+	 */
+	connectors?: { tools: string[]; extensions: ExtensionFactory[]; note: string };
 }): SessionSpec {
-	const tools = checkerTools({ search: options.search });
+	const tools = [...checkerTools({ search: options.search }), ...(options.connectors?.tools ?? [])];
 	return {
 		cwd: options.workspace,
-		systemPrompt: CHECKER_SYSTEM_PROMPT,
+		systemPrompt: options.connectors ? `${CHECKER_SYSTEM_PROMPT}\n\n${options.connectors.note}` : CHECKER_SYSTEM_PROMPT,
 		tools,
 		contextFiles: false,
 		persist: false,
-		extensions: [options.web, createVerdictTool(options.collector), ...(options.observers ?? []), checkerGuard(tools, options.workspace)],
+		extensions: [options.web, createVerdictTool(options.collector), ...(options.connectors?.extensions ?? []), ...(options.observers ?? []), checkerGuard(tools, options.workspace)],
 	};
 }

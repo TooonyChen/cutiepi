@@ -34,6 +34,13 @@ export interface SessionSpec {
 	 */
 	compaction?: false | CompactionTuning;
 	extensions?: ExtensionFactory[];
+	/**
+	 * Skill directories the session loads, and only these. Absent: no skills. Pi's default places
+	 * (`~/.agents/skills`, a project's `.agents/skills`, ...) are never read.
+	 */
+	skills?: string[];
+	/** Runs when the session is disposed, before it is, while its extensions still work. */
+	beforeDispose?: () => Promise<void>;
 }
 
 export interface CompactionTuning {
@@ -57,6 +64,7 @@ export async function createSession(deps: SessionFactoryDeps, spec: SessionSpec)
 		agentDir: deps.piAgentDir,
 		noContextFiles: !spec.contextFiles,
 		noSkills: true,
+		...(spec.skills && spec.skills.length > 0 ? { additionalSkillPaths: spec.skills } : {}),
 		noPromptTemplates: true,
 		noThemes: true,
 		extensionFactories: spec.extensions ?? [],
@@ -92,5 +100,27 @@ export async function createSession(deps: SessionFactoryDeps, spec: SessionSpec)
 		...(spec.tools === undefined ? {} : spec.tools.length === 0 ? { noTools: "all" as const } : { tools: spec.tools }),
 	});
 	await session.bindExtensions({});
+	if (spec.beforeDispose) runBeforeDispose(session, spec.beforeDispose);
 	return session;
+}
+
+/** How long a disposed session waits for `beforeDispose`. */
+const BEFORE_DISPOSE_WAIT_MS = 5000;
+
+/**
+ * `AgentSession.dispose()` does not tell extensions that the session ends (Pi's runtime emits
+ * `session_shutdown` first, and the SDK path has no runtime), so what an extension opened stays
+ * open. `beforeDispose` runs first, at most BEFORE_DISPOSE_WAIT_MS, while the session's extensions
+ * still work; then the session is disposed. See docs/pi-facts.md, M20.
+ */
+function runBeforeDispose(session: AgentSession, beforeDispose: () => Promise<void>): void {
+	const dispose = session.dispose.bind(session);
+	let disposed = false;
+	session.dispose = () => {
+		if (disposed) return;
+		disposed = true;
+		void Promise.race([beforeDispose(), Bun.sleep(BEFORE_DISPOSE_WAIT_MS)])
+			.catch(() => undefined)
+			.finally(dispose);
+	};
 }

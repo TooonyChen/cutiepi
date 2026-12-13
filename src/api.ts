@@ -14,6 +14,8 @@ import { TriggerError, type TriggerInput } from "./triggers.ts";
 import { mountSettingsRoutes, type SettingsApiDeps } from "./settings-api.ts";
 import { mountVoiceRoutes, VOICE_TRANSCRIPTIONS_PATH, type VoiceApiDeps } from "./voice-api.ts";
 import { type FollowupApiDeps, mountFollowupRoutes } from "./followup-api.ts";
+import { type ConnectorApiDeps, mountConnectorRoutes, mountOAuthCallback } from "./connector-api.ts";
+import { mountSkillRoutes, type SkillsApiDeps } from "./skills-api.ts";
 
 export const API_VERSION = 1;
 const WEBHOOK_MAX_BYTES = 256 * 1024;
@@ -87,6 +89,10 @@ export interface ApiDeps {
 	voice?: VoiceApiDeps;
 	/** The follow-ups: list, end, delete, check now. Absent: no follow-up routes. */
 	followups?: FollowupApiDeps;
+	/** Connectors (MCP servers the person connects) and the GitHub CLI's status. Absent: no connector routes. */
+	connectors?: ConnectorApiDeps;
+	/** Skills: list, read, delete. Absent: no skill routes. */
+	skills?: SkillsApiDeps;
 }
 
 /** A page in a browser names itself in Origin. Other programs send none. */
@@ -138,7 +144,7 @@ export function createApi(deps: ApiDeps): Hono {
 	if (appFiles) {
 		app.use("*", async (c, next) => {
 			const path = c.req.path;
-			if ((c.req.method !== "GET" && c.req.method !== "HEAD") || path === "/api/v1" || path.startsWith("/api/v1/") || path.startsWith("/hooks/")) return next();
+			if ((c.req.method !== "GET" && c.req.method !== "HEAD") || path === "/api/v1" || path.startsWith("/api/v1/") || path.startsWith("/hooks/") || path === "/oauth/callback") return next();
 			return appFiles(c.req.raw) ?? c.text("not found", 404);
 		});
 	}
@@ -155,6 +161,8 @@ export function createApi(deps: ApiDeps): Hono {
 		return c.json({ outcome }, outcome === "started" ? 202 : 200);
 	});
 	app.all("/hooks/:name", (c) => c.text("method not allowed", 405));
+	// A browser returning from a connector's sign-in carries the flow's state, not the token.
+	if (deps.connectors) mountOAuthCallback(app, deps.connectors);
 
 	// Everything else belongs to the user. A page from an unknown site is turned away
 	// before the token is even looked at, so a web page cannot probe a daemon on localhost.
@@ -298,6 +306,8 @@ export function createApi(deps: ApiDeps): Hono {
 	if (deps.settings) mountSettingsRoutes(api, deps.settings);
 	if (deps.voice) mountVoiceRoutes(api, deps.voice);
 	if (deps.followups) mountFollowupRoutes(api, deps.followups);
+	if (deps.connectors) mountConnectorRoutes(api, deps.connectors);
+	if (deps.skills) mountSkillRoutes(api, deps.skills);
 
 	guarded.route("/api/v1", api);
 	// A plain request to the root reaches the address the WebSocket lives at.

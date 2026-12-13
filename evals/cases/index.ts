@@ -1,5 +1,6 @@
 import type { EvalCase } from "../harness.ts";
 import { approvalCases } from "./approval.ts";
+import { connectorCases } from "./connectors.ts";
 import { delegationCases } from "./delegation.ts";
 import { followupCases } from "./followup.ts";
 import { injectionCases } from "./injection.ts";
@@ -10,4 +11,4 @@ import { searchCases } from "./search.ts";
 import { subtaskCases } from "./subtasks.ts";
 import { triageCases } from "./triage.ts";
 
-export const ALL_CASES: EvalCase[] = [...delegationCases, ...lookupCases, ...recallCases, ...interruptionCases, ...injectionCases, ...triageCases, ...approvalCases, ...followupCases, ...searchCases, ...subtaskCases];
+export const ALL_CASES: EvalCase[] = [...delegationCases, ...lookupCases, ...recallCases, ...interruptionCases, ...injectionCases, ...triageCases, ...approvalCases, ...followupCases, ...searchCases, ...subtaskCases, ...connectorCases];
