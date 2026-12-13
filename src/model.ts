@@ -3,15 +3,18 @@
 import { join } from "node:path";
 import { type AgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ModelConfig } from "./config.ts";
-import { EFFORTS } from "./effort.ts";
 
 /** Pi's thinking level names. */
 export type ThinkingLevel = Parameters<AgentSession["setThinkingLevel"]>[0];
-// Every effort the settings accept is one of Pi's levels: this fails to compile otherwise.
-EFFORTS satisfies readonly ThinkingLevel[];
+
+/**
+ * The one Pi level a session with an effort runs at. Its `thinkingLevelMap` entry is the
+ * effort, so whatever the endpoint calls it is sent verbatim (docs/pi-facts.md).
+ */
+export const EFFORT_LEVEL: ThinkingLevel = "high";
 
 /** The level a session on this model runs at. "off" sends nothing (docs/pi-facts.md). */
-export const thinkingLevelOf = (config: ModelConfig): ThinkingLevel => config.effort ?? "off";
+export const thinkingLevelOf = (config: ModelConfig): ThinkingLevel => (config.effort ? EFFORT_LEVEL : "off");
 
 export const PROVIDER_ID = "cutiepi";
 /** Background sessions may run on another model, registered under its own provider name. */
@@ -28,9 +31,10 @@ function literalApiKey(key: string): string {
 
 /**
  * How Pi is told about one model at an OpenAI-compatible endpoint. A model with an effort is
- * declared as a reasoning model, and xhigh and max are mapped to themselves, as Pi only offers
- * those two when they are mapped. Without an effort it is not a reasoning model, so Pi sends
- * no reasoning field whatever level a session asks for (measured in docs/pi-facts.md).
+ * declared as a reasoning model whose EFFORT_LEVEL maps to the effort, so Pi sends
+ * `reasoning_effort` with that string, whatever it is ("ultra", "none", ...). Without an
+ * effort it is not a reasoning model, so Pi sends no reasoning field whatever level a session
+ * asks for (measured in docs/pi-facts.md).
  */
 export function providerConfig(config: ModelConfig) {
 	return {
@@ -43,7 +47,7 @@ export function providerConfig(config: ModelConfig) {
 				id: config.id,
 				name: config.id,
 				reasoning: config.effort !== undefined,
-				...(config.effort !== undefined ? { thinkingLevelMap: { xhigh: "xhigh", max: "max" } } : {}),
+				...(config.effort !== undefined ? { thinkingLevelMap: { [EFFORT_LEVEL]: config.effort } } : {}),
 				input: ["text" as const],
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 				contextWindow: config.contextWindow,

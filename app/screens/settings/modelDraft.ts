@@ -1,10 +1,13 @@
 // What is typed for one model before it is saved, and the change it makes. The key is
 // typed here and sent once; it is never read from the daemon (which never sends it) and
 // is emptied after a save. An empty key field keeps the saved key. The effort is chosen,
-// not typed: "" is the default (none asked for).
+// not typed: "" is the default (none asked for). The choices are the model's own efforts, as
+// the endpoint listed them, or the daemon's fallback list for a model it said nothing about.
+// Choosing a model from the endpoint's list also fills its context window and output limit,
+// unless they were typed by hand since.
 
 import { signal } from "nsh";
-import type { ModelCheckFields, ModelPatch, ModelView } from "../../data/types";
+import type { ListedModel, ModelCheckFields, ModelPatch, ModelView } from "../../data/types";
 import { s } from "../../strings";
 
 export type ModelField = "baseUrl" | "id" | "apiKey" | "contextWindow" | "maxTokens";
@@ -14,7 +17,11 @@ export const MODEL_FIELDS: readonly ModelField[] = ["baseUrl", "id", "apiKey", "
 
 export type ModelDraft = ReturnType<typeof createModelDraft>;
 
-export function createModelDraft() {
+/** The two numbers an endpoint may give for a model. */
+type Limit = "contextWindow" | "maxTokens";
+
+/** `fallback`: the efforts offered while the model's own are not known. */
+export function createModelDraft(fallback: () => readonly string[] = () => []) {
   const values = {
     baseUrl: signal(""),
     id: signal(""),
@@ -24,6 +31,11 @@ export function createModelDraft() {
   };
   /** The chosen effort; "" is the default. */
   const effort = signal("");
+  /** What the endpoint said about the model's efforts; [] when it does not reason; null when not known. */
+  const efforts = signal<string[] | null>(null);
+  /** Limits filled from the endpoint's list, and limits typed by hand (which a choice does not overwrite). */
+  const fromEndpoint = signal<Partial<Record<Limit, boolean>>>({});
+  const typedLimits = new Set<Limit>();
   /** Something was typed since the draft was last filled from the daemon. */
   const dirty = signal(false);
   const errors = signal<Partial<Record<ModelField | "effort", string>>>({});
@@ -37,7 +49,39 @@ export function createModelDraft() {
     values.contextWindow.set(source ? String(source.contextWindow) : "");
     values.maxTokens.set(source ? String(source.maxTokens) : "");
     effort.set(source?.effort ?? "");
+    efforts.set(view?.efforts ?? null);
+    fromEndpoint.set({});
+    typedLimits.clear();
     dirty.set(false);
+  }
+
+  /** The efforts offered for the model: its own, or the fallback when they are not known. */
+  const choices = (): readonly string[] => efforts() ?? fallback();
+
+  /** An effort the model does not have falls back to the default. */
+  function fitEffort() {
+    if (effort() && !choices().includes(effort())) effort.set("");
+  }
+
+  /** A model chosen from the endpoint's list: its name, its efforts, and the limits it gave. */
+  function choose(model: ListedModel) {
+    values.id.set(model.id);
+    efforts.set(model.efforts ? [...model.efforts] : null);
+    fitEffort();
+    const filled = { ...fromEndpoint() };
+    for (const limit of ["contextWindow", "maxTokens"] as const) {
+      const value = model[limit];
+      if (value === undefined || typedLimits.has(limit)) continue;
+      values[limit].set(String(value));
+      filled[limit] = true;
+    }
+    fromEndpoint.set(filled);
+    dirty.set(true);
+    if (errors().id) {
+      const next = { ...errors() };
+      delete next.id;
+      errors.set(next);
+    }
   }
 
   function setEffort(value: string) {
@@ -53,6 +97,15 @@ export function createModelDraft() {
   function set(field: ModelField, value: string) {
     values[field].set(value);
     dirty.set(true);
+    // A name typed by hand: nothing is known about its efforts.
+    if (field === "id") {
+      efforts.set(null);
+      fitEffort();
+    }
+    if (field === "contextWindow" || field === "maxTokens") {
+      typedLimits.add(field);
+      if (fromEndpoint()[field]) fromEndpoint.set({ ...fromEndpoint(), [field]: false });
+    }
     if (errors()[field]) {
       const next = { ...errors() };
       delete next[field];
@@ -65,8 +118,9 @@ export function createModelDraft() {
    * clears it (no fallback to the environment), an empty key keeps the saved one. A number
    * that is not a whole number is refused here, by field, before anything is sent.
    */
-  function patch(saved: ModelView | null, withEffort = false): { ok: true; patch: ModelPatch } | { ok: false } {
+  function patch(saved: ModelView | null, withEffort = false, withEfforts = false): { ok: true; patch: ModelPatch } | { ok: false } {
     const out: ModelPatch = withEffort ? effortChange(saved) : {};
+    if (withEfforts && JSON.stringify(efforts()) !== JSON.stringify(saved?.efforts ?? null)) out.efforts = efforts();
     const local: Partial<Record<ModelField, string>> = {};
     for (const field of ["baseUrl", "id"] as const) {
       const typed = values[field]().trim();
@@ -123,5 +177,22 @@ export function createModelDraft() {
     return true;
   }
 
-  return { values, effort, dirty, errors, load, set, setEffort, patch, testFields, listFields, refuse, clearErrors: () => errors.set({}) };
+  return {
+    values,
+    effort,
+    efforts,
+    fromEndpoint,
+    dirty,
+    errors,
+    load,
+    set,
+    choose,
+    choices,
+    setEffort,
+    patch,
+    testFields,
+    listFields,
+    refuse,
+    clearErrors: () => errors.set({}),
+  };
 }

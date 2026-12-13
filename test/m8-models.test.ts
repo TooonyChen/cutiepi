@@ -197,57 +197,114 @@ test("the list parser keeps one entry per id and drops what cannot be a model na
 
 // ---------- the effort ----------
 
-test("the effort is stored, shown, checked against Pi's levels, cleared by null, and inherited by the background model", async () => {
+test("each listed model carries what the endpoint said about it: efforts, context window, output limit, name", async () => {
+	await start();
+	llm.setModelList({
+		data: [
+			{
+				id: "group/full",
+				display_name: "Full",
+				context_window: 1_000_000,
+				context_length: 900_000,
+				max_input_tokens: 800_000,
+				max_output_tokens: 128_000,
+				reasoning: true,
+				reasoning_levels: ["low", "medium", "high", "xhigh", "max", "ultra"],
+				supported_reasoning_levels: [{ effort: "low" }],
+				supported_parameters: ["tools", "reasoning"],
+			},
+			{ id: "group/levels-only", supported_reasoning_levels: [{ effort: "none" }, { effort: "low" }, "high", { effort: "has space" }, { effort: 7 }, { effort: "low" }], context_length: 200_000 },
+			{ id: "group/plain", reasoning: false, reasoning_levels: [], supported_reasoning_levels: [], max_input_tokens: 64_000, max_output_tokens: 8192 },
+			{ id: "group/silent" },
+			{ id: "group/odd", reasoning_levels: "high", context_window: "big", max_output_tokens: -5, display_name: 12 },
+			{ id: "group/tiny", context_window: 10, context_length: 4096, max_output_tokens: 4 },
+			{ id: "group/empty-but-reasoning", reasoning: true, reasoning_levels: [] },
+		],
+	});
+	const listed = await list({ which: "main" });
+	expect(listed.body).toEqual({
+		ok: true,
+		models: [
+			{ id: "group/empty-but-reasoning" },
+			{ id: "group/full", name: "Full", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], contextWindow: 1_000_000, maxTokens: 128_000 },
+			{ id: "group/levels-only", efforts: ["none", "low", "high"], contextWindow: 200_000 },
+			{ id: "group/odd" },
+			{ id: "group/plain", efforts: [], contextWindow: 64_000, maxTokens: 8192 },
+			{ id: "group/silent" },
+			{ id: "group/tiny", contextWindow: 4096 },
+		],
+	});
+});
+
+test("an effort is any short word the endpoint names; what the endpoint said about the model is stored with it", async () => {
 	await start();
 	const first = await api("/settings");
-	expect(first.body.models.efforts).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"]);
-	expect(first.body.models.main.effort).toBeNull();
+	expect(first.body.models.fallbackEfforts).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"]);
+	expect(first.body.models).not.toHaveProperty("efforts");
+	expect(first.body.models.main).toMatchObject({ effort: null, efforts: null });
 
-	const set = await patch({ models: { main: { effort: "high" } } });
-	expect(set.status).toBe(200);
-	expect(set.body.models.main.effort).toBe("high");
-	expect(JSON.parse(readFileSync(dataPaths(dataDir).settingsFile, "utf8")).models.main.effort).toBe("high");
-
-	for (const effort of ["off", "huge", "HIGH", 3, ""]) {
+	for (const effort of ["ultra", "persistent", "none", "high", "x_high-2"]) {
+		expect((await patch({ models: { main: { effort } } })).body.models.main.effort).toBe(effort);
+	}
+	for (const effort of ["two words", "x".repeat(33), 3, "", "a/b", "ultra!"]) {
 		const refused = await patch({ models: { main: { effort } } });
 		expect({ effort, status: refused.status, field: refused.body.field }).toEqual({ effort, status: 400, field: "models.main.effort" });
 	}
-	expect((await api("/settings")).body.models.main.effort).toBe("high");
 
-	// A background model of its own takes the main model's effort until it has its own.
-	const inherited = await patch({ models: { background: { id: "fake-small" } } });
-	expect(inherited.body.models.background.effort).toBe("high");
-	const own = await patch({ models: { background: { effort: "low" } } });
-	expect(own.body.models.background.effort).toBe("low");
-	expect((await patch({ models: { background: { effort: "max" } } })).body.models.background.effort).toBe("max");
-	expect((await patch({ models: { background: { effort: null } } })).body.models.background.effort).toBe("high");
+	// The model and what the endpoint said about it, saved together.
+	const saved = await patch({ models: { main: { id: "group/full", efforts: ["low", "high", "ultra", "low"], effort: "ultra" } } });
+	expect(saved.body.models.main).toMatchObject({ id: "group/full", efforts: ["low", "high", "ultra"], effort: "ultra" });
+	expect(JSON.parse(readFileSync(dataPaths(dataDir).settingsFile, "utf8")).models.main.efforts).toEqual(["low", "high", "ultra"]);
+	for (const efforts of ["low", [1], ["has space"], Array.from({ length: 33 }, (_, i) => `e${i}`)]) {
+		const refused = await patch({ models: { main: { efforts } } });
+		expect({ status: refused.status, field: refused.body.field }).toEqual({ status: 400, field: "models.main.efforts" });
+	}
+	// Another model name without efforts: what was said about the old one is gone.
+	expect((await patch({ models: { main: { id: "group/other" } } })).body.models.main.efforts).toBeNull();
+	// A model that does not reason is never given an effort, even one that is saved.
+	const plain = await patch({ models: { main: { id: "group/plain", efforts: [] } } });
+	expect(plain.body.models.main).toMatchObject({ efforts: [], effort: null });
 
-	const cleared = await patch({ models: { main: { effort: null } } });
+	// The background model takes the main model's effort only where it may have it.
+	await patch({ models: { main: { id: "group/full", efforts: ["low", "ultra"], effort: "ultra" } } });
+	expect((await patch({ models: { background: { id: "fake-small" } } })).body.models.background).toMatchObject({ effort: "ultra", efforts: null });
+	expect((await patch({ models: { background: { efforts: ["low", "medium"] } } })).body.models.background.effort).toBeNull();
+	expect((await patch({ models: { background: { efforts: ["low", "ultra"] } } })).body.models.background.effort).toBe("ultra");
+	expect((await patch({ models: { background: { effort: "low" } } })).body.models.background.effort).toBe("low");
+	expect((await patch({ models: { background: { efforts: [] } } })).body.models.background.effort).toBeNull();
+
+	const cleared = await patch({ models: { main: { effort: null }, background: { effort: null, efforts: null } } });
 	expect(cleared.body.models.main.effort).toBeNull();
 	expect(cleared.body.models.background.effort).toBeNull();
-	expect(logLines).toContain("settings: the model is now fake-chat (effort high), background tasks use fake-small (effort low)");
+	expect(logLines).toContain("settings: the model is now group/full (effort ultra), background tasks use fake-small (effort low)");
 });
 
-test("the front session sends the effort from its next turn, a restart keeps it, and null stops it", async () => {
+test("the effort goes verbatim on the wire: a new session, a live change, a model switch, a restart; none is not default", async () => {
 	echo();
 	const running = await start();
 	let client = await connect(running.port, channelToken(dataDir));
 	await client.say("one");
 	expect(frontRequests().at(-1)?.body).not.toHaveProperty("reasoning_effort");
 
-	const moves = () => logLines.filter((line) => line === "front session now runs on fake-chat").length;
-	let before = moves();
-	await patch({ models: { main: { effort: "high" } } });
-	await waitFor(() => moves() > before, "the front session to take the effort");
+	const moves = (id: string) => logLines.filter((line) => line === `front session now runs on ${id}`).length;
+	const change = async (models: unknown, id = "fake-chat") => {
+		const before = moves(id);
+		expect((await patch({ models })).status).toBe(200);
+		await waitFor(() => moves(id) > before, `the front session to move to ${id}`);
+	};
+	await change({ main: { effort: "ultra" } });
 	await client.say("two");
-	expect(frontRequests().at(-1)?.body).toMatchObject({ model: "fake-chat", reasoning_effort: "high" });
+	expect(frontRequests().at(-1)?.body).toMatchObject({ model: "fake-chat", reasoning_effort: "ultra" });
 
-	// xhigh and max are sent as they are, not lowered to high.
-	before = moves();
-	await patch({ models: { main: { effort: "xhigh" } } });
-	await waitFor(() => moves() > before, "the front session to take xhigh");
+	// A live change of effort alone.
+	await change({ main: { effort: "persistent" } });
 	await client.say("three");
-	expect(frontRequests().at(-1)?.body.reasoning_effort).toBe("xhigh");
+	expect(frontRequests().at(-1)?.body.reasoning_effort).toBe("persistent");
+
+	// A model switch with an effort of its own. "none" is sent as "none".
+	await change({ main: { id: "fake-chat-2", efforts: ["none", "low"], effort: "none" } }, "fake-chat-2");
+	await client.say("four");
+	expect(frontRequests().at(-1)?.body).toMatchObject({ model: "fake-chat-2", reasoning_effort: "none" });
 	client.close();
 
 	// After a restart the front session is created with the saved effort.
@@ -255,18 +312,19 @@ test("the front session sends the effort from its next turn, a restart keeps it,
 	daemon = undefined;
 	const again = await start();
 	client = await connect(again.port, channelToken(dataDir));
-	await client.say("four");
-	expect(frontRequests().at(-1)?.body.reasoning_effort).toBe("xhigh");
-
-	before = moves();
-	await patch({ models: { main: { effort: null } } });
-	await waitFor(() => moves() > before, "the front session to drop the effort");
 	await client.say("five");
+	expect(frontRequests().at(-1)?.body).toMatchObject({ model: "fake-chat-2", reasoning_effort: "none" });
+	// What the endpoint said about the model is still known, without asking it again.
+	expect((await api("/settings")).body.models.main).toMatchObject({ id: "fake-chat-2", efforts: ["none", "low"], effort: "none" });
+
+	// Default sends nothing at all, which is not the same as "none".
+	await change({ main: { effort: null } }, "fake-chat-2");
+	await client.say("six");
 	expect(frontRequests().at(-1)?.body).not.toHaveProperty("reasoning_effort");
 	client.close();
 });
 
-test("a background session started after a change sends the effort, the main model's when it has none of its own", async () => {
+test("a background session started after a change sends the effort, the main model's where it may have it", async () => {
 	llm.setResponder((request) => {
 		const last = lastMessageOf(request);
 		if (!isFront(request)) return last.role === "user" ? { toolCalls: [{ name: "report", args: { summary: "done" } }] } : { text: "ok" };
@@ -285,17 +343,15 @@ test("a background session started after a change sends the effort, the main mod
 		return workers()[count] as RecordedRequest;
 	};
 
-	await patch({ models: { main: { effort: "medium" }, background: { id: "fake-small" } } });
-	const inherited = await delegateOnce("first job");
-	expect(inherited.body).toMatchObject({ model: "fake-small", reasoning_effort: "medium" });
+	await patch({ models: { main: { effort: "ultra" }, background: { id: "fake-small" } } });
+	expect((await delegateOnce("first job")).body).toMatchObject({ model: "fake-small", reasoning_effort: "ultra" });
 
-	await patch({ models: { background: { effort: "low" } } });
-	const own = await delegateOnce("second job");
-	expect(own.body).toMatchObject({ model: "fake-small", reasoning_effort: "low" });
+	await patch({ models: { background: { effort: "persistent" } } });
+	expect((await delegateOnce("second job")).body).toMatchObject({ model: "fake-small", reasoning_effort: "persistent" });
 
-	await patch({ models: { main: { effort: null }, background: { effort: null } } });
-	const none = await delegateOnce("third job");
-	expect(none.body).not.toHaveProperty("reasoning_effort");
+	// Its own efforts do not include the main model's: nothing is inherited.
+	await patch({ models: { background: { effort: null, efforts: ["low", "high"] } } });
+	expect((await delegateOnce("third job")).body).not.toHaveProperty("reasoning_effort");
 	client.close();
 });
 
@@ -304,11 +360,11 @@ test("the model test sends the effort, so an endpoint that refuses it says so th
 	llm.setResponder((request) =>
 		request.body.reasoning_effort === "max" ? { refuse: { status: 400, message: "Unsupported value: 'reasoning_effort' does not support 'max' with this model." } } : undefined,
 	);
-	await patch({ models: { main: { effort: "high" } } });
+	await patch({ models: { main: { effort: "ultra" } } });
 
 	const saved = await api("/settings/models/test", "POST", { which: "main" });
 	expect(saved.body.ok).toBe(true);
-	expect(llm.requests.at(-1)?.body).toMatchObject({ model: "fake-chat", reasoning_effort: "high", max_completion_tokens: 1 });
+	expect(llm.requests.at(-1)?.body).toMatchObject({ model: "fake-chat", reasoning_effort: "ultra", max_completion_tokens: 1 });
 	expect(llm.requests.at(-1)?.body).not.toHaveProperty("max_tokens");
 
 	// An effort typed in the form, not yet saved, replaces the saved one for the test.
@@ -324,9 +380,12 @@ test("the model test sends the effort, so an endpoint that refuses it says so th
 
 	// The background model's test takes the main model's effort.
 	await api("/settings/models/test", "POST", { which: "background" });
-	expect(llm.requests.at(-1)?.body.reasoning_effort).toBe("high");
+	expect(llm.requests.at(-1)?.body.reasoning_effort).toBe("ultra");
+	// "none" is sent as it is.
+	await api("/settings/models/test", "POST", { which: "main", effort: "none" });
+	expect(llm.requests.at(-1)?.body.reasoning_effort).toBe("none");
 
-	const invalid = await api("/settings/models/test", "POST", { which: "main", effort: "loud" });
+	const invalid = await api("/settings/models/test", "POST", { which: "main", effort: "two words" });
 	expect(invalid.status).toBe(400);
 	expect(invalid.body.field).toBe("effort");
 });

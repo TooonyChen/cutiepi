@@ -62,6 +62,15 @@ async function freePort(): Promise<number> {
 }
 
 const llm = startFakeLlm();
+// What the fake endpoint says about its models, in the fields a real gateway uses.
+llm.setModelList({
+	object: "list",
+	data: [
+		{ id: "fake-chat", display_name: "Fake Chat", context_window: 200_000, max_output_tokens: 32_000, reasoning: true, reasoning_levels: ["low", "medium", "high", "ultra"] },
+		{ id: "fake-chat-2", context_length: 128_000, max_output_tokens: 16_000, supported_reasoning_levels: [{ effort: "none" }, { effort: "low" }, { effort: "high" }] },
+		{ id: "fake-small", max_input_tokens: 32_000, max_output_tokens: 4096, reasoning: false, reasoning_levels: [] },
+	],
+});
 const dataDir = mkdtempSync(join(tmpdir(), "cutiepi-dev-"));
 let daemon: Daemon | undefined;
 

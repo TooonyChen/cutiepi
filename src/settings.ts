@@ -5,15 +5,23 @@
 // Secrets (API keys, the bot token) go in and never come out. No Pi imports here.
 
 import { type Config, isLocalSearchModel, type ModelConfig } from "./config.ts";
-import { EFFORTS, type Effort, isEffort } from "./effort.ts";
+import { type Effort, effortList, FALLBACK_EFFORTS, isEffort, MAX_EFFORTS } from "./effort.ts";
 import { parseQuietHours } from "./outbox.ts";
 import type { StoredModel, StoredSettings } from "./settings-store.ts";
 
 /** The settings in effect, wherever each value comes from. Holds the secrets: never send it anywhere. */
 export interface EffectiveSettings {
-	main: { baseUrl: string | null; id: string | null; apiKey: string | null; contextWindow: number; maxTokens: number; effort: Effort | null };
+	main: { baseUrl: string | null; id: string | null; apiKey: string | null; contextWindow: number; maxTokens: number; effort: Effort | null; efforts: Effort[] | null };
 	/** null: background sessions run on the main model. */
-	background: { baseUrl: string | null; id: string; apiKey: string | null; contextWindow: number; maxTokens: number; effort: Effort | null } | null;
+	background: {
+		baseUrl: string | null;
+		id: string;
+		apiKey: string | null;
+		contextWindow: number;
+		maxTokens: number;
+		effort: Effort | null;
+		efforts: Effort[] | null;
+	} | null;
 	searchModel: string;
 	telegram: { token: string | null; chatId: number | null };
 	quietHours: string;
@@ -38,6 +46,8 @@ export interface ModelView {
 	maxTokens: number;
 	/** The thinking effort asked of the model; null asks for none (the endpoint's default). */
 	effort: Effort | null;
+	/** The efforts the endpoint said this model has, in its order; [] when it has none; null when not known. */
+	efforts: Effort[] | null;
 }
 
 /** What GET /api/v1/settings answers. No secret is in it, only whether one is set. */
@@ -46,8 +56,8 @@ export interface SettingsView {
 		main: ModelView;
 		background: (Omit<ModelView, "baseUrl" | "id"> & { baseUrl: string; id: string }) | null;
 		ready: boolean;
-		/** The thinking efforts a model may be given. */
-		efforts: Effort[];
+		/** The efforts to offer for a model whose own efforts are not known. */
+		fallbackEfforts: Effort[];
 	};
 	search: { model: string; available: string[] };
 	telegram: { tokenSet: boolean; chatId: number | null } & TelegramStatus;
@@ -65,7 +75,9 @@ export function resolveSettings(config: Config, stored: StoredSettings): Effecti
 		apiKey: pick(savedMain.apiKey, config.model.apiKey),
 		contextWindow: savedMain.contextWindow ?? config.model.contextWindow,
 		maxTokens: savedMain.maxTokens ?? config.model.maxTokens,
-		effort: savedMain.effort ?? null,
+		// A model the endpoint said has no thinking levels is never sent an effort.
+		effort: savedMain.efforts?.length === 0 ? null : (savedMain.effort ?? null),
+		efforts: savedMain.efforts ?? null,
 	};
 
 	// The background model takes the main model's endpoint and key unless it has its own.
@@ -82,7 +94,12 @@ export function resolveSettings(config: Config, stored: StoredSettings): Effecti
 				apiKey: pick(own.apiKey, envBackground?.apiKey) ?? main.apiKey,
 				contextWindow: own.contextWindow ?? envBackground?.contextWindow ?? main.contextWindow,
 				maxTokens: own.maxTokens ?? envBackground?.maxTokens ?? main.maxTokens,
-				effort: own.effort ?? main.effort,
+				// The main model's effort only where this model may have it: not known, or one of its own.
+				effort:
+					own.efforts?.length === 0
+						? null
+						: (own.effort ?? (main.effort && (!own.efforts || own.efforts.includes(main.effort)) ? main.effort : null)),
+				efforts: own.efforts ?? null,
 			};
 		}
 	}
@@ -96,7 +113,7 @@ export function resolveSettings(config: Config, stored: StoredSettings): Effecti
 	};
 }
 
-function complete(model: EffectiveSettings["main"]): ModelConfig | undefined {
+function complete(model: Omit<EffectiveSettings["main"], "efforts">): ModelConfig | undefined {
 	const { baseUrl, id, apiKey, effort } = model;
 	return baseUrl && id && apiKey
 		? { baseUrl, id, apiKey, contextWindow: model.contextWindow, maxTokens: model.maxTokens, ...(effort ? { effort } : {}) }
@@ -113,7 +130,7 @@ export function settingsView(settings: EffectiveSettings, telegram: TelegramStat
 	const { main, background } = settings;
 	return {
 		models: {
-			main: { baseUrl: main.baseUrl, id: main.id, apiKeySet: main.apiKey !== null, contextWindow: main.contextWindow, maxTokens: main.maxTokens, effort: main.effort },
+			main: { baseUrl: main.baseUrl, id: main.id, apiKeySet: main.apiKey !== null, contextWindow: main.contextWindow, maxTokens: main.maxTokens, effort: main.effort, efforts: main.efforts && [...main.efforts] },
 			background: background
 				? {
 						baseUrl: background.baseUrl ?? "",
@@ -122,10 +139,11 @@ export function settingsView(settings: EffectiveSettings, telegram: TelegramStat
 						contextWindow: background.contextWindow,
 						maxTokens: background.maxTokens,
 						effort: background.effort,
+						efforts: background.efforts && [...background.efforts],
 					}
 				: null,
 			ready: mainModel(settings) !== undefined,
-			efforts: [...EFFORTS],
+			fallbackEfforts: [...FALLBACK_EFFORTS],
 		},
 		search: { model: settings.searchModel, available: [...searchModels] },
 		telegram: {
@@ -212,12 +230,19 @@ function count(value: unknown, field: string, min: number): number {
 
 function effort(value: unknown, field: string): Effort | null {
 	if (value === null || isEffort(value)) return value;
-	throw new PatchError(field, `${field} must be one of ${EFFORTS.join(", ")}, or null for the endpoint's default`);
+	throw new PatchError(field, `${field} must be one word of letters, digits, hyphens or underscores (at most 32), or null for the endpoint's default`);
+}
+
+function efforts(value: unknown, field: string): Effort[] | null {
+	if (value === null) return null;
+	const list = effortList(value);
+	if (!list || (value as unknown[]).length > MAX_EFFORTS) throw new PatchError(field, `${field} must be a list of at most ${MAX_EFFORTS} efforts (as the endpoint names them), or null when not known`);
+	return list;
 }
 
 function modelPatch(raw: unknown, path: string, base: StoredModel): StoredModel {
 	if (!isObject(raw)) throw new PatchError(path, `${path} must be an object`);
-	onlyKeys(raw, ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens", "effort"], path);
+	onlyKeys(raw, ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens", "effort", "efforts"], path);
 	const next: StoredModel = { ...base };
 	if ("baseUrl" in raw) next.baseUrl = baseUrl(raw.baseUrl, `${path}.baseUrl`);
 	if ("id" in raw) next.id = modelId(raw.id, `${path}.id`);
@@ -225,6 +250,9 @@ function modelPatch(raw: unknown, path: string, base: StoredModel): StoredModel 
 	if ("contextWindow" in raw) next.contextWindow = count(raw.contextWindow, `${path}.contextWindow`, 1024);
 	if ("maxTokens" in raw) next.maxTokens = count(raw.maxTokens, `${path}.maxTokens`, 16);
 	if ("effort" in raw) next.effort = effort(raw.effort, `${path}.effort`);
+	if ("efforts" in raw) next.efforts = efforts(raw.efforts, `${path}.efforts`);
+	// What the endpoint said about one model says nothing about another.
+	else if ("id" in raw && next.id !== base.id) delete next.efforts;
 	return next;
 }
 

@@ -90,5 +90,50 @@ await probe("3. reasoning: true, thinkingLevelMap {xhigh: 'xhigh', max: 'max'}",
 	session.dispose();
 }
 
+// Any string a gateway invents, through thinkingLevelMap: the session runs at one Pi level
+// ("high") whose map entry is the string to send.
+{
+	const register = (runtime: ModelRuntime, provider: string, id: string, effort: string) =>
+		runtime.registerProvider(provider, {
+			baseUrl: `${llm.url}/v1`,
+			apiKey: "key",
+			api: "openai-completions",
+			models: [{ type: "chat", id, name: id, reasoning: true, thinkingLevelMap: { high: effort }, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000, maxTokens: 100 }],
+		});
+	for (const effort of ["ultra", "persistent", "none"]) {
+		const handle = await runtimeWith("p", { reasoning: true, thinkingLevelMap: { high: effort } });
+		const session = await createSession({ model: { ...handle, thinkingLevel: "high" }, piAgentDir, sessionsDir }, { cwd: join(dir, "cwd"), systemPrompt: "SYS", tools: [], contextFiles: false, persist: false });
+		await session.prompt("new", { expandPromptTemplates: false });
+		console.log(`7. new session, map {high: "${effort}"}, level ${session.thinkingLevel}: wire: ${wire()}; available=${JSON.stringify(session.getAvailableThinkingLevels())}`);
+		session.dispose();
+	}
+	// Live change on one session: the same model under a new provider name with another map, then setModel.
+	const handle = await runtimeWith("p", { reasoning: false });
+	const session = await createSession({ model: handle, piAgentDir, sessionsDir }, { cwd: join(dir, "cwd"), systemPrompt: "SYS", tools: [], contextFiles: false, persist: false });
+	let n = 0;
+	for (const [id, effort] of [["m", "ultra"], ["m", "persistent"], ["m", "none"], ["other", "ultra"], ["other2", "none"]] as const) {
+		const provider = `live-${++n}`;
+		register(session.modelRuntime, provider, id, effort);
+		await session.setModel(session.modelRuntime.getModel(provider, id)!);
+		const before = session.thinkingLevel;
+		session.setThinkingLevel("high");
+		await session.prompt(`live ${effort}`, { expandPromptTemplates: false });
+		console.log(`8. live ${id === "m" ? "effort change" : "model switch"} to ${id} with {high: "${effort}"}: level after setModel=${before}, then ${session.thinkingLevel}; model=${llm.requests.at(-1)?.body.model} wire: ${wire()}`);
+	}
+	// Back to no effort: reasoning false, level off.
+	register(session.modelRuntime, "live-off", "m", "unused");
+	session.modelRuntime.registerProvider("live-plain", {
+		baseUrl: `${llm.url}/v1`,
+		apiKey: "key",
+		api: "openai-completions",
+		models: [{ type: "chat", id: "m", name: "m", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000, maxTokens: 100 }],
+	});
+	await session.setModel(session.modelRuntime.getModel("live-plain", "m")!);
+	session.setThinkingLevel("off");
+	await session.prompt("plain", { expandPromptTemplates: false });
+	console.log(`9. back to a model without reasoning, level ${session.thinkingLevel}: wire: ${wire()}`);
+	session.dispose();
+}
+
 await llm.stop();
 rmSync(dir, { recursive: true, force: true });

@@ -951,33 +951,17 @@ app.effortDefault:
   en: "Default"
   zh: "默认"
 
-app.effortMinimal:
-  en: "Minimal"
-  zh: "最低"
+app.noThinkingLevels:
+  en: "The endpoint says this model has no thinking levels."
+  zh: "接口说这个模型没有思考强度可选。"
 
-app.effortLow:
-  en: "Low"
-  zh: "低"
-
-app.effortMedium:
-  en: "Medium"
-  zh: "中"
-
-app.effortHigh:
-  en: "High"
-  zh: "高"
-
-app.effortXhigh:
-  en: "Extra high"
-  zh: "很高"
-
-app.effortMax:
-  en: "Max"
-  zh: "最高"
+app.filledFromEndpoint:
+  en: "Filled in from the endpoint."
+  zh: "已按接口给的值填入。"
 
 app.errEffort:
-  en: "Choose one of the listed efforts."
-  zh: "要从列出的思考强度里选一个。"
+  en: "An effort is one word of letters, digits, hyphens or underscores."
+  zh: "思考强度要是一个词，只能有字母、数字、连字符和下划线。"
 
 app.searchGroup:
   en: "History search"

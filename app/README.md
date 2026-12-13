@@ -62,6 +62,8 @@ the fake model of `test/support/fake-llm.ts` scripted so the app has something t
 | something with 浏览器 (with `--browser`) | the background session opens a local login page in the real browser, then asks "要现在登录 X 吗？", so the browser stays in its hands until you answer |
 | 整理上下文 (or `POST /session/new`) | the handoff writer answers with a title and two points with pointers, which the memory page shows and searches |
 
+获取模型 lists three models with what a real gateway says about them: `fake-chat` (low, medium, high, ultra),
+`fake-chat-2` (none, low, high) and `fake-small` (no thinking levels), with their context windows and output limits.
 Two triggers and two notes are seeded at start; one trigger has a title and the other does not, so both ways of
 naming a trigger show. With `--browser` it uses the Camoufox and voxl builds named by
 `DEV_CAMOUFOX` and `DEV_VOXL`, which it needs (there are no defaults), on X display 97. With `--app` the daemon
@@ -72,7 +74,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 87 headless tests
+nsh test .                                          # 90 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -91,8 +93,10 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   under their own field in the app's words, a number refused before sending, 测试连接 passing, failing and refused by
   field, the background model on the main one or its own with a required name, 获取模型 with the typed endpoint and key
   turning the name into a searchable choice with the current name kept, a failed fetch keeping the text field, 手动填写
-  and back, 思考强度 tested, saved and cleared, a daemon from before model lists and efforts and one whose list answers
-  404, the search model and the case with no models listed), 渠道 (the bot's state, a refused token, binding a chat from the waiting list, unbinding, a new token sent once,
+  and back, 思考强度 tested, saved and cleared, the efforts following the chosen model in the endpoint's order and in
+  English, one it lacks falling back to 默认, a model without thinking levels disabling the choice, limits filled from
+  the endpoint unless typed, a typed name getting the fallback list, efforts the daemon kept offered without a fetch,
+  a daemon from before model lists and efforts and one whose list answers 404, the search model and the case with no models listed), 渠道 (the bot's state, a refused token, binding a chat from the waiting list, unbinding, a new token sent once,
   removing it after a question), 通知 (quiet hours on, off, and a wrong time), a change made elsewhere shown at once on
   the event, the not-ready conversation and its jump to 设置 > 模型 (wide and on a phone), a daemon without settings
   (404), the repository link, and 模型, 渠道 and 通知 in English. `tests/gallery.test.tsx`: the gallery's settings pieces.
@@ -140,10 +144,15 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
     获取模型, under the model name, lists the endpoint's models with the endpoint and key in the form (so it works before
     saving); the name then becomes a choice from that list, searchable, with the current name kept chosen when the list
     has it, and 手动填写 / 从列表选择 switch between the choice and typing (for endpoints that list nothing or route by
-    names they do not list). A failed fetch says why under the button and leaves the text field. 思考强度 is 默认 (nothing
-    sent; for the background model, the main model's) or one of the efforts the daemon lists in `models.efforts`;
-    测试连接 sends the chosen effort, so a model that refuses it says so there. A daemon from before these (no
-    `models.efforts`) shows neither the button nor the effort, and one whose list answers 404 loses the button. The
+    names they do not list). A failed fetch says why under the button and leaves the text field. Choosing a listed model
+    fills 上下文窗口 and 输出上限 from the endpoint when it gave them, with a muted 已按接口给的值填入, unless they were
+    typed by hand since. 思考强度 is 默认 (nothing sent; for the background model, the main model's) or one of the model's
+    own efforts, in the endpoint's order and under its names (low, xhigh, ultra, ...; only 默认 is translated). The
+    daemon keeps them with the model (`efforts`), so they survive a reload. A model the endpoint says has no thinking
+    levels has the choice disabled with a line saying so, and saves no effort; a model nothing is known about (or a name
+    typed by hand) gets the daemon's `models.fallbackEfforts`. An effort the newly chosen model lacks falls back to
+    默认. 测试连接 sends the chosen effort, so a model that refuses it says so there. A daemon from before these (no
+    `models.fallbackEfforts`) shows neither the button nor the effort, and one whose list answers 404 loses the button. The
     key is typed masked and never shown or kept: an empty field keeps the saved one, and after a save the field is
     empty again. An emptied 地址 or 模型名 clears it (no fallback to the environment). The background model runs on the
     main one (跟主模型一样) or has its own (单独设置), which needs a model name; an empty endpoint or key there is the

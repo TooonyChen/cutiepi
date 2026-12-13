@@ -597,24 +597,11 @@ export const s = {
   get effortDefault() {
     return t("app.effortDefault");
   },
-  /** An effort's name in the app's language; one the app does not know keeps the daemon's name. */
-  effortName: (effort: string): string => {
-    switch (effort) {
-      case "minimal":
-        return t("app.effortMinimal");
-      case "low":
-        return t("app.effortLow");
-      case "medium":
-        return t("app.effortMedium");
-      case "high":
-        return t("app.effortHigh");
-      case "xhigh":
-        return t("app.effortXhigh");
-      case "max":
-        return t("app.effortMax");
-      default:
-        return effort;
-    }
+  get noThinkingLevels() {
+    return t("app.noThinkingLevels");
+  },
+  get filledFromEndpoint() {
+    return t("app.filledFromEndpoint");
   },
   get searchGroup() {
     return t("app.searchGroup");

@@ -5,7 +5,7 @@
 
 import type { HttpFetch } from "../../data/api";
 import type { OpenSocket, SocketHandlers } from "../../data/store";
-import type { BrowserState, ConversationSummary, Message, ModelView, SettingsView, TaskDetail, TriggerView } from "../../data/types";
+import type { BrowserState, ConversationSummary, ListedModel, Message, ModelView, SettingsView, TaskDetail, TriggerView } from "../../data/types";
 
 export function iso(daysAgo: number, hour = 10, minute = 0, second = 0): string {
   const d = new Date();
@@ -89,13 +89,15 @@ export function createFakeDaemon() {
    */
   const state: { refuseNewSession?: string; noSettings?: boolean; noModelList?: boolean; listGone?: boolean } = {};
   /** What POST /settings/models/list answers for an endpoint; `failing` endpoints answer an error. */
-  const endpointModels = [
-    { id: "example-large" },
-    { id: "example-small" },
-    { id: "example-reasoner", name: "Example Reasoner" },
+  const endpointModels: ListedModel[] = [
+    { id: "example-large", efforts: ["low", "medium", "high"], contextWindow: 200000, maxTokens: 32000 },
+    { id: "example-small", efforts: [], contextWindow: 64000, maxTokens: 4096 },
+    { id: "example-reasoner", name: "Example Reasoner", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], contextWindow: 1000000, maxTokens: 128000 },
+    { id: "example-vision", efforts: ["none", "low", "high"] },
     ...Array.from({ length: 40 }, (_, i) => ({ id: `example-extra-${String(i + 1).padStart(2, "0")}` })),
   ];
-  const efforts = ["minimal", "low", "medium", "high", "xhigh", "max"];
+  const fallbackEfforts = ["minimal", "low", "medium", "high", "xhigh", "max"];
+  const isEffort = (v: unknown) => typeof v === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(v);
   // The daemon's settings, as docs/api.md describes them. The keys are kept here only, as the
   // daemon keeps them: GET says whether one is set. Made-up values, never a real key.
   const secrets: { main: string | null; background: string | null; telegram: string | null } = {
@@ -105,10 +107,10 @@ export function createFakeDaemon() {
   };
   const settings: SettingsView = {
     models: {
-      main: { baseUrl: "https://llm.example.test/v1", id: "example-large", apiKeySet: true, contextWindow: 128000, maxTokens: 8192, effort: null },
+      main: { baseUrl: "https://llm.example.test/v1", id: "example-large", apiKeySet: true, contextWindow: 128000, maxTokens: 8192, effort: null, efforts: null },
       background: null,
       ready: true,
-      efforts: [...efforts],
+      fallbackEfforts: [...fallbackEfforts],
     },
     search: { model: "local/multilingual-e5-small", available: ["local/all-minilm-l6-v2", "local/multilingual-e5-small"] },
     telegram: {
@@ -146,7 +148,7 @@ export function createFakeDaemon() {
   /** The daemon's checks of one model's fields (src/settings.ts), on a copy. */
   const checkModel = (raw: unknown, path: string): Refusal | null => {
     if (!isObject(raw)) return { error: `${path} must be an object`, field: path };
-    const bad = only(raw, state.noModelList ? ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens"] : ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens", "effort"], path);
+    const bad = only(raw, state.noModelList ? ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens"] : ["baseUrl", "id", "apiKey", "contextWindow", "maxTokens", "effort", "efforts"], path);
     if (bad) return bad;
     const at = (f: string) => (path ? `${path}.${f}` : f);
     if ("baseUrl" in raw && raw.baseUrl !== null) {
@@ -157,7 +159,8 @@ export function createFakeDaemon() {
     if ("apiKey" in raw && raw.apiKey !== null && (typeof raw.apiKey !== "string" || /\s/.test(raw.apiKey) || !raw.apiKey)) return { error: `${at("apiKey")} must be a non-empty text without spaces`, field: at("apiKey") };
     if ("contextWindow" in raw && (typeof raw.contextWindow !== "number" || raw.contextWindow < 1024)) return { error: `${at("contextWindow")} must be a whole number of at least 1024`, field: at("contextWindow") };
     if ("maxTokens" in raw && (typeof raw.maxTokens !== "number" || raw.maxTokens < 16)) return { error: `${at("maxTokens")} must be a whole number of at least 16`, field: at("maxTokens") };
-    if ("effort" in raw && raw.effort !== null && !efforts.includes(String(raw.effort))) return { error: `${at("effort")} must be one of ${efforts.join(", ")}, or null`, field: at("effort") };
+    if ("effort" in raw && raw.effort !== null && !isEffort(raw.effort)) return { error: `${at("effort")} must be one word, or null`, field: at("effort") };
+    if ("efforts" in raw && raw.efforts !== null && !(Array.isArray(raw.efforts) && raw.efforts.every(isEffort))) return { error: `${at("efforts")} must be a list of efforts, or null`, field: at("efforts") };
     return null;
   };
   const applyModel = (target: ModelView, raw: Record<string, unknown>, which: "main" | "background") => {
@@ -167,6 +170,10 @@ export function createFakeDaemon() {
     if ("contextWindow" in raw) target.contextWindow = raw.contextWindow as number;
     if ("maxTokens" in raw) target.maxTokens = raw.maxTokens as number;
     if ("effort" in raw) target.effort = raw.effort as string | null;
+    if ("efforts" in raw) target.efforts = raw.efforts as string[] | null;
+    else if ("id" in raw) target.efforts = null;
+    // A model without thinking levels is never given an effort.
+    if (target.efforts?.length === 0) target.effort = null;
   };
   /** PATCH /settings: all or nothing, the first wrong field named. */
   const patchSettings = (body: unknown): Refusal | null => {
@@ -212,7 +219,7 @@ export function createFakeDaemon() {
         secrets.background = null;
       } else if (isObject(models.background)) {
         const main = settings.models.main;
-        const own = settings.models.background ?? { baseUrl: null, id: null, apiKeySet: false, contextWindow: main.contextWindow, maxTokens: main.maxTokens, effort: null };
+        const own = settings.models.background ?? { baseUrl: null, id: null, apiKeySet: false, contextWindow: main.contextWindow, maxTokens: main.maxTokens, effort: null, efforts: null };
         applyModel(own, models.background, "background");
         settings.models.background = {
           ...own,
@@ -268,10 +275,10 @@ export function createFakeDaemon() {
   /** The view as a daemon from before efforts shows it. */
   const withoutEfforts = (view: SettingsView): SettingsView => {
     const strip = (model: ModelView): ModelView => {
-      const { effort: _e, ...rest } = model;
+      const { effort: _e, efforts: _l, ...rest } = model;
       return rest;
     };
-    const { efforts: _e, ...models } = view.models;
+    const { efforts: _e, fallbackEfforts: _f, ...models } = view.models;
     return { ...view, models: { ...models, main: strip(models.main), background: models.background ? strip(models.background) : null } };
   };
 

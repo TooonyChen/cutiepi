@@ -121,7 +121,7 @@ test("the store writes atomically with mode 0600, reads back what it wrote, and 
 test("a saved value wins over the environment, null clears it, and absent falls back", () => {
 	const env = loadConfig({ OPENAI_BASE_URL: "http://env.test/v1", OPENAI_API_KEY: "env-key-123", CUTIEPI_MODEL: "env-model", CUTIEPI_BACKGROUND_MODEL: "env-small", TELEGRAM_BOT_TOKEN: BOT_TOKEN, CUTIEPI_TELEGRAM_CHAT_ID: "42", CUTIEPI_QUIET_HOURS: "22:00-07:00" });
 	const plain = resolveSettings(env, {});
-	expect(plain.main).toEqual({ baseUrl: "http://env.test/v1", id: "env-model", apiKey: "env-key-123", contextWindow: 128_000, maxTokens: 8192, effort: null });
+	expect(plain.main).toEqual({ baseUrl: "http://env.test/v1", id: "env-model", apiKey: "env-key-123", contextWindow: 128_000, maxTokens: 8192, effort: null, efforts: null });
 	expect(plain.background).toMatchObject({ id: "env-small", baseUrl: "http://env.test/v1", apiKey: "env-key-123" });
 	expect(plain.telegram).toEqual({ token: BOT_TOKEN, chatId: 42 });
 	expect(plain.quietHours).toBe("22:00-07:00");
@@ -132,7 +132,7 @@ test("a saved value wins over the environment, null clears it, and absent falls 
 		quietHours: "off",
 		search: { model: "local/bekko-256-int8" },
 	});
-	expect(saved.main).toEqual({ baseUrl: "http://env.test/v1", id: "saved-model", apiKey: null, contextWindow: 128_000, maxTokens: 8192, effort: null });
+	expect(saved.main).toEqual({ baseUrl: "http://env.test/v1", id: "saved-model", apiKey: null, contextWindow: 128_000, maxTokens: 8192, effort: null, efforts: null });
 	expect(saved.background).toBeNull();
 	expect(saved.telegram).toEqual({ token: BOT_TOKEN, chatId: null });
 	expect(saved.quietHours).toBe("off");
@@ -178,10 +178,10 @@ test("GET shows the settings in effect and no secret; PATCH saves, and secrets n
 	const saved = await patch({ models: { main: { apiKey: MAIN_KEY, maxTokens: 2048 }, background: { id: "fake-small", apiKey: OTHER_KEY } }, quietHours: "23:30-07:00" });
 	expect(saved.status).toBe(200);
 	expect(saved.body.models).toEqual({
-		main: { baseUrl: `${llm.url}/v1`, id: "fake-chat", apiKeySet: true, contextWindow: 128_000, maxTokens: 2048, effort: null },
-		background: { baseUrl: `${llm.url}/v1`, id: "fake-small", apiKeySet: true, contextWindow: 128_000, maxTokens: 2048, effort: null },
+		main: { baseUrl: `${llm.url}/v1`, id: "fake-chat", apiKeySet: true, contextWindow: 128_000, maxTokens: 2048, effort: null, efforts: null },
+		background: { baseUrl: `${llm.url}/v1`, id: "fake-small", apiKeySet: true, contextWindow: 128_000, maxTokens: 2048, effort: null, efforts: null },
 		ready: true,
-		efforts: ["minimal", "low", "medium", "high", "xhigh", "max"],
+		fallbackEfforts: ["minimal", "low", "medium", "high", "xhigh", "max"],
 	});
 	expect(saved.body.quietHours).toBe("23:30-07:00");
 	const file = dataPaths(dataDir).settingsFile;

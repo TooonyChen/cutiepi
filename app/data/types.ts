@@ -128,6 +128,8 @@ export interface ModelView {
   maxTokens: number;
   /** The thinking effort asked of the model; null asks for none. Absent from a daemon that has no efforts. */
   effort?: string | null;
+  /** The efforts the endpoint said this model has, in its order; [] when it has none; null when not known. */
+  efforts?: string[] | null;
 }
 
 export type TelegramState = "off" | "starting" | "running" | "error";
@@ -146,7 +148,9 @@ export interface SettingsView {
     background: ModelView | null;
     /** false while no usable main model is configured (endpoint, name and key). */
     ready: boolean;
-    /** The thinking efforts a model may be given. Absent from a daemon too old to have them. */
+    /** The efforts offered for a model whose own are not known. Absent from a daemon too old to have them. */
+    fallbackEfforts?: string[];
+    /** A daemon between the two (one effort list for every model): its list, used as the fallback. */
     efforts?: string[];
   };
   /** `available` is empty when the daemon could not ask zg. */
@@ -170,8 +174,10 @@ export interface ModelPatch {
   apiKey?: string | null;
   contextWindow?: number;
   maxTokens?: number;
-  /** One of `models.efforts`; null asks for none. */
+  /** The effort to send; null asks for none. */
   effort?: string | null;
+  /** What the endpoint said about the model's efforts; null: not known. */
+  efforts?: string[] | null;
 }
 
 export interface SettingsPatch {
@@ -188,6 +194,10 @@ export type ModelTestResult = { ok: true; ms: number } | { ok: false; error: str
 export interface ListedModel {
   id: string;
   name?: string;
+  /** Its efforts in the endpoint's order; [] when it does not reason; absent when the endpoint said nothing. */
+  efforts?: string[];
+  contextWindow?: number;
+  maxTokens?: number;
 }
 
 /** What POST /api/v1/settings/models/list answers. */

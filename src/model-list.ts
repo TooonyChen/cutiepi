@@ -3,6 +3,7 @@
 // endpoint, not through a session. The key never appears in what comes back. No Pi
 // imports here.
 
+import { type Effort, effortList, isEffort } from "./effort.ts";
 import { describeFailure, scrubKey } from "./model-check.ts";
 
 export interface ModelListTarget {
@@ -10,9 +11,14 @@ export interface ModelListTarget {
 	apiKey: string;
 }
 
+/** One model, with what the endpoint said about it. A field the endpoint did not give is absent. */
 export interface ListedModel {
 	id: string;
 	name?: string;
+	/** Its thinking efforts in the endpoint's order; [] when the endpoint says it does not reason. */
+	efforts?: Effort[];
+	contextWindow?: number;
+	maxTokens?: number;
 }
 
 export type ModelListResult = { ok: true; models: ListedModel[] } | { ok: false; error: string };
@@ -36,6 +42,28 @@ function entriesOf(body: unknown): unknown[] | undefined {
 	return undefined;
 }
 
+/**
+ * The efforts an entry lists: `reasoning_levels` (names), else `supported_reasoning_levels`
+ * (`{effort}` objects or names); `[]` when `reasoning` is false. Undefined when it says nothing.
+ * Names that cannot be an effort are left out.
+ */
+function effortsOf(entry: Record<string, unknown>): Effort[] | undefined {
+	if (entry.reasoning === false) return [];
+	const names = (list: unknown): Effort[] | undefined => {
+		if (!Array.isArray(list)) return undefined;
+		const raw = list.map((item) => (isObject(item) ? item.effort : item)).filter(isEffort);
+		return effortList(raw);
+	};
+	const listed = names(entry.reasoning_levels) ?? names(entry.supported_reasoning_levels);
+	// An empty list from a model that does not say it lacks reasoning tells nothing.
+	return listed && listed.length > 0 ? listed : undefined;
+}
+
+/** The first of the values that is a whole number in [min, 100,000,000], as the settings take them. */
+function countOf(min: number, ...values: unknown[]): number | undefined {
+	return values.find((value): value is number => typeof value === "number" && Number.isInteger(value) && value >= min && value <= 100_000_000);
+}
+
 /** One entry: an object with an `id` (or `name`, as some list it), or a bare string. */
 function modelOf(entry: unknown): ListedModel | undefined {
 	const clean = (value: unknown, max: number) => (typeof value === "string" && value.trim() !== "" && value.length <= max ? value.trim() : undefined);
@@ -48,7 +76,16 @@ function modelOf(entry: unknown): ListedModel | undefined {
 	// A name with a space cannot be saved as a model name (settings.ts), so it is not offered.
 	if (!id || /\s/.test(id)) return undefined;
 	const name = clean(entry.display_name, MAX_NAME_CHARS) ?? clean(entry.name, MAX_NAME_CHARS);
-	return name && name !== id ? { id, name } : { id };
+	const efforts = effortsOf(entry);
+	const contextWindow = countOf(1024, entry.context_window, entry.context_length, entry.max_input_tokens);
+	const maxTokens = countOf(16, entry.max_output_tokens);
+	return {
+		id,
+		...(name && name !== id ? { name } : {}),
+		...(efforts ? { efforts } : {}),
+		...(contextWindow !== undefined ? { contextWindow } : {}),
+		...(maxTokens !== undefined ? { maxTokens } : {}),
+	};
 }
 
 /** The models in a response body, sorted by id, without duplicates, at most MAX_LISTED_MODELS. */

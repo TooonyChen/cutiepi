@@ -4,7 +4,7 @@
 // No Pi imports here.
 
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { type Effort, isEffort } from "./effort.ts";
+import { type Effort, effortList, isEffort } from "./effort.ts";
 
 /**
  * One model as saved. A field that is absent comes from the environment. `null` was
@@ -18,6 +18,8 @@ export interface StoredModel {
 	maxTokens?: number;
 	/** The thinking effort. `null` or absent: none is asked for (the background model takes the main model's). */
 	effort?: Effort | null;
+	/** The efforts the endpoint said this model has, in its order; `[]`: no thinking. `null` or absent: not known. */
+	efforts?: Effort[] | null;
 }
 
 export interface StoredSettings {
@@ -45,6 +47,8 @@ function cleanModel(raw: unknown): StoredModel | undefined {
 	if (isCount(raw.contextWindow)) model.contextWindow = raw.contextWindow;
 	if (isCount(raw.maxTokens)) model.maxTokens = raw.maxTokens;
 	if (raw.effort === null || isEffort(raw.effort)) model.effort = raw.effort;
+	const efforts = raw.efforts === null ? null : effortList(raw.efforts);
+	if (efforts !== undefined) model.efforts = efforts;
 	return model;
 }
 

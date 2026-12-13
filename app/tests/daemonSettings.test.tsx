@@ -110,7 +110,7 @@ test("模型: 获取模型 lists the endpoint's models with what is typed, and t
   await app.press("id:model-main-fetch");
   await app.waitUntil(() => calls(app).includes('POST /settings/models/list {"which":"main","baseUrl":"https://other.example.test/v1","apiKey":"<typed>"}'));
   await app.waitFor("id:model-main-id-choice");
-  await app.waitFor("text:找到 43 个模型。");
+  await app.waitFor("text:找到 44 个模型。");
   expect(app.shows("id:model-main-id")).toBe(false);
   // The current name is in the list, so it stays chosen.
   expect(app.texts()).toContain("example-large");
@@ -123,7 +123,11 @@ test("模型: 获取模型 lists the endpoint's models with what is typed, and t
   expect(app.shows("text:example-extra-01")).toBe(false);
   await app.press("text:example-reasoner");
   await app.press("id:model-main-save");
-  await app.waitUntil(() => calls(app).includes('{"models":{"main":{"baseUrl":"https://other.example.test/v1","id":"example-reasoner","apiKey":"<typed>"}}}'));
+  await app.waitUntil(() =>
+    calls(app).includes(
+      '{"models":{"main":{"efforts":["low","medium","high","xhigh","max","ultra"],"baseUrl":"https://other.example.test/v1","id":"example-reasoner","apiKey":"<typed>","contextWindow":1000000,"maxTokens":128000}}}',
+    ),
+  );
   await app.waitFor("text:已保存");
   expect(tree(app)).not.toContain("made-up-key-0003");
 });
@@ -161,27 +165,29 @@ test("模型: a failed fetch says why by the button and keeps the text field; ty
   await app.waitFor("text:选择模型");
 });
 
-test("模型: 思考强度 offers 默认 and the daemon's efforts; the choice is tested, saved and cleared", async () => {
+const effortChoices = async (app: Awaited<ReturnType<typeof open>>, which = "main") => {
+  await app.press(`id:model-${which}-effort`);
+  await app.waitFor("text:默认", { timeout: 2000 });
+  await app.wait(200);
+  return app.texts();
+};
+
+test("模型: 思考强度 offers 默认 and the fallback list for a model nothing is known about; tested, saved and cleared", async () => {
   const app = await open("./fixtures/AppModels.fixture.tsx", wide);
   await app.waitFor("id:model-main-effort");
   expect(app.texts()).toContain("思考强度");
   expect(app.texts()).toContain("默认");
-  await app.press("id:model-main-effort");
-  await app.waitFor("text:很高");
-  expect(app.texts()).toContain("最低");
-  expect(app.texts()).toContain("最高");
-  await app.press("text:高");
-  await app.waitUntil(() => !app.shows("text:很高"));
+  const offered = await effortChoices(app);
+  for (const effort of ["minimal", "low", "medium", "high", "xhigh", "max"]) expect(offered).toContain(effort);
+  await app.press("text:high");
+  await app.waitUntil(() => !app.shows("text:xhigh"));
   await app.press("id:model-main-test");
   await app.waitUntil(() => calls(app).includes('POST /settings/models/test {"which":"main","baseUrl":"https://llm.example.test/v1","id":"example-large","effort":"high"}'));
   await app.press("id:model-main-save");
   await app.waitUntil(() => calls(app).includes('{"models":{"main":{"effort":"high"}}}'));
   await app.waitFor("text:已保存");
-  // The saved effort is what the window shows from now on.
-  expect(app.texts()).toContain("高");
   // 默认 clears it.
-  await app.press("id:model-main-effort");
-  await app.waitFor("text:最低");
+  await effortChoices(app);
   await app.press("text:默认");
   await app.press("id:model-main-save");
   await app.waitUntil(() => calls(app).includes('{"models":{"main":{"effort":null}}}'));
@@ -189,6 +195,94 @@ test("模型: 思考强度 offers 默认 and the daemon's efforts; the choice is
   await app.press("单独设置");
   await app.waitFor("id:model-background-effort");
   await app.waitFor("id:model-background-fetch");
+});
+
+test("模型: the efforts are the chosen model's own, in the endpoint's order, in English; one it lacks falls back to 默认", async () => {
+  const app = await open("./fixtures/AppModels.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-id") === "example-large");
+  await app.press("id:model-main-fetch");
+  await app.waitFor("id:model-main-id-choice");
+  await app.press("id:model-main-id-choice");
+  await app.press("text:example-reasoner");
+  let offered = await effortChoices(app);
+  expect(offered.slice(offered.lastIndexOf("默认"), offered.lastIndexOf("默认") + 7)).toEqual(["默认", "low", "medium", "high", "xhigh", "max", "ultra"]);
+  expect(offered).not.toContain("minimal");
+  await app.press("text:ultra");
+  await app.waitUntil(() => app.texts().includes("ultra") && !app.shows("text:xhigh"));
+  // example-large has no ultra: back to 默认.
+  await app.press("id:model-main-id-choice");
+  await app.press("text:example-large");
+  await app.waitUntil(() => !app.texts().includes("ultra"));
+  offered = await effortChoices(app);
+  expect(offered).not.toContain("ultra");
+  expect(offered).not.toContain("xhigh");
+  await app.press("text:medium");
+  await app.press("id:model-main-save");
+  await app.waitUntil(() => calls(app).includes('{"models":{"main":{"effort":"medium","efforts":["low","medium","high"],"contextWindow":200000,"maxTokens":32000}}}'));
+  // A level the previous list did not have comes first when the endpoint lists it first.
+  await app.press("id:model-main-id-choice");
+  await app.press("text:example-vision");
+  offered = await effortChoices(app);
+  expect(offered.slice(offered.lastIndexOf("默认"), offered.lastIndexOf("默认") + 4)).toEqual(["默认", "none", "low", "high"]);
+});
+
+test("模型: a model without thinking levels disables the choice and saves no effort; limits come from the endpoint unless typed", async () => {
+  const app = await open("./fixtures/AppModels.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-id") === "example-large");
+  await app.press("id:model-main-fetch");
+  await app.waitFor("id:model-main-id-choice");
+  await app.press("id:model-main-id-choice");
+  await app.press("text:example-reasoner");
+  await app.waitUntil(() => app.value("id:model-main-contextWindow") === "1000000");
+  expect(app.value("id:model-main-maxTokens")).toBe("128000");
+  expect(app.shows("id:model-main-contextWindow-filled")).toBe(true);
+  expect(app.texts()).toContain("已按接口给的值填入。");
+  await effortChoices(app);
+  await app.press("text:ultra");
+  // A limit typed by hand is kept when another model is chosen; the other one follows the model.
+  await app.clear("id:model-main-contextWindow");
+  await app.type("id:model-main-contextWindow", "500000");
+  await app.waitUntil(() => !app.shows("id:model-main-contextWindow-filled"));
+  await app.press("id:model-main-id-choice");
+  await app.press("text:example-small");
+  await app.waitUntil(() => app.value("id:model-main-maxTokens") === "4096");
+  expect(app.value("id:model-main-contextWindow")).toBe("500000");
+  await app.waitFor("id:model-main-no-efforts");
+  expect(app.texts()).toContain("接口说这个模型没有思考强度可选。");
+  await app.press("id:model-main-save");
+  await app.waitUntil(() => calls(app).includes('{"models":{"main":{"efforts":[],"id":"example-small","contextWindow":500000,"maxTokens":4096}}}'));
+  await app.waitFor("text:已保存");
+});
+
+test("模型: a name typed by hand gets the fallback list; efforts the daemon kept are offered without fetching", async () => {
+  const app = await open("./fixtures/AppModels.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-id") === "example-large");
+  await app.press("id:model-main-fetch");
+  await app.waitFor("id:model-main-id-choice");
+  await app.press("id:model-main-id-choice");
+  await app.press("text:example-reasoner");
+  await effortChoices(app);
+  await app.press("text:ultra");
+  await app.press("手动填写");
+  await app.clear("id:model-main-id");
+  await app.type("id:model-main-id", "typed-model");
+  // ultra is not in the fallback list, so the effort is the default again.
+  await app.waitUntil(() => !app.texts().includes("ultra"));
+  const offered = await effortChoices(app);
+  expect(offered).toContain("minimal");
+  expect(offered).not.toContain("ultra");
+  await app.press("text:默认 >> nth=1");
+  await app.press("id:model-main-save");
+  await app.waitUntil(() => calls(app).includes('"id":"typed-model"'));
+  expect(calls(app)).not.toContain('"efforts":["low"');
+
+  const known = await open("./fixtures/AppModelsKnownEfforts.fixture.tsx", wide);
+  await known.waitFor("id:model-main-effort");
+  await known.waitUntil(() => known.texts().includes("ultra"));
+  const kept = await effortChoices(known);
+  expect(kept.slice(kept.lastIndexOf("默认"), kept.lastIndexOf("默认") + 5)).toEqual(["默认", "low", "high", "ultra", "persistent"]);
+  expect(kept).not.toContain("minimal");
+  expect(calls(known)).not.toContain("models/list");
 });
 
 test("模型: a daemon from before model lists and efforts shows neither, and the rest still works", async () => {

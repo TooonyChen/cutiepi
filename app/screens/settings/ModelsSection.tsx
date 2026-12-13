@@ -3,7 +3,8 @@
 // The key is typed masked, never shown and never kept: an empty field keeps the saved one. A
 // refused value is shown under its own field, in the app's language. 获取模型 lists the
 // endpoint's models with what is typed, and the name becomes a choice from that list; 手动填写
-// goes back to typing it. A daemon too old to list models or know efforts shows neither.
+// goes back to typing it. Choosing a listed model takes its efforts and limits from the
+// endpoint. A daemon too old to list models or know efforts shows neither.
 
 import type { JSX } from "nsh";
 import { Text, View, effect, signal, untracked } from "nsh";
@@ -26,8 +27,8 @@ const fieldTitle = (field: ModelField) =>
 const fieldHint = (field: ModelField) =>
   ({ baseUrl: s.modelEndpointHint, id: s.modelNameHint, apiKey: s.apiKeyHint, contextWindow: s.contextWindowHint, maxTokens: s.maxTokensHint })[field];
 
-/** Stands for "no effort" in the effort choice; no effort of the daemon's is called this. */
-const DEFAULT_EFFORT = "default";
+/** Stands for "no effort" in the effort choice. An effort is one word, so none is called this. */
+const DEFAULT_EFFORT = "(default)";
 
 /** The model name: typed, or chosen from the endpoint's models once 获取模型 listed them. */
 function ModelNameRow(props: {
@@ -94,7 +95,8 @@ function ModelNameRow(props: {
             value={(listed() ?? []).some((model) => model.id === id()) ? id() : null}
             placeholder={s.chooseModel}
             onValueChange={(value) => {
-              if (value) props.draft.set("id", value);
+              const model = (listed() ?? []).find((entry) => entry.id === value);
+              if (model) props.draft.choose(model);
             }}
           >
             <SelectTrigger accessibilityLabel={s.fieldOf(props.group, title)} testID={`model-${props.which}-id-choice`} invalid={!!props.draft.errors().id} />
@@ -134,8 +136,13 @@ function ModelNameRow(props: {
   );
 }
 
-/** The thinking effort: the daemon's efforts and 默认 (none asked for). */
-function EffortRow(props: { which: Which; group: string; draft: ModelDraft; efforts: string[]; compact?: boolean }) {
+/**
+ * The thinking effort: 默认 (none asked for) and the model's own efforts in the endpoint's order,
+ * or the fallback list when they are not known. The efforts are shown as the endpoint names
+ * them, in every language. A model without thinking levels has the choice disabled.
+ */
+function EffortRow(props: { which: Which; group: string; draft: ModelDraft; compact?: boolean }) {
+  const none = () => props.draft.efforts()?.length === 0;
   return (
     <SettingsRow
       title={s.effort}
@@ -144,16 +151,33 @@ function EffortRow(props: { which: Which; group: string; draft: ModelDraft; effo
       error={props.draft.errors().effort}
       testID={`settings-row-${props.which}-effort`}
     >
-      <Select value={props.draft.effort() || DEFAULT_EFFORT} onValueChange={(value) => props.draft.setEffort(!value || value === DEFAULT_EFFORT ? "" : value)}>
-        <SelectTrigger accessibilityLabel={s.fieldOf(props.group, s.effort)} testID={`model-${props.which}-effort`} style={fieldStyle(props.compact)} />
-        {/* Items as children, so the trigger shows the chosen effort's name, not its value. */}
-        <SelectContent>
-          <SelectItem value={DEFAULT_EFFORT}>{s.effortDefault}</SelectItem>
-          <Each of={props.efforts} key={(effort: string) => effort}>
-            {(effort) => <SelectItem value={effort()}>{s.effortName(effort())}</SelectItem>}
-          </Each>
-        </SelectContent>
-      </Select>
+      <View class="gap-2" style={fieldStyle(props.compact)}>
+        {/* A new Select for each list of choices: the select keeps its items in the order they were
+            first registered, so items carried over from the previous model's list would keep their place. */}
+        <Each of={[props.draft.choices().join(" ")]} key={(list: string) => list}>
+          {() => (
+            <Select
+              value={props.draft.effort() || DEFAULT_EFFORT}
+              disabled={none()}
+              onValueChange={(value) => props.draft.setEffort(!value || value === DEFAULT_EFFORT ? "" : value)}
+            >
+              <SelectTrigger accessibilityLabel={s.fieldOf(props.group, s.effort)} testID={`model-${props.which}-effort`} />
+              {/* Items as children, so the trigger shows the chosen item's title, not its value. */}
+              <SelectContent>
+                <SelectItem value={DEFAULT_EFFORT}>{s.effortDefault}</SelectItem>
+                <Each of={[...props.draft.choices()]} key={(effort: string) => effort}>
+                  {(effort) => <SelectItem value={effort()}>{effort()}</SelectItem>}
+                </Each>
+              </SelectContent>
+            </Select>
+          )}
+        </Each>
+        <If when={none()}>
+          <Text testID={`model-${props.which}-no-efforts`} class="text-[12.5px] leading-[18px] text-ink-3">
+            {s.noThinkingLevels}
+          </Text>
+        </If>
+      </View>
     </SettingsRow>
   );
 }
@@ -165,8 +189,8 @@ function ModelFields(props: {
   draft: ModelDraft;
   saved: ModelView | null;
   settings: DaemonSettings;
-  /** The daemon's efforts; undefined when it is too old to know them (and to list models). */
-  efforts: string[] | undefined;
+  /** The daemon knows efforts and lists models. */
+  knowsEfforts: boolean;
   /** The background model: an empty endpoint or key is the main model's. */
   inherits?: boolean;
   compact?: boolean;
@@ -201,15 +225,20 @@ function ModelFields(props: {
         {...(field === "contextWindow" || field === "maxTokens" ? { keyboardType: "number-pad" as const } : {})}
         style={fieldStyle(props.compact)}
       />
+      <If when={(field === "contextWindow" || field === "maxTokens") && props.draft.fromEndpoint()[field]}>
+        <Text testID={`model-${props.which}-${field}-filled`} class="pt-1.5 text-[12.5px] leading-[18px] text-ink-3">
+          {s.filledFromEndpoint}
+        </Text>
+      </If>
     </SettingsRow>
   );
   return (
     <View>
       {row("baseUrl")}
       {row("apiKey")}
-      <ModelNameRow which={props.which} group={props.group} draft={props.draft} settings={props.settings} canList={props.efforts !== undefined} compact={props.compact} />
-      <If when={props.efforts}>
-        {(efforts) => <EffortRow which={props.which} group={props.group} draft={props.draft} efforts={efforts()} compact={props.compact} />}
+      <ModelNameRow which={props.which} group={props.group} draft={props.draft} settings={props.settings} canList={props.knowsEfforts} compact={props.compact} />
+      <If when={props.knowsEfforts}>
+        <EffortRow which={props.which} group={props.group} draft={props.draft} compact={props.compact} />
       </If>
       {row("contextWindow")}
       {row("maxTokens")}
@@ -219,7 +248,9 @@ function ModelFields(props: {
 
 /** One model's group: its fields, 测试连接 and 保存. */
 function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () => SettingsView; compact?: boolean }) {
-  const draft = createModelDraft();
+  /** The efforts offered for a model the endpoint said nothing about (a daemon in between named them `efforts`). */
+  const fallback = () => props.view().models.fallbackEfforts ?? props.view().models.efforts;
+  const draft = createModelDraft(() => fallback() ?? []);
   const background = () => props.which === "background";
   const saved = (): ModelView | null => (background() ? props.view().models.background : props.view().models.main);
   /** The background model runs on the main model unless it has its own. */
@@ -228,7 +259,9 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
   const testing = signal(false);
   const outcome = signal<Outcome>(null);
   const group = () => (background() ? s.modelBackground : s.modelMain);
-  const efforts = () => props.view().models.efforts;
+  const knowsEfforts = () => fallback() !== undefined;
+  /** The daemon stores what the endpoint said about each model. */
+  const storesEfforts = () => props.view().models.fallbackEfforts !== undefined;
 
   // Filled from the daemon, and again whenever it changes (here or elsewhere), unless typed in.
   effect(() => {
@@ -255,7 +288,7 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
     if (background() && !own()) {
       change = props.view().models.background === null ? null : { models: { background: null } };
     } else {
-      const built = draft.patch(saved(), efforts() !== undefined);
+      const built = draft.patch(saved(), knowsEfforts(), storesEfforts());
       if (!built.ok) return;
       change = Object.keys(built.patch).length > 0 || (background() && saved() === null)
         ? { models: background() ? { background: built.patch } : { main: built.patch } }
@@ -279,7 +312,7 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
     outcome.set(null);
     draft.clearErrors();
     testing.set(true);
-    const result = await props.settings.testModel({ which: props.which, ...draft.testFields(saved(), efforts() !== undefined) });
+    const result = await props.settings.testModel({ which: props.which, ...draft.testFields(saved(), knowsEfforts()) });
     testing.set(false);
     if (result.ok) {
       outcome.set({ tone: "ok", text: s.testOk(result.ms) });
@@ -323,7 +356,7 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
           draft={draft}
           saved={saved()}
           settings={props.settings}
-          efforts={efforts()}
+          knowsEfforts={knowsEfforts()}
           inherits={background()}
           compact={props.compact}
         />
