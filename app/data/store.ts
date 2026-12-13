@@ -72,6 +72,12 @@ export type FollowupResult = { ok: true } | { ok: false; code?: string; reason: 
  */
 export const CHECK_WAIT_MS = 6 * 60 * 1000;
 
+/**
+ * With a daemon that says when a check runs (`checking`), the turn after 现在检查 is only an
+ * acknowledgement until the daemon's next word on the list, a few seconds at most.
+ */
+export const CHECK_ACK_MS = 5000;
+
 export interface StoreOptions {
   api: Api;
   openSocket: OpenSocket;
@@ -257,7 +263,8 @@ export function createStore(options: StoreOptions) {
       let next: Record<string, string | null> | null = null;
       for (const [id, before] of Object.entries(waiting)) {
         const item = list.find((f) => f.id === id);
-        if (item && item.status === "active" && (item.lastCheckedAt ?? null) === before) continue;
+        // A daemon that reports `checking` is the one to say whether it turns: the app's own turn ends at its next word.
+        if (item && item.checking === undefined && item.status === "active" && (item.lastCheckedAt ?? null) === before) continue;
         next ??= { ...waiting };
         delete next[id];
         stopWaiting(id);
@@ -597,7 +604,10 @@ export function createStore(options: StoreOptions) {
         fail(error);
       }
     },
-    /** Asks the daemon to check one follow-up now. Once it started, the item turns until the daemon records the check. */
+    /**
+     * Asks the daemon to check one follow-up now. Once it started, the item turns: with a daemon that
+     * reports `checking`, until its next followups_changed (which then says), else until it records the check.
+     */
     async checkFollowup(id: string): Promise<FollowupResult> {
       const before = followups().find((f) => f.id === id)?.lastCheckedAt ?? null;
       try {
@@ -612,11 +622,14 @@ export function createStore(options: StoreOptions) {
         checking.set({ ...checking(), [id]: before });
         checkTimers.set(
           id,
-          clock.setTimeout(() => {
-            checkTimers.delete(id);
-            const { [id]: _done, ...rest } = checking();
-            checking.set(rest);
-          }, CHECK_WAIT_MS),
+          clock.setTimeout(
+            () => {
+              checkTimers.delete(id);
+              const { [id]: _done, ...rest } = checking();
+              checking.set(rest);
+            },
+            now.checking === undefined ? CHECK_WAIT_MS : CHECK_ACK_MS,
+          ),
         );
       }
       return { ok: true };

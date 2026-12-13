@@ -372,3 +372,43 @@ test("phone: the rows fit, a follow-up's page fills the screen, and the drawer's
   await app.waitFor("text:页面要登录才能看");
   expect(app.layout("id:followup-page")?.width).toBe(390);
 });
+
+test("checking: a check the daemon starts turns the item in the list, the sidebar and its page, and stops when the daemon says", async () => {
+  const app = await open("./fixtures/AppFollowups.fixture.tsx", wide);
+  await app.waitFor("text:盯着的事");
+  expect(app.shows("label:大阪机票 3 月 2 日，正在检查")).toBe(false);
+  await app.press("id:ctl-fu-due");
+  await app.waitUntil(() => app.count("label:大阪机票 3 月 2 日，正在检查") === 2);
+  await app.press("id:followup-f1");
+  await app.waitFor("id:followup-page");
+  expect(app.shows("label:正在检查")).toBe(true);
+  // One check runs at a time: 现在检查 waits with its spinner, and the daemon would refuse it.
+  await app.press("id:ctl-fu-due-done");
+  await app.waitUntil(() => !app.shows("label:正在检查"));
+  await app.press("id:followup-back");
+  await app.waitFor("text:盯着的事");
+  expect(app.shows("label:大阪机票 3 月 2 日，正在检查")).toBe(false);
+});
+
+test("checking: after 现在检查 the app's own turn is only an acknowledgement when the daemon reports checks", async () => {
+  const app = await open("./fixtures/AppFollowup.fixture.tsx", wide);
+  await app.waitFor("text:已到上海转运中心");
+  // Accepted, but the check never gets a place: the daemon never says it runs.
+  await app.press("id:ctl-fu-never");
+  await app.press("id:followup-check");
+  await app.waitFor("text:开始检查了，看完会更新在这里。");
+  await app.waitFor("label:正在检查");
+  await app.waitUntil(() => !app.shows("label:正在检查"), { timeout: 8000 });
+});
+
+test("checking: a daemon from before the flag keeps the app's own turn until the check is recorded", async () => {
+  const app = await open("./fixtures/AppFollowupsNoChecking.fixture.tsx", wide);
+  await app.waitFor("text:已到上海转运中心");
+  await app.press("id:followup-check");
+  await app.waitFor("label:正在检查");
+  await app.wait(6000);
+  expect(app.shows("label:正在检查")).toBe(true);
+  await app.press("id:ctl-fu-done");
+  await app.waitUntil(() => !app.shows("label:正在检查"));
+  expect(app.texts()).toContain("快递到驿站了。");
+});

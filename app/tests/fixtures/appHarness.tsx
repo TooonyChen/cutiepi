@@ -189,10 +189,15 @@ export const followupControls: Record<string, (daemon: Daemon) => void> = {
   // The check asked for now ends, and finds a change.
   "fu-done": (daemon) =>
     daemon.finishCheck("changed", "已到驿站，取件码 6-2-1031", { note: "快递到驿站了。", evidence: ["https://example.com/track/SF1234"] }),
+  // The daemon starts a check of its own on the fare (it was due), then records an unchanged verdict.
+  "fu-due": (daemon) => daemon.startDaemonCheck("f1"),
+  "fu-due-done": (daemon) => daemon.finishCheck("unchanged", "经济舱最低 1980 元"),
   // The follow-up is deleted in another client.
   "fu-gone": (daemon) => daemon.dropFollowup("f2"),
   ...Object.fromEntries(
     ["checking", "not_active", "no_model", "unknown_followup", "brand_new_code"].map((code) => [`refuse-${code}`, (daemon: Daemon) => (daemon.state.refuseCheck = code)]),
   ),
   "refuse-off": (daemon) => delete daemon.state.refuseCheck,
+  // A check asked for now is accepted and never starts.
+  "fu-never": (daemon) => (daemon.state.checkNeverStarts = true),
 };

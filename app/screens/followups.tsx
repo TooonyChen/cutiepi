@@ -48,8 +48,15 @@ export function verdictLook(verdict: Verdict): Look {
   }
 }
 
-/** A follow-up's state as the store sees it now (a check asked for here turns until it is recorded). */
-export const stateOf = (store: Store, item: FollowupView, now: number) => followupState(item, now, item.id in store.checking());
+/**
+ * A check is running on the item: the daemon says so (`checking`), whoever started it, or one was
+ * just asked for here (a short turn until the daemon's next word; with a daemon from before
+ * `checking`, until the check is recorded).
+ */
+export const isChecking = (store: Store, item: FollowupView) => item.checking === true || item.id in store.checking();
+
+/** A follow-up's state as the store sees it now. */
+export const stateOf = (store: Store, item: FollowupView, now: number) => followupState(item, now, isChecking(store, item));
 
 /** A look's icon, named for screen readers; the loader turns. */
 export function LookIcon(props: { look: Look; size?: number; testID?: string }) {

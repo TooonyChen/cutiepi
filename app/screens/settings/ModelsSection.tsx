@@ -116,7 +116,7 @@ function createModels(settings: DaemonSettings, view: () => SettingsView) {
   return { lists, listing, listErrors, listGone, errors, slot, inEffect, inherits, ownEndpoint, endpointOf, fallback, choices, fetchList, save, withName };
 }
 
-type Models = ReturnType<typeof createModels>;
+type ModelsState = ReturnType<typeof createModels>;
 
 /** What 测试搜索 came to, in the app's words; an unconfirmed search keeps the answer's first line, shown as text. */
 function searchOutcome(result: SearchTestOutcome): { tone: "ok" | "bad" | "quiet"; text: string; answer?: string } | null {
@@ -139,7 +139,7 @@ function searchOutcome(result: SearchTestOutcome): { tone: "ok" | "bad" | "quiet
  */
 function SearchSwitch(props: {
   which: ModelSlot;
-  models: Models;
+  models: ModelsState;
   settings: DaemonSettings;
   /** The endpoint and key typed (unsaved) above the switch. */
   typed: () => ModelCheckFields;
@@ -305,7 +305,7 @@ function EndpointFields(props: {
 }
 
 /** 测试连接 for a purpose, with what is typed: the time it took, or why not, as a toast; a refused value under its field. */
-async function testConnection(which: ModelSlot, models: Models, settings: DaemonSettings, typed: ModelCheckFields, refuse: (field: string, message: string) => boolean) {
+async function testConnection(which: ModelSlot, models: ModelsState, settings: DaemonSettings, typed: ModelCheckFields, refuse: (field: string, message: string) => boolean) {
   const id = models.inEffect(which).id;
   const result = await settings.testModel({ which, ...(id ? { id } : {}), ...typed });
   if (result.ok) notify(`model-${which}`, { tone: "ok", text: s.testOk(result.ms) });
@@ -316,7 +316,7 @@ async function testConnection(which: ModelSlot, models: Models, settings: Daemon
 }
 
 /** 用另一个接口: a purpose's own address and key (and its own search switch), or back to the one it follows. */
-function OwnEndpoint(props: { which: ModelSlot; models: Models; settings: DaemonSettings; compact?: boolean }) {
+function OwnEndpoint(props: { which: ModelSlot; models: ModelsState; settings: DaemonSettings; compact?: boolean }) {
   const draft = createEndpointDraft();
   const saving = signal(false);
   const testing = signal(false);
@@ -392,7 +392,7 @@ function OwnEndpoint(props: { which: ModelSlot; models: Models; settings: Daemon
 }
 
 /** 高级: the context window and output limit, filled from the endpoint when a model is chosen; saved with 保存. */
-function Limits(props: { which: ModelSlot; models: Models; compact?: boolean }) {
+function Limits(props: { which: ModelSlot; models: ModelsState; compact?: boolean }) {
   const values = { contextWindow: signal(""), maxTokens: signal("") };
   const dirty = signal(false);
   const errors = signal<{ contextWindow?: string; maxTokens?: string }>({});
@@ -481,7 +481,7 @@ function Limits(props: { which: ModelSlot; models: Models; compact?: boolean }) 
  * One purpose: its name and what runs on it, and two pickers, the model and the thinking effort,
  * which save at once. Under them, 手动填写 when chosen, and the toggles for another endpoint and 高级.
  */
-function Purpose(props: { which: ModelSlot; models: Models; settings: DaemonSettings; knowsEfforts: boolean; storesEfforts: boolean; compact?: boolean }) {
+function Purpose(props: { which: ModelSlot; models: ModelsState; settings: DaemonSettings; knowsEfforts: boolean; storesEfforts: boolean; compact?: boolean }) {
   const m = props.models;
   const which = props.which;
   const name = purposeName(which);
@@ -498,11 +498,12 @@ function Purpose(props: { which: ModelSlot; models: Models; settings: DaemonSett
   const modelItems = () => {
     const listed = list() ?? [];
     const id = model().id;
+    // Following and typing a name come first: a long list would hide them at its end.
     return [
       ...(which !== "main" ? [{ value: FOLLOW, title: sameAs(which) }] : []),
+      { value: MANUAL, title: s.manualModel },
       ...(id && !follows() && !listed.some((entry) => entry.id === id) ? [{ value: id, title: id }] : []),
       ...listed.map((entry) => ({ value: entry.id, title: entry.id })),
-      { value: MANUAL, title: s.manualModel },
     ];
   };
 
@@ -555,9 +556,7 @@ function Purpose(props: { which: ModelSlot; models: Models; settings: DaemonSett
       <Row title={name} description={purposeHint(which)} stacked={props.compact} error={m.errors()[which]} testID={`settings-row-${which}-purpose`}>
         <View class="items-end gap-2" style={props.compact ? {} : { maxWidth: 340 }}>
           <View class={`flex-row flex-wrap items-center gap-2 ${props.compact ? "self-start" : "justify-end"}`}>
-            {/* A new Select when the list arrives: a select keeps its rows in the order first given. */}
-            <Each of={[`${m.endpointOf(which)}:${(list() ?? []).length}`]} key={(k: string) => k}>
-              {() => (
+            {/* The rows are given as `items`, so a list arriving while it is open shows in it. */}
                 <Select
                   value={follows() ? null : (model().id ?? null)}
                   placeholder={follows() ? s.inheritedValue(model().id ?? s.noModelYet, sameAs(which)) : s.chooseModel}
@@ -592,8 +591,6 @@ function Purpose(props: { which: ModelSlot; models: Models; settings: DaemonSett
                     minWidth={260}
                   />
                 </Select>
-              )}
-            </Each>
             <If when={props.knowsEfforts}>
               {/* A new Select for each list of choices, for the same reason. */}
               <Each of={[effortItems().map((item) => `${item.value}=${item.title}`).join(" ")]} key={(k: string) => k}>
@@ -697,7 +694,7 @@ function Purpose(props: { which: ModelSlot; models: Models; settings: DaemonSett
 }
 
 /** 接口: the main endpoint and key, 获取模型, 测试连接, 保存, and the endpoint's own web search. */
-function Endpoint(props: { models: Models; settings: DaemonSettings; compact?: boolean }) {
+function Endpoint(props: { models: ModelsState; settings: DaemonSettings; compact?: boolean }) {
   const m = props.models;
   const draft = createEndpointDraft();
   const saving = signal(false);
@@ -819,12 +816,11 @@ function SearchModel(props: { settings: DaemonSettings; view: () => SettingsView
   );
 }
 
-function Models(props: { settings: DaemonSettings; view: () => SettingsView; compact?: boolean }) {
+function ModelsBody(props: { settings: DaemonSettings; view: () => SettingsView; compact?: boolean }) {
   const models = createModels(props.settings, props.view);
   const purposes = (): ModelSlot[] => (props.view().models.checker !== undefined ? ["main", "background", "checker"] : ["main", "background"]);
   return (
     <View>
-      <Group title={s.sectionModels} />
       <Each of={purposes()} key={(which: ModelSlot) => which}>
         {(which) => (
           <Purpose
@@ -844,5 +840,5 @@ function Models(props: { settings: DaemonSettings; view: () => SettingsView; com
 }
 
 export function ModelsSection(props: { settings: DaemonSettings; compact?: boolean }) {
-  return <DaemonGate settings={props.settings}>{(view) => <Models settings={props.settings} view={view} compact={props.compact} />}</DaemonGate>;
+  return <DaemonGate settings={props.settings}>{(view) => <ModelsBody settings={props.settings} view={view} compact={props.compact} />}</DaemonGate>;
 }

@@ -79,7 +79,7 @@ export function seedTraces(): Record<string, CheckTrace> {
 
 /** The follow-ups the fake daemon starts with: one in each state the app shows. */
 export function seedFollowups(): FollowupView[] {
-  const base = { goal: "", check: "", endWhen: "", unknownStreak: 0, unknownReported: false, createdAt: fromNow(-7 * 1440), updatedAt: fromNow(-120) };
+  const base = { goal: "", check: "", endWhen: "", unknownStreak: 0, unknownReported: false, checking: false, createdAt: fromNow(-7 * 1440), updatedAt: fromNow(-120) };
   const check = (minutesAgo: number, verdict: FollowupCheck["verdict"], observation: string, extra: Partial<FollowupCheck> = {}): FollowupCheck => ({
     at: fromNow(-minutesAgo),
     verdict,
@@ -325,14 +325,20 @@ export function createFakeDaemon() {
     refuseCheck?: string;
     /** A daemon from the first round of follow-ups: no check numbers, no records, no back-off. */
     noTraces?: boolean;
+    /** A daemon from before `checking` on follow-ups. */
+    noChecking?: boolean;
+    /** A check asked for now is accepted but never starts (no place under the cap on live sessions). */
+    checkNeverStarts?: boolean;
   } = {};
   let followups: FollowupView[] = seedFollowups();
   const traces = seedTraces();
   /** The list as a daemon without check records gives it. */
-  const shownFollowups = () =>
-    state.noTraces
+  const shownFollowups = () => {
+    const list = state.noTraces
       ? followups.map(({ checksMade: _c, backoffMinutes: _b, ...item }) => ({ ...item, history: item.history.map(({ n: _n, hasTrace: _h, ...check }) => check) }))
       : followups;
+    return state.noChecking ? list.map(({ checking: _c, ...item }) => item) : list;
+  };
   /** The item a check asked for now is running on, until `finishCheck`. */
   let checkingFollowup: string | null = null;
   const pushFollowups = () => {
@@ -845,12 +851,18 @@ export function createFakeDaemon() {
       const m = path.match(/^\/followups\/(\w+)(\/check|\/end)?$/);
       const item = m ? followups.find((f) => f.id === m[1]) : undefined;
       if (m?.[2] === "/check") {
-        const code = state.refuseCheck ?? (!item ? "unknown_followup" : item.status !== "active" ? "not_active" : checkingFollowup ? "checking" : undefined);
+        const code = state.refuseCheck ?? (!item ? "unknown_followup" : item.status !== "active" ? "not_active" : checkingFollowup || followups.some((f) => f.checking) ? "checking" : undefined);
         if (code) {
           const refusal = { started: false, code, reason: CHECK_REASONS[code] ?? `The daemon refused it (${code}).` };
           return code === "unknown_followup" ? json(404, { error: "there is no such follow-up", ...refusal }) : json(409, refusal);
         }
+        if (state.checkNeverStarts) return json(202, { started: true });
         checkingFollowup = item?.id ?? null;
+        // The check session starts: the daemon says so to every client.
+        if (item) {
+          item.checking = true;
+          setTimeout(pushFollowups, 0);
+        }
         return json(202, { started: true });
       }
       if (!item) return json(404, { error: "there is no such follow-up" });
@@ -1023,6 +1035,14 @@ export function createFakeDaemon() {
       followups = [...followups, item];
       pushFollowups();
     },
+    /** The daemon starts a check of its own (the item was due): it turns in every client. */
+    startDaemonCheck(id: string) {
+      const item = followups.find((f) => f.id === id);
+      if (!item) return;
+      checkingFollowup = id;
+      item.checking = true;
+      pushFollowups();
+    },
     /** A daemon with no follow-ups yet. */
     clearFollowups() {
       followups = [];
@@ -1037,6 +1057,7 @@ export function createFakeDaemon() {
       const item = followups.find((f) => f.id === checkingFollowup);
       checkingFollowup = null;
       if (!item) return;
+      item.checking = false;
       const at = new Date().toISOString();
       const n = (item.checksMade ?? item.history.length) + 1;
       item.checksMade = n;

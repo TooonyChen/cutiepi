@@ -34,7 +34,7 @@ import type { Store } from "../data/store";
 import type { CheckStep, CheckTrace, FollowupCheck, FollowupView, StepEntry } from "../data/types";
 import { colors } from "../lib/ui/theme";
 import { s } from "../strings";
-import { LookIcon, stateLook, stateOf, verdictLook } from "./followups";
+import { LookIcon, isChecking, stateLook, stateOf, verdictLook } from "./followups";
 import { Steps } from "./TaskPage";
 
 const REASON: Record<string, () => string> = { due: () => s.reasonDue, idle: () => s.reasonIdle, now: () => s.reasonNow };
@@ -165,7 +165,7 @@ function Check(props: { store: Store; id: string; check: FollowupCheck; index: n
 
 function Details(props: { store: Store; item: FollowupView; now: number; onCheck: () => void; onEnd: () => void; onDelete: () => void }) {
   const item = () => props.item;
-  const checking = () => item().id in props.store.checking();
+  const checking = () => isChecking(props.store, item());
   return (
     <Scroll class="min-h-0 flex-1" contentClass="items-center px-4 pb-16 pt-6 sm:px-8">
       <View class="w-full max-w-[720px] flex-col gap-5">

@@ -2,7 +2,7 @@
 // data directory, on a fixed port, answered by a scripted fake model. Run from
 // the repository root:
 //
-//   bun run app/dev/daemon.ts [--port 4718] [--origin http://localhost:8766] [--app dir] [--browser]
+//   bun run app/dev/daemon.ts [--port 4718] [--origin http://localhost:8766] [--app dir] [--browser] [--due-soon]
 //
 // --app serves a web build of the app from the daemon itself, the way
 // CUTIEPI_APP_DIR does (nsh package . --target web writes app/.nsh/out/cutiepi).
@@ -29,6 +29,8 @@
 // - a follow-up check (现在检查 in the app, or one that falls due) lists the workspace, then
 //   finds the delivery (顺丰快递) arrived and every other item unchanged, after a few seconds,
 //   so the item's turning icon shows; the record of the check keeps the step.
+// - with --due-soon, the delivery (顺丰快递) falls due 40 seconds after start and the runtime
+//   looks for due items every 5 seconds, so a check the daemon starts by itself can be watched.
 // Two triggers, a few notes and five follow-ups are seeded at start: one that changed (its
 // evidence has markup and a javascript: link, which the app shows as text), one simply watched,
 // one that cannot be checked and backs off, one that ended done and one ended by hand. Each has
@@ -41,6 +43,7 @@ import { join, resolve } from "node:path";
 import type { BrowserConfig } from "../../src/browser.ts";
 import { type Daemon, startDaemon } from "../../src/daemon.ts";
 import { CHECKER_SYSTEM_PROMPT } from "../../src/followup-checker.ts";
+import { DEFAULT_FOLLOWUP_LIMITS } from "../../src/followup-runner.ts";
 import type { CheckTrace } from "../../src/followups.ts";
 import { FRONT_SYSTEM_PROMPT } from "../../src/front-prompt.ts";
 import { HANDOFF_WRITER_PROMPT } from "../../src/handoff.ts";
@@ -60,6 +63,7 @@ const origins = (flag("origin") ?? "http://localhost:8766,http://127.0.0.1:8766,
 	.filter(Boolean);
 const withBrowser = process.argv.includes("--browser");
 const appDir = flag("app");
+const dueSoon = process.argv.includes("--due-soon");
 const camoufox = process.env.DEV_CAMOUFOX;
 const voxl = process.env.DEV_VOXL;
 if (withBrowser && (!camoufox || !voxl)) {
@@ -294,6 +298,7 @@ const config = {
 	port,
 	allowedOrigins: origins,
 	...(appDir ? { appDir: resolve(appDir) } : {}),
+	...(dueSoon ? { followups: { ...DEFAULT_FOLLOWUP_LIMITS, checkIntervalMs: 5000 } } : {}),
 	voice: { style: "qwen" as const, baseUrl: asr.url, apiKey: ASR_KEY, id: "qwen3-asr-flash" },
 	...(browser ? { browser } : {}),
 };
@@ -363,7 +368,7 @@ for (const [name, body] of [
 	const tomorrow8 = new Date();
 	tomorrow8.setDate(tomorrow8.getDate() + 1);
 	tomorrow8.setHours(8, 0, 0, 0);
-	store.change(parcel, { firstCheckAt: tomorrow8 }, minutes(-120));
+	store.change(parcel, { firstCheckAt: dueSoon ? new Date(Date.now() + 40_000) : tomorrow8 }, minutes(-120));
 
 	const tickets = added("演唱会退票", "周六演唱会有没有退票放出来。", "https://tickets.example.com/show/42", "买到票，或者演唱会开始。", 720, 4 * 1440);
 	store.record(tickets, { verdict: "unchanged", observation: "没有余票", reason: "due" }, minutes(-3 * 1440), 3);

@@ -171,6 +171,8 @@ export interface FollowupView {
   backoffMinutes?: number;
   unknownStreak: number;
   unknownReported: boolean;
+  /** A check session is looking at it now, whoever started it. Absent from a daemon from before it. */
+  checking?: boolean;
   status: "active" | "done" | "cancelled";
   createdAt: string;
   updatedAt: string;
