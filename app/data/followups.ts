@@ -32,7 +32,7 @@ export function followupState(item: FollowupView, now: number, checking: boolean
   if (item.status === "done") return "done";
   if (item.status !== "active") return "cancelled";
   if (checking) return "checking";
-  
+  if (item.backoffMinutes !== undefined || item.unknownReported || item.unknownStreak >= UNKNOWN_LIMIT) return "cannot";
   const change = lastChange(item);
   if (change && now - Date.parse(change.at) < CHANGED_RECENTLY_MS) return "changed";
   return "watching";
