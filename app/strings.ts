@@ -735,6 +735,27 @@ export const s = {
   fieldOf: (group: string, field: string) => t("app.fieldOf", { group, field }),
 
   // The task page.
+  get stepCommand() {
+    return t("app.stepCommand");
+  },
+  get stepPath() {
+    return t("app.stepPath");
+  },
+  get stepUrl() {
+    return t("app.stepUrl");
+  },
+  get stepInput() {
+    return t("app.stepInput");
+  },
+  get stepOutput() {
+    return t("app.stepOutput");
+  },
+  get copy() {
+    return t("app.copy");
+  },
+  get copied() {
+    return t("app.copied");
+  },
   get taskBack() {
     return t("app.taskBack");
   },

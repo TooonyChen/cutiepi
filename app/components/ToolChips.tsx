@@ -5,6 +5,7 @@
 // its diff. The original reveals rows on a timer; here the caller passes the
 // steps that have happened.
 
+import type { JSX } from "nsh";
 import { Text, View, createMotion, signal } from "nsh";
 import { Button, Collapsible, HoverCard } from "nsh/base";
 import { fadeIn, fadeUp, popIn } from "../theme/motion";
@@ -45,6 +46,10 @@ export type ToolChipsProps = {
   diffLines?: Record<string, ToolDiffLine[]>;
   labels: ToolChipsLabels;
   defaultOpen?: boolean;
+  /** Extensions for the app (PORTING.md): as wide as the conversation's column instead of 320pt. */
+  wide?: boolean;
+  /** What an open row shows, in place of its detail lines (the task page's code blocks). */
+  renderDetail?: (step: ToolStep) => JSX.Element;
   onOpenChange?: (open: boolean) => void;
   onToggleRow?: (label: string, open: boolean) => void;
   onDiffPress?: (file: string) => void;
@@ -75,7 +80,7 @@ function KindIcon(props: { step: ToolStep }) {
   );
 }
 
-function StepRow(props: { step: ToolStep; open: boolean; onToggle: () => void }) {
+function StepRow(props: { step: ToolStep; open: boolean; onToggle: () => void; renderDetail?: (step: ToolStep) => JSX.Element }) {
   const m = createMotion({ enter: fadeUp({ duration: 300 }) });
   return (
     <View style={m.style}>
@@ -83,17 +88,24 @@ function StepRow(props: { step: ToolStep; open: boolean; onToggle: () => void })
         open={props.open}
         reveal
         content={
-          <View class="mb-1 ml-2 mt-0.5 flex-col gap-0.5 border-l border-line py-0.5 pl-3.5">
-            {props.step.detail.map((line) => (
-              <Text
-                class={`truncate text-[11.5px] leading-[1.6] ${props.step.detailMono ? "font-mono" : ""} ${
-                  line.tone === "add" ? "text-green" : "text-ink-2"
-                }`}
-              >
-                {line.text}
-              </Text>
-            ))}
-          </View>
+          <If
+            when={props.renderDetail}
+            else={
+              <View class="mb-1 ml-2 mt-0.5 flex-col gap-0.5 border-l border-line py-0.5 pl-3.5">
+                {props.step.detail.map((line) => (
+                  <Text
+                    class={`truncate text-[11.5px] leading-[1.6] ${props.step.detailMono ? "font-mono" : ""} ${
+                      line.tone === "add" ? "text-green" : "text-ink-2"
+                    }`}
+                  >
+                    {line.text}
+                  </Text>
+                ))}
+              </View>
+            }
+          >
+            <View class="mb-1 ml-2 mt-0.5 flex-col gap-2.5 border-l border-line py-1 pl-3.5">{props.renderDetail?.(props.step)}</View>
+          </If>
         }
       >
         <Button
@@ -202,7 +214,7 @@ export function ToolChips(props: ToolChipsProps) {
   const openRows = signal<Record<string, boolean>>({});
 
   return (
-    <View class="w-full max-w-[320px] pb-1">
+    <View class={`w-full pb-1 ${props.wide ? "max-w-[620px]" : "max-w-[320px]"}`}>
       <Collapsible
         open={open()}
         reveal
@@ -213,6 +225,7 @@ export function ToolChips(props: ToolChipsProps) {
                 {(step) => (
                   <StepRow
                     step={step()}
+                    {...(props.renderDetail ? { renderDetail: props.renderDetail } : {})}
                     open={openRows()[step().key ?? step().label] ?? false}
                     onToggle={() => {
                       const key = step().key ?? step().label;

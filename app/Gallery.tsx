@@ -8,6 +8,7 @@ import { Scroll, Text, View, cleanup, colorScheme, setColorScheme, signal, token
 import { ApprovalCard } from "./components/ApprovalCard";
 import { Button } from "./components/Button";
 import { ChatComposer, type ChatEntry } from "./components/ChatComposer";
+import { CodeBlock } from "./components/CodeBlock";
 import { LoadingState } from "./components/LoadingState";
 import { PromptBar } from "./components/PromptBar";
 import { SearchList } from "./components/SearchList";
@@ -697,6 +698,12 @@ function Gallery() {
           <LayoutFrame n={18} title="Shell" description="The one thread with the browser inline; on a narrow window the sidebar is a drawer." event={events().layoutA}>
             <LayoutShell log={logger("layoutA")} />
           </LayoutFrame>
+          <Section n={19} title="Code Block" description="A line-numbered listing with Copy, and a unified diff." event={events().code}>
+            <View class="w-full flex-col items-center gap-4">
+              <CodeBlock lines={data.codeLines} filename="churn.ts" onCopy={(text) => logger("code")(`onCopy(${text.length} chars)`)} />
+              <CodeBlock variant="diff" diff={data.codeDiff} filename="churn.ts" />
+            </View>
+          </Section>
         </View>
       </View>
     </Scroll>

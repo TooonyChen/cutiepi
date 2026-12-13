@@ -169,3 +169,12 @@ export function toolKind(tool: string): "read" | "write" | "run" {
   if (/^(read|grep|find|ls|glob|search|fetch|web|browser|get|list|view|snapshot)/.test(name)) return "read";
   return "run";
 }
+
+/** What a step's input is called on its page: a shell's command, a file tool's path, an address, else its input. */
+export function inputKind(tool: string, summary: string): "command" | "path" | "url" | "input" {
+  const name = toolName(tool).toLowerCase();
+  if (/^(bash|shell|sh|exec|run_?command|terminal)$/.test(name)) return "command";
+  if (/^https?:\/\//i.test(summary.trim())) return "url";
+  if (/^(read|write|edit|multi_?edit|ls|view|apply_?patch)$/.test(name)) return "path";
+  return "input";
+}

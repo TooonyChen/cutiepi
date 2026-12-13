@@ -154,7 +154,23 @@ test("steps: a run folds into one line that opens, and each step opens to its ou
   expect(app.texts()).toContain("write");
   expect(app.shows("text:3 todo.md")).toBe(false);
   await app.press("bash");
-  await app.waitFor("text:3 todo.md");
+  // Opened, a step is two code blocks: what it was called with, and what came back.
+  await app.waitFor("id:step-output-4");
+  expect(app.texts()).toContain("命令");
+  expect(app.texts()).toContain("输出");
+  expect(app.texts()).toContain("3 todo.md");
+  // The output was cut by the daemon, and the page says so under it.
+  expect(app.texts()).toContain("一共 5000 个字，这里只有开头");
+  // Copy puts the exact text on the clipboard.
+  await app.press("id:step-input-4-copy");
+  expect(app.clipboard()).toBe("wc -l todo.md");
+  await app.press("id:step-output-4-copy");
+  expect(app.clipboard()).toBe("3 todo.md");
+  await app.waitFor("text:已复制");
+  // A file tool's input is its path.
+  await app.press("read");
+  await app.waitFor("id:step-input-3");
+  expect(app.texts()).toContain("路径");
   await app.press("3 步");
   await app.waitUntil(() => !app.shows("text:wc -l todo.md"));
 });
@@ -181,15 +197,38 @@ test("tool output is plain text: markup, Markdown and links in it are shown as w
   await app.waitFor("text:browser_navigate");
   expect(app.texts()).toContain("https://example.com/hotels");
   await app.press("browser_navigate");
-  await app.waitFor('text:<b>酒店 A</b> 每晚 <a href="https://example.com/a">720 元</a>');
+  // In the output's code block, each line as written: no tags, Markdown or links made of it.
+  await app.waitFor("id:step-output-3");
+  expect(app.texts()).toContain("网址");
+  expect(app.texts()).toContain('<b>酒店 A</b> 每晚 <a href="https://example.com/a">720 元</a>');
   expect(app.texts()).toContain('**加粗** [链接](https://example.com/b) <img src="https://example.com/x.png">');
   expect(app.texts()).not.toContain("酒店 A");
   expect(app.texts()).not.toContain("链接");
+  // Copy gives the exact text that came back, markup and line break included.
+  await app.press("id:step-output-3-copy");
+  expect(app.clipboard()).toBe('<b>酒店 A</b> 每晚 <a href="https://example.com/a">720 元</a>\n**加粗** [链接](https://example.com/b) <img src="https://example.com/x.png">');
   await app.wait(200);
   expect(app.openedUrls()).toEqual([]);
-  // A failed step is marked by its icon; no word says so.
+  // A failed step keeps its icon, and its error output is in the block.
   expect(has(app, "出错")).toBe(true); // only the fold's count
-  expect(app.texts()).toContain("bash");
+  await app.press("bash");
+  await app.waitFor("id:step-output-4");
+  expect(app.texts()).toContain("rate limited");
+});
+
+test("steps: a running step shows its command at once, and its output once it has one", async () => {
+  const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
+  await app.waitFor("text:最新一步");
+  // The latest step is open: its command, and no output yet.
+  await app.waitFor("id:step-input-78");
+  expect(app.texts()).toContain("curl -s https://example.com/hotel/70");
+  expect(app.shows("id:step-output-78")).toBe(false);
+  await app.waitUntil(() => calls(app).includes('WS {"type":"follow_task","taskId":"t4"}'));
+  await app.press("id:ctl-step");
+  await app.press("前面 10 步");
+  await app.press("curl -s https://example.com/hotel/70");
+  await app.waitFor("id:step-output-78");
+  expect(app.texts()).toContain("<script>alert(1)</script> & **not bold**");
 });
 
 test("live: the text being written shows as it comes, the finished entry replaces it, and steps arrive", async () => {
@@ -395,6 +434,12 @@ test("English: the task page in English", async () => {
   expect(app.shows("label:Waiting for you")).toBe(true);
   expect(app.texts()).toContain("It asks: 要订带早餐的房间吗？");
   expect(app.texts()).toContain("2 steps, 1 failed");
+  await app.press("2 steps, 1 failed");
+  await app.press("bash");
+  await app.waitFor("id:step-output-4");
+  expect(app.texts()).toContain("Command");
+  expect(app.texts()).toContain("Output");
+  expect(app.texts()).toContain("Copy");
   expect(app.shows("text:Answer its question")).toBe(true);
   await app.press("id:ctl-refuse-task_busy");
   await app.type("label:Prompt", "hello");

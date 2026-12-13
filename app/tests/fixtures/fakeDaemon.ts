@@ -81,7 +81,7 @@ export function createFakeDaemon() {
       { n: 1, at: iso(1, 9, 0, 30), kind: "brief", text: "整理待办：把今天的待办整理成一张清单。" },
       { n: 2, at: iso(1, 9, 0, 40), kind: "assistant", text: "先看看今天的待办。" },
       step(3, iso(1, 9, 1), "read", "todo.md", "- 回复 Mia\n- 交电费\n- 买菜"),
-      step(4, iso(1, 9, 1, 20), "bash", "wc -l todo.md", "3 todo.md"),
+      { ...step(4, iso(1, 9, 1, 20), "bash", "wc -l todo.md", "3 todo.md"), outputTruncated: true, outputChars: 5000 },
       step(5, iso(1, 9, 1, 40), "write", "result.md", "Wrote 3 lines"),
       { n: 6, at: iso(1, 9, 3), kind: "result", status: "done", summary: "整理好了，一共 3 件事。" },
     ],

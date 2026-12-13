@@ -1362,3 +1362,31 @@ app.statusRunningOne:
 app.statusRunning:
   en: "%{n} tasks running"
   zh: "%{n} 个任务在进行"
+
+app.stepCommand:
+  en: Command
+  zh: 命令
+
+app.stepPath:
+  en: Path
+  zh: 路径
+
+app.stepUrl:
+  en: URL
+  zh: 网址
+
+app.stepInput:
+  en: Input
+  zh: 输入
+
+app.stepOutput:
+  en: Output
+  zh: 输出
+
+app.copy:
+  en: Copy
+  zh: 复制
+
+app.copied:
+  en: Copied
+  zh: 已复制

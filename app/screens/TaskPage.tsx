@@ -11,6 +11,7 @@
 
 import { Text, View, cleanup, effect, signal } from "nsh";
 import { Button } from "../components/Button";
+import { CodeBlock } from "../components/CodeBlock";
 import { AssistantMarkdown, AssistantMessage, AssistantText, Conversation, DateSeparator, NoticeRow, Turn, UserMessage } from "../components/Conversation";
 import { Icon } from "../components/Icon";
 import { LoaderGrid, LoadingState } from "../components/LoadingState";
@@ -33,7 +34,7 @@ import { dayLabel, duration, shortTime } from "../data/format";
 import { taskLabel } from "../data/names";
 import type { Store } from "../data/store";
 import type { PendingTaskMessage, TaskSendResult } from "../data/taskConversation";
-import { type TaskBlock, type TaskItem, arrangeTask, currentStep, openQuestion, taskWorking, toolKind, toolName } from "../data/taskThread";
+import { type TaskBlock, type TaskItem, arrangeTask, currentStep, inputKind, openQuestion, taskWorking, toolKind, toolName } from "../data/taskThread";
 import type { StepEntry, TaskView } from "../data/types";
 import { s } from "../strings";
 import { toastRoom } from "./toastRoom";
@@ -65,7 +66,7 @@ export function toolSteps(steps: readonly StepEntry[]): ToolStep[] {
           : [{ text: s.taskStepNoOutput }];
     const status = step.status === "running" ? "running" : step.status === "error" ? "failed" : step.status === "interrupted" ? "stopped" : undefined;
     return {
-      key: step.id || `n${step.n}`,
+      key: stepKey(step),
       kind: toolKind(step.tool),
       label: toolName(step.tool),
       chip: step.summary,
@@ -85,10 +86,65 @@ function stepsHeader(item: Extract<TaskItem, { kind: "steps" }>): string {
   return failed > 0 ? s.taskStepsFailed(header, failed) : header;
 }
 
+const INPUT_LABEL = { command: () => s.stepCommand, path: () => s.stepPath, url: () => s.stepUrl, input: () => s.stepInput };
+
+/**
+ * An open step: what it was called with and what came back, each in Beautiful UI's CodeBlock with
+ * Copy. The output is the tool's own text, untrusted: shown as plain text with no colouring, links
+ * or markup, and copied exactly as it came.
+ */
+function StepDetail(props: { step: StepEntry }) {
+  const output = () => props.step.output ?? "";
+  const lines = () => output().replace(/\n+$/, "").split("\n");
+  const kind = () => inputKind(props.step.tool, props.step.summary);
+  const labels = () => ({ copy: s.copy, copied: s.copied });
+  return (
+    <>
+      <CodeBlock
+        class="max-w-none"
+        filename={INPUT_LABEL[kind()]()}
+        lines={[props.step.summary]}
+        numbered={false}
+        highlight={kind() === "command"}
+        labels={labels()}
+        testID={`step-input-${props.step.n}`}
+      />
+      <If when={props.step.status !== "running" && output() !== ""}>
+        <CodeBlock
+          class="max-w-none"
+          filename={s.stepOutput}
+          lines={lines()}
+          code={output()}
+          numbered={false}
+          highlight={false}
+          labels={labels()}
+          testID={`step-output-${props.step.n}`}
+        />
+      </If>
+      <If when={props.step.outputTruncated}>
+        <Text class="text-[11.5px] text-ink-3">{s.taskStepCut(props.step.outputChars ?? 0)}</Text>
+      </If>
+      <If when={props.step.status !== "running" && output() === ""}>
+        <Text class="text-[11.5px] text-ink-3">{s.taskStepNoOutput}</Text>
+      </If>
+    </>
+  );
+}
+
+const stepKey = (step: StepEntry) => step.id || `n${step.n}`;
+
 function Steps(props: { item: Extract<TaskItem, { kind: "steps" }> }) {
   return (
     <View testID={`task-steps-${props.item.key}`}>
-      <ToolChips steps={toolSteps(props.item.steps)} labels={{ header: stepsHeader(props.item), more: "" }} defaultOpen={props.item.part === "latest"} />
+      <ToolChips
+        wide
+        steps={toolSteps(props.item.steps)}
+        labels={{ header: stepsHeader(props.item), more: "" }}
+        defaultOpen={props.item.part === "latest"}
+        renderDetail={(step) => (
+          <If when={props.item.steps.find((entry) => stepKey(entry) === step.key)}>{(entry) => <StepDetail step={entry()} />}</If>
+        )}
+      />
     </View>
   );
 }
