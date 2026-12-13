@@ -20,7 +20,6 @@ import {
   CircleCheck,
   CircleSlash2,
   CircleX,
-  CodeXml,
   Clock,
   Copy,
   CornerDownLeft,
@@ -116,8 +115,6 @@ export const glyphs = {
   stepFailed: CircleX,
   stepStopped: CircleSlash2,
   reopened: RotateCcw,
-  // The code block's header (Beautiful UI draws a code bracket).
-  code: CodeXml,
   // The records table's property kinds and the context cards' marks (Beautiful UI's inline icons).
   multiSelect: ListChecks,
   date: Calendar,

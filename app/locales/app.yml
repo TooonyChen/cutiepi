@@ -1382,11 +1382,3 @@ app.stepInput:
 app.stepOutput:
   en: Output
   zh: 输出
-
-app.copy:
-  en: Copy
-  zh: 复制
-
-app.copied:
-  en: Copied
-  zh: 已复制

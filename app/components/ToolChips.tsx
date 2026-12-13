@@ -48,7 +48,7 @@ export type ToolChipsProps = {
   defaultOpen?: boolean;
   /** Extensions for the app (PORTING.md): as wide as the conversation's column instead of 320pt. */
   wide?: boolean;
-  /** What an open row shows, in place of its detail lines (the task page's code blocks). */
+  /** What an open row shows, in place of its detail lines (the task page's code blocks); made only while it is open. */
   renderDetail?: (step: ToolStep) => JSX.Element;
   onOpenChange?: (open: boolean) => void;
   onToggleRow?: (label: string, open: boolean) => void;
@@ -104,7 +104,10 @@ function StepRow(props: { step: ToolStep; open: boolean; onToggle: () => void; r
               </View>
             }
           >
-            <View class="mb-1 ml-2 mt-0.5 flex-col gap-2.5 border-l border-line py-1 pl-3.5">{props.renderDetail?.(props.step)}</View>
+            {/* Made only while the row is open: a long run would otherwise build every step's detail. */}
+            <If when={props.open}>
+              <View class="mb-1 ml-2 mt-0.5 flex-col gap-2.5 border-l border-line py-1 pl-3.5">{props.renderDetail?.(props.step)}</View>
+            </If>
           </If>
         }
       >

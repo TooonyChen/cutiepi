@@ -166,7 +166,8 @@ test("steps: a run folds into one line that opens, and each step opens to its ou
   expect(app.clipboard()).toBe("wc -l todo.md");
   await app.press("id:step-output-4-copy");
   expect(app.clipboard()).toBe("3 todo.md");
-  await app.waitFor("text:已复制");
+  // The button says so, in shadcn-nsh's own words.
+  await app.waitFor("label:已拷贝");
   // A file tool's input is its path.
   await app.press("read");
   await app.waitFor("id:step-input-3");
@@ -200,8 +201,7 @@ test("tool output is plain text: markup, Markdown and links in it are shown as w
   // In the output's code block, each line as written: no tags, Markdown or links made of it.
   await app.waitFor("id:step-output-3");
   expect(app.texts()).toContain("网址");
-  expect(app.texts()).toContain('<b>酒店 A</b> 每晚 <a href="https://example.com/a">720 元</a>');
-  expect(app.texts()).toContain('**加粗** [链接](https://example.com/b) <img src="https://example.com/x.png">');
+  expect(app.texts()).toContain('<b>酒店 A</b> 每晚 <a href="https://example.com/a">720 元</a>\n**加粗** [链接](https://example.com/b) <img src="https://example.com/x.png">');
   expect(app.texts()).not.toContain("酒店 A");
   expect(app.texts()).not.toContain("链接");
   // Copy gives the exact text that came back, markup and line break included.
@@ -219,7 +219,8 @@ test("tool output is plain text: markup, Markdown and links in it are shown as w
 test("steps: a running step shows its command at once, and its output once it has one", async () => {
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
   await app.waitFor("text:最新一步");
-  // The latest step is open: its command, and no output yet.
+  // Opened while it runs: its command at once, and no output yet.
+  await app.press("curl -s https://example.com/hotel/70");
   await app.waitFor("id:step-input-78");
   expect(app.texts()).toContain("curl -s https://example.com/hotel/70");
   expect(app.shows("id:step-output-78")).toBe(false);
@@ -439,7 +440,7 @@ test("English: the task page in English", async () => {
   await app.waitFor("id:step-output-4");
   expect(app.texts()).toContain("Command");
   expect(app.texts()).toContain("Output");
-  expect(app.texts()).toContain("Copy");
+  expect(app.shows("label:Copy")).toBe(true);
   expect(app.shows("text:Answer its question")).toBe(true);
   await app.press("id:ctl-refuse-task_busy");
   await app.type("label:Prompt", "hello");

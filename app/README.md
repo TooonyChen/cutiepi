@@ -8,13 +8,14 @@ through the client API described in `../docs/api.md` and nothing else. What chan
 
 ## Where components come from
 
-The owner's rule, for every screen: **use Beautiful UI where it has a component for the job; where it has none, use
-shadcn-nsh; never write a component of our own.**
+The owner's rule, for every screen: **use the Beautiful UI ports that already exist in `components/` where one fits
+the job; for anything else use shadcn-nsh; never write a component of our own.** No further Beautiful UI component is
+ported (the owner: the ones that are usable are all in use). A small, recorded extension of an existing port's props
+stays acceptable when nothing else works.
 
 - Beautiful UI is our NSH port in `components/` (from the registry at `https://www.beautifului.dev/r/registry.json`,
-  MIT; what changed is in `PORTING.md`). It comes first: its `Button`, `SidebarNav`, `SearchList`, `PromptBar`,
-  `TaskRows`, `ContextCards` and the rest. Before reaching for shadcn-nsh, check the registry for the job; a Beautiful
-  UI component we have not ported yet is ported (same conventions, a `PORTING.md` entry, a gallery section, tests).
+  MIT; what changed is in `PORTING.md`). It comes first where one of its ports fits: its `Button`, `SidebarNav`,
+  `SearchList`, `PromptBar`, `TaskRows`, `ContextCards` and the rest. Nothing more is ported from it.
 - shadcn-nsh 0.19.0 is in `components/ui/`, added only with its CLI at that exact version
   (`npx shadcn-nsh@0.19.0 add <name>`; see `PORTING.md` for serving the tag's registry when GitHub raw files are not
   reachable). It covers what Beautiful UI lacks, composed as its docs show: a settings row is `Field` with
@@ -22,7 +23,7 @@ shadcn-nsh; never write a component of our own.**
   `FieldLegend`; confirmations are `AlertDialog`; the window is `Dialog`; list rows are `Item` (in a `Pressable` when
   the row is pressed); a card is `Card`; a page-wide notice is `Alert`; nothing-here is `Empty`; what an action came to
   is a `Toast` (one `Toaster`, in `screens/Main.tsx`); work under way is a `Spinner`, as a Beautiful UI Button's
-  `leading` element. Copied files are not edited; an edit that cannot be avoided is recorded in `PORTING.md`.
+  `leading` element; code, a command and its output are a `CodeBlock`. Copied files are not edited; an edit that cannot be avoided is recorded in `PORTING.md`.
 - When neither library has it, it is composed where it is used, from the two libraries' components, with `View` and
   `Text` for layout and plain copy only. Pieces shared by several screens of one area live next to them
   (`screens/settings/common.tsx`: the settings `Row`, `Group`, `DaemonGate`, `Actions`, `notify`), not in
@@ -48,7 +49,7 @@ shadcn-nsh; never write a component of our own.**
 | `locales/ui.yml` | shadcn-nsh's own words (close, more, ...), trimmed to Chinese and English |
 | `nsh-ui.json`, `lib/ui/`, `components/ui/`, `themes/` | shadcn-nsh 0.19.0, copied in (see `PORTING.md`) |
 | `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `daemonSettings.ts` (the daemon's own settings: models, search, Telegram, quiet hours), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations in words), `taskConversation.ts` (one task's own conversation while its page is open: entries by number, older pages, live entries and text over the socket, catching up after a reconnect, messages to the task), `taskThread.ts` (how a task's conversation reads: runs of steps folded, the open question, the step it is on), `route.ts` (the open task in the web page's address), `types.ts` |
-| `screens/` | `Main` (shell, sidebar, header status, 更多 menu, the questions, the Toaster), `AccountMenu` (the account row and its menu, `DisconnectConfirm`), `ChatPage`, `BrowserBlock`, `ActivityPage`, `TaskPage` (one task's own page), `MemoryPage`, `ConnectForm`, `settings/` (the settings window, its sections, and `common.tsx`: the pieces they share) |
+| `screens/` | `Main` (shell, sidebar, header status, 更多 menu, the questions, the Toaster), `AccountMenu` (the account row and its menu, `DisconnectConfirm`), `ChatPage`, `BrowserBlock`, `ActivityPage`, `TaskPage` (one task's own page), `toastRoom.ts` (a bottom composer moves up while a toast shows), `MemoryPage`, `ConnectForm`, `settings/` (the settings window, its sections, and `common.tsx`: the pieces they share) |
 | `components/` | The kit: one component per file, plus `icons.ts` (the app's icon names, each a lucide icon) |
 | `package.json`, `bun.lock` | The app's one package, `lucide` at an exact version (the icon nodes); `bun install` in `app/` |
 | `theme/` | Design tokens, fonts, motion |
@@ -108,7 +109,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 128 headless tests
+nsh test .                                          # 133 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -145,7 +146,10 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   older pages; answering, steering and reopening, each refusal code in the app's words (an unknown one with the
   daemon's reason, the text kept); catching up after a reconnect with nothing twice; unfollowing on leaving; 停止
   asking first; the main card's 回复 still going through the assistant; a daemon without task pages; an address
-  naming a task; English; a phone. `tests/taskThread.test.tsx`: `data/taskThread.ts` and `data/route.ts` alone.
+  naming a task; English; a phone. Also: an opened step's code blocks (the per-tool heading, Copy giving the exact
+  text, a cut output said so, a running step's command before its output), the status line's right chevron (and the
+  old daemon's down one), the composer moving out of a toast's way on the task page and in the conversation, and the
+  header counting running tasks once nothing waits. `tests/taskThread.test.tsx`: `data/taskThread.ts` and `data/route.ts` alone.
 - `tests/app.test.tsx`: each screen on an in-memory daemon (`tests/fixtures/fakeDaemon.ts`): the conversation, task
   lines and the question card and their order, the composer without a model control, the browser block and its
   full-window dialog (Escape closes it), the activity page's actions (立即运行's result as a toast), memory (the raw
@@ -161,8 +165,8 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   top. Assistant text is streaming Markdown; errors are quiet rows of their own. A message shows at once and is
   settled by the daemon's echo. Return sends, Shift+Return breaks the line. Each task that started within the shown
   history is a status line, right after the assistant's reply that handed it off: the task's name, with its state as an
-  icon (a turning loader while it works, a clock while it waits for you, a check, a cross), not as words. Pressed, it
-  opens the task's page (below); on a daemon without task pages it opens in place to the brief, the questions and
+  icon (a turning loader while it works, a clock while it waits for you, a check, a cross), not as words, and a
+  chevron pointing right. Pressed, it opens the task's page (below); on a daemon without task pages it opens in place to the brief, the questions and
   answers, and the result. A task waiting for an answer adds a question card
   right after the message that relayed the question; until such a message arrives, both stay at the end
   (`data/thread.ts`). The card: "回复" focuses the
@@ -183,14 +187,18 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   conversation (`GET /tasks/:id/messages`, newest page first, older ones when you scroll to the top, kept live with
   `follow_task`, caught up with `after` after a reconnect, unfollowed when the page goes): the brief, what its session
   wrote (Markdown, streaming as it writes), its steps (Beautiful UI's ToolChips: runs of consecutive steps fold into
-  one line, "N 步", that opens; each step shows the tool, the one-line summary as a chip, its state as the row's icon,
-  and its output behind it as plain text; while the task works its latest step stays open beside the fold of the
+  one line, "N 步", that opens; each step shows the tool, the one-line summary as a chip and its state as the row's
+  icon; opened, it shows what it was called with (命令 for a shell, 路径 for a file tool, 网址 for an address, else
+  输入) and what came back (输出) in two shadcn-nsh CodeBlocks with Copy, the output as plain text that wraps (it is the
+  daemon's excerpt of at most 2,000 characters, so the block is not given a height of its own) with a line under it
+  when the daemon cut it, and a failed step's output in the danger tone; while the task works its latest step stays open beside the fold of the
   ones before it, and a LoadingState under the conversation names the tool it runs and for how long, or a moving
   grid while it thinks), the person's own words on the right, questions and who answered (cutiepi for you, or you),
   quiet lines for notices and reopenings, and the result in a card. At the bottom a composer talks to the task
   (回复任务; for a finished task, saying that writing reopens it): what a message did (answered, passed on, reopened)
   or why it was refused, by the daemon's `code` in the app's words, is a Toast, and a refused message goes back into
-  the composer. While the task waits on a question, its card sits above the composer and the composer has the focus.
+  the composer. While a toast shows, the composer moves up out of its way (shadcn-nsh's Toaster sits at the bottom and
+  has no option to sit elsewhere; the conversation's composer does the same). While the task waits on a question, its card sits above the composer and the composer has the focus.
   On the web the address names the open task (`#task=t3`), so a reload comes back to it and the browser's back
   leaves it. A daemon without task pages: nothing opens one, and a page opened anyway says the daemon is too old.
 - **记忆**: a search over earlier conversations (debounced; it takes seconds and says so; a clear button empties it),
@@ -198,8 +206,8 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   behind it in a card with a close button.
 - **Composer**: the field and the send button on one row. The daemon has no attachments, dictation or model
   choice, so the app shows none of them.
-- **Header**: "cutiepi", a status (the first that applies: 已断开，正在重连 / 你在操作浏览器 / 正在用浏览器 /
-  N 件事在等你 / 正在回复 / 空闲) and 更多 (整理上下文 after a confirmation, 设置). When the daemon refuses
+- **Header**: "cutiepi", a status (the first that applies: 已断开，正在重连 / 还没有模型 / 你在操作浏览器 / N 件事在等你 /
+  N 个任务在进行 / 正在用浏览器 / 正在回复 / 空闲) and 更多 (整理上下文 after a confirmation, 设置). When the daemon refuses
   整理上下文, the app says why in its own words, by the refusal's `code`.
 - On a narrow window (below 1024pt) there is no window chrome; the menu button opens the sidebar as a drawer.
 - **Account row** (sidebar footer): an avatar with the name's first character, the name (set in 设置, 我 / Me by
@@ -299,7 +307,8 @@ Return sends, or picks the first menu row while a menu is open.
 
 **ThinkingState** `variant?` (`steps` `reasoning` `search` `coding`), `working`, `activeLabel`, `doneLabel`, `rows:
 TraceRow[]` (`primary secondary? mono? add? del? href?`), `visibleRows?`, `query?`, `moreLabel?`, `expanded?` +
-`onExpandedChange?` (default: open while working), `defaultExpanded?`, `onRowPress?(row, i)`, `icon?`. With an icon
+`onExpandedChange?` (default: open while working), `defaultExpanded?`, `onRowPress?(row, i)`, `icon?`, `chevron?`
+(`toggle`, or `go`: the header goes somewhere, its chevron points right and does not turn). With an icon
 and `working={false}` it is the shell's one-line status under a reply.
 
 **LoadingState** `label`, `variant?` (`drive` `dots` `orbit`), `elapsed?` (seconds; counts from mount when left out).
@@ -326,7 +335,9 @@ customPlaceholder sentMessage startOver reopen`), `onSubmit?(answers)` (each `{ 
 **ToolChips** `steps: ToolStep[]` (`kind` `think` `write` `run` `read`, `label chip mono? detailMono? detail[]`, `key?` (keeps
 the row when labels repeat), `status?` (`running` a turning loader, `failed`, `stopped`: shown in place of the kind's icon)),
 `diffs?: { file, add, del }[]`, `diffLines?: Record<file, { text, tone: "add" | "del" | "ctx" }[]>`, `labels` (`header`,
-`more`), `defaultOpen?`, `onOpenChange?`, `onToggleRow?(label, open)`, `onDiffPress?(file)`, `onMorePress?()`.
+`more`), `defaultOpen?`, `wide?` (as wide as the conversation's column), `renderDetail?(step)` (what an open row shows
+instead of its detail lines, made only while open), `onOpenChange?`, `onToggleRow?(label, open)`, `onDiffPress?(file)`,
+`onMorePress?()`.
 
 **RecommendationCard** `options: RecommendationOption[]` (`key`, `body` parts: string, `{ entity }`, `{ value, tone? }`
 or `{ strong }`, `short`, `signal` 0 to 3, `tone` `green` `orange` `neutral`, `label`, `cta`, `ctaVariant?`), `labels`
@@ -369,7 +380,7 @@ unlike the button it stays when the sidebar is collapsed.
 ### shadcn-nsh
 
 `components/ui/` holds the shadcn-nsh components the app uses where Beautiful UI has nothing for the job:
-`alert`, `alert-dialog`, `avatar`, `card`, `dialog`, `empty`, `field`, `input`, `input-group`, `item`, `menu`, `pressable`, `select`,
+`alert`, `alert-dialog`, `avatar`, `card`, `code-block`, `dialog`, `empty`, `field`, `input`, `input-group`, `item`, `menu`, `pressable`, `select`,
 `separator`, `spinner`, `switch`, `tabs`, `toast`, and `button`, which `dialog`, `alert-dialog` and `toast` are built
 on (the screens use Beautiful UI's `Button`). They read their colors from `theme/theme.json` like the rest of the kit,
 and their geometry from `themes/cutiepi.ts` (see `PORTING.md`).

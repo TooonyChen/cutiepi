@@ -11,7 +11,6 @@
 
 import { Text, View, cleanup, effect, signal } from "nsh";
 import { Button } from "../components/Button";
-import { CodeBlock } from "../components/CodeBlock";
 import { AssistantMarkdown, AssistantMessage, AssistantText, Conversation, DateSeparator, NoticeRow, Turn, UserMessage } from "../components/Conversation";
 import { Icon } from "../components/Icon";
 import { LoaderGrid, LoadingState } from "../components/LoadingState";
@@ -28,6 +27,7 @@ import {
   AlertDialogTitle,
 } from "../components/ui/alert-dialog";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
+import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "../components/ui/code-block";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { toast } from "../components/ui/toast";
 import { dayLabel, duration, shortTime } from "../data/format";
@@ -89,37 +89,39 @@ function stepsHeader(item: Extract<TaskItem, { kind: "steps" }>): string {
 const INPUT_LABEL = { command: () => s.stepCommand, path: () => s.stepPath, url: () => s.stepUrl, input: () => s.stepInput };
 
 /**
- * An open step: what it was called with and what came back, each in Beautiful UI's CodeBlock with
- * Copy. The output is the tool's own text, untrusted: shown as plain text with no colouring, links
- * or markup, and copied exactly as it came.
+ * An open step: what it was called with and what came back, each in shadcn-nsh's CodeBlock (the
+ * owner's choice) with its heading and a copy button. The output is the tool's own text, untrusted:
+ * plain text in one colour with no Markdown, markup or links, wrapped as in a terminal, and copied
+ * exactly as it came. A failed step's output is in the block's danger tone.
  */
 function StepDetail(props: { step: StepEntry }) {
   const output = () => props.step.output ?? "";
-  const lines = () => output().replace(/\n+$/, "").split("\n");
   const kind = () => inputKind(props.step.tool, props.step.summary);
-  const labels = () => ({ copy: s.copy, copied: s.copied });
   return (
     <>
-      <CodeBlock
-        class="max-w-none"
-        filename={INPUT_LABEL[kind()]()}
-        lines={[props.step.summary]}
-        numbered={false}
-        highlight={kind() === "command"}
-        labels={labels()}
-        testID={`step-input-${props.step.n}`}
-      />
+      <CodeBlock size="sm" testID={`step-input-${props.step.n}`}>
+        <CodeBlockHeader>
+          <CodeBlockTitle>{INPUT_LABEL[kind()]()}</CodeBlockTitle>
+          <CodeBlockActions>
+            <CodeBlockCopyButton value={props.step.summary} testID={`step-input-${props.step.n}-copy`} />
+          </CodeBlockActions>
+        </CodeBlockHeader>
+        <If when={kind() === "command"} else={<CodeBlockContent wrap>{props.step.summary}</CodeBlockContent>}>
+          <CodeBlockContent wrap language="bash">
+            {props.step.summary}
+          </CodeBlockContent>
+        </If>
+      </CodeBlock>
       <If when={props.step.status !== "running" && output() !== ""}>
-        <CodeBlock
-          class="max-w-none"
-          filename={s.stepOutput}
-          lines={lines()}
-          code={output()}
-          numbered={false}
-          highlight={false}
-          labels={labels()}
-          testID={`step-output-${props.step.n}`}
-        />
+        <CodeBlock size="sm" variant={props.step.status === "error" ? "destructive" : "default"} testID={`step-output-${props.step.n}`}>
+          <CodeBlockHeader>
+            <CodeBlockTitle>{s.stepOutput}</CodeBlockTitle>
+            <CodeBlockActions>
+              <CodeBlockCopyButton value={output()} testID={`step-output-${props.step.n}-copy`} />
+            </CodeBlockActions>
+          </CodeBlockHeader>
+          <CodeBlockContent wrap>{output()}</CodeBlockContent>
+        </CodeBlock>
       </If>
       <If when={props.step.outputTruncated}>
         <Text class="text-[11.5px] text-ink-3">{s.taskStepCut(props.step.outputChars ?? 0)}</Text>

@@ -750,12 +750,6 @@ export const s = {
   get stepOutput() {
     return t("app.stepOutput");
   },
-  get copy() {
-    return t("app.copy");
-  },
-  get copied() {
-    return t("app.copied");
-  },
   get taskBack() {
     return t("app.taskBack");
   },

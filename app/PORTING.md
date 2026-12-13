@@ -107,6 +107,8 @@ coloured badge with letters), the loader grid and the task spinner (animations),
 | sidebar-nav | `renderFooter(collapsed)` draws the footer in place of the button, and stays visible when collapsed. | The account row. |
 | entity-chip | `onPress` (with `accessibilityLabel`, `testID`): the chip is an `nsh/base` Button with the same look and a hover fill; without it, the plain view as before. `RecommendationCard` passes its `{ entity }` parts through unchanged, so the question card's chip takes it. | The question card's task chip opens the task's page; nothing else makes the chip itself pressable. |
 | tool-chips | `ToolStep.key` (rows and their open state are kept by it, else by the label as before) and `ToolStep.status` (`running`: a turning LoaderCircle; `failed`: a red CircleX; `stopped`: an orange CircleSlash2, in place of the kind's icon). | The task page's steps: the same tool often runs several times in one run (rows keyed by label would collide), and the owner asked for a step's state as an icon rather than a word, which a string label cannot carry. |
+| tool-chips (2) | `wide` (620pt instead of 320pt) and `renderDetail(step)`: an open row shows what it returns in place of its detail lines, made only while the row is open. | The task page's opened steps hold two shadcn-nsh CodeBlocks (command and output), which the one-line detail rows cannot, and a run of 70 steps must not build 140 blocks it does not show. |
+| thinking-state | `chevron`: `go` draws a right chevron that does not turn, for a header that goes somewhere (`onExpandedChange` reports the press) instead of opening the trace. | The conversation's task status line opens the task's page; a down chevron promised it would unfold. A daemon without task pages keeps the down one. |
 
 ## shadcn-nsh
 
@@ -116,7 +118,7 @@ notice in `third-party/shadcn-nsh/`). It was copied in with its own CLI, `npx sh
 `add dialog menu avatar switch select tabs input field label separator tooltip toast kbd theme-shadcn`, reading the
 registry of the `v0.19.0` tag (served from a local checkout of that tag, as this machine cannot fetch GitHub raw
 files; `nsh-ui.json` names the tag's URL for later `diff`s). Later, `add alert-dialog card item pressable empty alert`
-and then `add input-group badge` at the same version, the same way: the tag's built registry (`public/r/`) served on a local port and passed with
+and then `add input-group badge` and later `add code-block` at the same version, the same way: the tag's built registry (`public/r/`) served on a local port and passed with
 `--registry http://127.0.0.1:<port>/{name}.json`. Each `add` writes its own `theme.json` and `DESIGN.md` and points
 `nsh-ui.json` at the local registry again; all three were undone each time. `kbd`, `label`, `tooltip` and `badge` were removed
 once nothing used them (Beautiful UI's `ValuePill` is the activity page's count) (the menu's shortcut is `MenuShortcut`; a field's label is `FieldLabel`). Copied files belong to
@@ -145,6 +147,7 @@ How it sits on our look, without changing the existing screens:
 | `components/ui/avatar.tsx` | `packages/ui/avatar.tsx` |
 | `components/ui/button.tsx` | `packages/ui/button.tsx` |
 | `components/ui/card.tsx` | `packages/ui/card.tsx` |
+| `components/ui/code-block.tsx` | `packages/ui/code-block.tsx` |
 | `components/ui/dialog.tsx` | `packages/ui/dialog.tsx` |
 | `components/ui/empty.tsx` | `packages/ui/empty.tsx` |
 | `components/ui/field.tsx` | `packages/ui/field.tsx` |
@@ -216,6 +219,9 @@ How it sits on our look, without changing the existing screens:
 - `app.shows("text:...")` also matches an input's placeholder and its value; `app.texts()` lists neither.
 - A Toast stays while the pointer rests on it (sonner's pause): on a phone the toast sits over the composer, so in
   Playwright the pointer is moved away before a screenshot.
+- shadcn-nsh 0.19.0's `Toaster` takes no props: it always sits at the bottom (right on a window 700pt or wider,
+  centre below), in an `Overlay` fixed to the root view. Moving it would mean editing the copied file, so a bottom
+  composer moves up while a toast shows instead (`screens/toastRoom.ts`, from `onToastEvent`).
 - One very tall browser viewport (over about 7000 CSS pixels at 2x) left parts of the page unpainted in Chromium, so
   the full gallery screenshots are taken in parts by scrolling.
 
