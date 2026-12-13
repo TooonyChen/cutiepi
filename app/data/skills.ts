@@ -1,29 +1,23 @@
 // The skills on the daemon (docs/api.md "Skills") as signals: the list, fetched when the socket is
 // ready and again on every `skills` event; reading one in full; deleting an added one. The app
-// only views and deletes: adding and changing a skill is asked of the assistant. A daemon from
+// only views and deletes: the assistant writes and changes skills itself. A daemon from
 // before skills answers 404, and the settings show no section. No UI here.
 
 import { signal } from "nsh";
 import { type Api, ApiError } from "./api";
 import type { SkillDetail, SkillList, SkillView } from "./types";
 
-/** Who a skill came from, as the app says it: shipped with cutiepi, added by the person, written by the assistant, or added (unknown by whom). */
+/** Who a skill came from, as the app says it: shipped with cutiepi, added by the person, written by the assistant, or added (a daemon that does not say by whom). */
 export type SkillOrigin = "bundled" | "person" | "assistant" | "added";
 
-const BY_ASSISTANT = new Set(["assistant", "cutiepi", "agent"]);
-const BY_PERSON = new Set(["person", "user", "you"]);
-
 /**
- * Where a skill came from. `bundled` is the daemon's own word; who wrote an added skill is read
- * from the field a daemon that knows names it (`createdBy`, `writtenBy`, `author`, or a source
- * of its own such as `assistant`); without one, an added skill is just added.
+ * Where a skill came from: the daemon's `author` (since the skills index), else `bundled` from its
+ * `source`; an added skill from a daemon that does not say who wrote it is just added.
  */
 export function skillOrigin(skill: SkillView): SkillOrigin {
-  if (skill.source === "bundled") return "bundled";
-  const by = (skill.createdBy ?? skill.writtenBy ?? skill.author ?? "").toLowerCase();
-  if (BY_ASSISTANT.has(by) || BY_ASSISTANT.has(skill.source)) return "assistant";
-  if (BY_PERSON.has(by) || BY_PERSON.has(skill.source)) return "person";
-  return "added";
+  const author = skill.author;
+  if (author === "assistant" || author === "person" || author === "bundled") return author as SkillOrigin;
+  return skill.source === "bundled" ? "bundled" : "added";
 }
 
 export type SkillReadResult = { ok: true; detail: SkillDetail } | { ok: false; gone: boolean; reason: string };

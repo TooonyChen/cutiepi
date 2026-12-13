@@ -1,9 +1,10 @@
 // 技能: the skills the assistant follows in its background tasks (docs/api.md "Skills"). The
-// owner decided: view and delete only; adding and changing one is asked of the assistant. At the
-// top what a skill is, the folder the daemon names and one line on how to add one; then the
-// list (name, description, where it came from: shipped with cutiepi, added by the person or
-// written by the assistant, its size, whether it has scripts, when it changed), with what the
-// daemon could not load; a skill opens to its SKILL.md and its text files, each as literal text
+// owner decided: view and delete only; the assistant writes and changes skills itself, or when
+// asked. At the top what a skill is, the folder the daemon names and one line on how to add one;
+// then the list (name, description, who wrote it: shipped with cutiepi, added by the person or
+// written by the assistant, from the daemon's `author`, its size, whether it has scripts, when
+// and by whom it last changed), with what the daemon could not load; a skill opens to its
+// SKILL.md, its text files and the earlier texts of its SKILL.md, each as literal text
 // in a CodeBlock (a skill is instructions for the model: never rendered as markup, its links
 // never followed), and 删除技能 for one that may be deleted, asking first. Kept current by the
 // `skills` event. A daemon from before skills shows no section (screens/settings/Settings.tsx).
@@ -32,7 +33,7 @@ import { Spinner } from "../../components/ui/spinner";
 import { colors } from "../../lib/ui/theme";
 import { ago, fileSize } from "../../data/format";
 import { type SkillReadResult, type Skills, skillOrigin } from "../../data/skills";
-import type { SkillView } from "../../data/types";
+import type { SkillDetail, SkillView } from "../../data/types";
 import { s } from "../../strings";
 import { shadow } from "../../theme/tokens";
 import { Actions, notify } from "./common";
@@ -51,16 +52,26 @@ export function originText(skill: SkillView): string {
   }
 }
 
-/** One line about a skill: where it came from, its size, scripts, when it changed, and whether tasks are told of it. */
+/** When and by whom it last changed: the daemon's index where it keeps one, else the file's time. */
+function changedText(skill: SkillView, now: number): string | undefined {
+  if (skill.changedAt) return skill.changedBy === "assistant" ? s.skillChangedByAssistant(ago(skill.changedAt, now)) : s.skillChangedByPerson(ago(skill.changedAt, now));
+  return skill.modifiedAt ? s.skillChanged(ago(skill.modifiedAt, now)) : undefined;
+}
+
+/** One line about a skill: who wrote it, its size, scripts, its latest change, and whether tasks are told of it. */
 function metaLine(skill: SkillView, now: number): string {
+  const changed = changedText(skill, now);
   return [
     originText(skill),
     fileSize(skill.size),
     ...(skill.hasScripts ? [s.skillHasScripts] : []),
-    ...(skill.modifiedAt ? [s.skillChanged(ago(skill.modifiedAt, now))] : []),
+    ...(changed ? [changed] : []),
     ...(skill.sessions && skill.sessions.length === 0 ? [s.skillNoSessions] : []),
   ].join(" · ");
 }
+
+/** Who wrote an earlier text, in words. */
+const byText = (by: string, task?: string) => (by === "assistant" ? (task ? s.skillByAssistantTask(task) : s.skillByAssistant) : s.skillByPerson);
 
 /** Why a delete was refused, by the daemon's `code`, in the app's words. */
 export function skillRefusal(code: string | undefined, reason: string): string {
@@ -148,9 +159,16 @@ function SkillReader(props: { skills: Skills; id: string; now: number; onBack: (
                   {detail().skill.description}
                 </Text>
                 <FieldDescription testID="skill-meta">{metaLine(detail().skill, props.now)}</FieldDescription>
+                <If when={detail().skill.createdAt}>
+                  <FieldDescription testID="skill-written">
+                    {detail().skill.author === "assistant" && detail().skill.createdByTask
+                      ? s.skillWrittenByTask(detail().skill.createdByTask ?? "", ago(detail().skill.createdAt ?? "", props.now))
+                      : s.skillFirstSeen(ago(detail().skill.createdAt ?? "", props.now))}
+                  </FieldDescription>
+                </If>
                 <Text class="select-text font-mono text-[11.5px] text-ink-3">{detail().skill.location}</Text>
                 <FileText title="SKILL.md" text={detail().text} truncated={detail().textTruncated} testID="skill-file-SKILL.md" />
-                <Each of={detail().files.filter((file) => file.path !== "SKILL.md")} key={(file: { path: string }) => file.path}>
+                <Each of={detail().files.filter((file) => file.path !== "SKILL.md")} key={(file: SkillDetail["files"][number]) => file.path}>
                   {(file) => (
                     <If
                       when={!file().binary && file().text !== undefined}
@@ -160,6 +178,20 @@ function SkillReader(props: { skills: Skills; id: string; now: number; onBack: (
                     </If>
                   )}
                 </Each>
+                <If when={(detail().history?.length ?? 0) > 0}>
+                  <Text class="pb-0.5 pt-3 text-[13px] font-medium text-ink" testID="skill-history">
+                    {s.skillHistory}
+                  </Text>
+                  <Each of={detail().history ?? []} key={(h: NonNullable<SkillDetail["history"]>[number]) => h.replacedAt}>
+                    {(h, i) => (
+                      <FileText
+                        title={s.skillHistoryEntry(ago(h().replacedAt, props.now), byText(h().by, h().byTask))}
+                        text={h().text}
+                        testID={`skill-history-${i()}`}
+                      />
+                    )}
+                  </Each>
+                </If>
                 <If when={detail().skill.deletable}>
                   <Actions>
                     <Button variant="secondary" size="sm" label={s.skillDelete} leading={<Icon glyph="trash" size={14} />} onPress={() => askDelete.set(true)} testID="skill-delete" />

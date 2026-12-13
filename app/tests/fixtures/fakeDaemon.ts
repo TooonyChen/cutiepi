@@ -19,6 +19,8 @@ import type {
   FollowupCheck,
   FollowupView,
   ListedModel,
+  SkillDetail,
+  SkillView,
   Message,
   ModelView,
   SettingsView,
@@ -169,6 +171,85 @@ export function seedFollowups(): FollowupView[] {
   ]
     .map((item) => ({ status: "active" as const, ...item }) as FollowupView)
     .map(numbered);
+}
+
+/** The skills the fake daemon starts with: one the assistant wrote and changed, one the person added (with a script and a binary), one bundled. */
+export function seedSkills(): Array<{ view: SkillView; text: string; files: SkillDetail["files"]; history?: SkillDetail["history"] }> {
+  const dir = "/home/me/.cutiepi/pi-agent/skills";
+  const notes = "---\nname: meeting-notes\ndescription: Write meeting notes the way the person likes them.\n---\n\n# Meeting notes\n\n1. **Decisions** first, then actions with owners.\n2. Keep it under one page.\n";
+  const pdf = "---\nname: pdf-tools\ndescription: Extract text and tables from PDF files.\n---\n\n# PDF tools\n\nRun `scripts/extract.sh <file>`. <script>alert(1)</script>\nSee [the guide](javascript:alert(2)) and https://example.com/pdf-guide\n";
+  return [
+    {
+      view: {
+        id: "added:meeting-notes",
+        name: "meeting-notes",
+        description: "Write meeting notes the way the person likes them.",
+        source: "added",
+        location: `${dir}/meeting-notes/SKILL.md`,
+        size: notes.length,
+        files: [{ path: "SKILL.md", size: notes.length }],
+        hasScripts: false,
+        modifiedAt: fromNow(-120),
+        sessions: ["background"],
+        deletable: true,
+        author: "assistant",
+        createdAt: fromNow(-3 * 1440),
+        createdByTask: "t14",
+        changedAt: fromNow(-120),
+        changedBy: "assistant",
+        changedByTask: "t17",
+        versions: 1,
+      },
+      text: notes,
+      files: [{ path: "SKILL.md", size: notes.length, text: notes }],
+      history: [{ replacedAt: fromNow(-120), by: "assistant", byTask: "t14", text: "---\nname: meeting-notes\ndescription: Meeting notes.\n---\n\nDecisions first.\n" }],
+    },
+    {
+      view: {
+        id: "added:pdf-tools",
+        name: "pdf-tools",
+        description: "Extract text and tables from PDF files. <b>Use when reading PDFs.</b>",
+        source: "added",
+        location: `${dir}/pdf-tools/SKILL.md`,
+        size: 2840 + 9001,
+        files: [
+          { path: "SKILL.md", size: pdf.length },
+          { path: "scripts/extract.sh", size: 1928 },
+          { path: "assets/logo.png", size: 9001 },
+        ],
+        hasScripts: true,
+        modifiedAt: fromNow(-2 * 1440),
+        sessions: ["background"],
+        deletable: true,
+        author: "person",
+        createdAt: fromNow(-10 * 1440),
+      },
+      text: pdf,
+      files: [
+        { path: "SKILL.md", size: pdf.length, text: pdf },
+        { path: "scripts/extract.sh", size: 1928, text: "#!/bin/sh\npdftotext \"$1\" -\n" },
+        { path: "assets/logo.png", size: 9001, binary: true },
+      ],
+    },
+    {
+      view: {
+        id: "bundled:house-style",
+        name: "house-style",
+        description: "How cutiepi writes reports.",
+        source: "bundled",
+        location: "/opt/cutiepi/skills/house-style/SKILL.md",
+        size: 400,
+        files: [{ path: "SKILL.md", size: 400 }],
+        hasScripts: false,
+        modifiedAt: fromNow(-30 * 1440),
+        sessions: [],
+        deletable: false,
+        author: "bundled",
+      },
+      text: "---\nname: house-style\ndescription: How cutiepi writes reports.\ndisable-model-invocation: true\n---\n\nShort sentences.\n",
+      files: [{ path: "SKILL.md", size: 400 }],
+    },
+  ];
 }
 
 export function createFakeDaemon() {
@@ -332,7 +413,21 @@ export function createFakeDaemon() {
     noChecking?: boolean;
     /** A check asked for now is accepted but never starts (no place under the cap on live sessions). */
     checkNeverStarts?: boolean;
+    /** A daemon from before skills: 404 on their routes. */
+    noSkills?: boolean;
+    /** A daemon from before the skills index: no `author`, `createdAt`, changes or history. */
+    noSkillAuthors?: boolean;
+    /** A refusal code DELETE /skills/:id answers with (outside: 400, bundled: 409, unknown_skill: 404). */
+    refuseSkill?: string;
   } = {};
+  /** The skills on disk, with each one's files as GET /skills/:id gives them. */
+  let skills: Array<{ view: SkillView; text: string; files: SkillDetail["files"]; history?: SkillDetail["history"] }> = seedSkills();
+  const skillProblems = [{ path: "/home/me/.cutiepi/pi-agent/skills/broken/SKILL.md", message: "description is required" }];
+  const skillView = (view: SkillView): SkillView => {
+    if (!state.noSkillAuthors) return view;
+    const { author: _a, createdAt: _c, createdByTask: _t, changedAt: _ca, changedBy: _cb, changedByTask: _ct, versions: _v, ...rest } = view;
+    return rest;
+  };
   let followups: FollowupView[] = seedFollowups();
   const traces = seedTraces();
   /** The list as a daemon without check records gives it. */
@@ -906,6 +1001,30 @@ export function createFakeDaemon() {
       }
       return json(200, { followup: item });
     }
+    if (path === "/skills" || path.startsWith("/skills/")) {
+      if (state.noSkills) return json(404, { error: `no route ${path}` });
+      if (path === "/skills") return json(200, { directory: "/home/me/.cutiepi/pi-agent/skills", skills: skills.map((x) => skillView(x.view)), problems: skillProblems });
+      const id = decodeURIComponent(path.slice("/skills/".length));
+      const found = skills.find((x) => x.view.id === id);
+      if (request.method === "DELETE") {
+        calls[calls.length - 1] = `DELETE /skills/${id}`;
+        const code = state.refuseSkill ?? (!found ? "unknown_skill" : found.view.source === "bundled" ? "bundled" : undefined);
+        if (code === "unknown_skill") return json(404, { error: "there is no such skill", code });
+        if (code === "bundled") return json(409, { error: "this skill ships with cutiepi and cannot be deleted", code });
+        if (code) return json(400, { error: "that is not a skill in the skills directory", code });
+        skills = skills.filter((x) => x.view.id !== id);
+        setTimeout(() => push({ type: "skills" }), 0);
+        return json(200, { removed: true });
+      }
+      if (!found) return json(404, { error: "there is no such skill" });
+      return json(200, {
+        skill: skillView(found.view),
+        text: found.text,
+        textTruncated: false,
+        files: found.files,
+        ...(found.history && !state.noSkillAuthors ? { history: found.history } : {}),
+      });
+    }
     if (path === "/browser") return json(200, browser);
     if (path === "/browser/takeover" || path === "/browser/handback") {
       browser.control = path.endsWith("takeover") ? "user" : "assistant";
@@ -1246,6 +1365,24 @@ export function createFakeDaemon() {
       Object.assign(t, { status: "done", waiting: false, finishedAt: at, summary: "都整理好了。" });
       putEntry(id, { n: nextN(id), at, kind: "result", status: "done", summary: "都整理好了。" });
       touch(t);
+    },
+    /** A task wrote a new skill; the daemon noticed and says so. */
+    addSkill(name: string, description: string) {
+      const at = new Date().toISOString();
+      skills = [
+        ...skills,
+        {
+          view: { id: `added:${name}`, name, description, source: "added", location: `/home/me/.cutiepi/pi-agent/skills/${name}/SKILL.md`, size: 120, files: [{ path: "SKILL.md", size: 120 }], hasScripts: false, modifiedAt: at, sessions: ["background"], deletable: true, author: "assistant", createdAt: at, createdByTask: "t3" },
+          text: `---\nname: ${name}\ndescription: ${description}\n---\n`,
+          files: [{ path: "SKILL.md", size: 120 }],
+        },
+      ];
+      push({ type: "skills" });
+    },
+    /** A daemon with no skills yet. */
+    clearSkills() {
+      skills = [];
+      skillProblems.length = 0;
     },
     setBrowser(control: BrowserState["control"], task?: string) {
       browser.control = control;

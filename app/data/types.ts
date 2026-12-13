@@ -478,10 +478,20 @@ export interface SkillView {
   sessions: string[];
   disableModelInvocation?: boolean;
   deletable: boolean;
-  /** Who wrote an added skill, where the daemon says so (any of these names): the person or the assistant. */
-  createdBy?: string;
-  writtenBy?: string;
-  author?: string;
+  /**
+   * Who wrote it: `bundled`, `assistant` (a background task created it, `createdByTask`) or
+   * `person` (it appeared outside any task). Absent from a daemon from before the skills index.
+   */
+  author?: "bundled" | "assistant" | "person" | (string & {});
+  /** When the daemon first saw it. */
+  createdAt?: string;
+  createdByTask?: string;
+  /** The latest change since: when, by whom (`assistant` or `person`), by which task. */
+  changedAt?: string;
+  changedBy?: "assistant" | "person" | (string & {});
+  changedByTask?: string;
+  /** How many earlier texts of its SKILL.md are kept. */
+  versions?: number;
 }
 
 export interface SkillProblem {
@@ -501,6 +511,8 @@ export interface SkillDetail {
   text: string;
   textTruncated: boolean;
   files: Array<SkillFileView & { text?: string; truncated?: boolean; binary?: boolean }>;
+  /** Earlier texts of its SKILL.md, newest first: when each was replaced and who had written it. Absent from an older daemon. */
+  history?: Array<{ replacedAt: string; by: string; byTask?: string; text: string }>;
 }
 
 // ---------- connectors (docs/api.md "Connectors" and "GitHub") ----------

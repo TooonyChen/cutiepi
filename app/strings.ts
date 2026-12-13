@@ -1541,4 +1541,299 @@ export const s = {
   get sectionConnectors() {
     return t("app.sectionConnectors");
   },
+  skillChangedByAssistant: (when: string | number) => t("app.skillChangedByAssistant", { when }),
+  skillChangedByPerson: (when: string | number) => t("app.skillChangedByPerson", { when }),
+  skillWrittenByTask: (task: string | number, when: string | number) => t("app.skillWrittenByTask", { task, when }),
+  skillFirstSeen: (when: string | number) => t("app.skillFirstSeen", { when }),
+  get skillHistory() {
+    return t("app.skillHistory");
+  },
+  skillHistoryEntry: (when: string | number, by: string | number) => t("app.skillHistoryEntry", { when, by }),
+  get skillByAssistant() {
+    return t("app.skillByAssistant");
+  },
+  get skillByPerson() {
+    return t("app.skillByPerson");
+  },
+  skillByAssistantTask: (task: string | number) => t("app.skillByAssistantTask", { task }),
+  get connectorsIntro() {
+    return t("app.connectorsIntro");
+  },
+  get connectorsFrontNote() {
+    return t("app.connectorsFrontNote");
+  },
+  get connectorsAdd() {
+    return t("app.connectorsAdd");
+  },
+  get connectorsEmpty() {
+    return t("app.connectorsEmpty");
+  },
+  get connectorStateOff() {
+    return t("app.connectorStateOff");
+  },
+  get connectorStateConnecting() {
+    return t("app.connectorStateConnecting");
+  },
+  get connectorStateConnected() {
+    return t("app.connectorStateConnected");
+  },
+  get connectorStateNeedsSignIn() {
+    return t("app.connectorStateNeedsSignIn");
+  },
+  connectorStateError: (reason: string | number) => t("app.connectorStateError", { reason }),
+  get connectorStateErrorPlain() {
+    return t("app.connectorStateErrorPlain");
+  },
+  get connectorToolsOne() {
+    return t("app.connectorToolsOne");
+  },
+  connectorToolsMany: (n: string | number) => t("app.connectorToolsMany", { n }),
+  get connectorAll() {
+    return t("app.connectorAll");
+  },
+  connectorOpenFor: (title: string | number) => t("app.connectorOpenFor", { title }),
+  get connectorEnabled() {
+    return t("app.connectorEnabled");
+  },
+  get connectorEnabledHint() {
+    return t("app.connectorEnabledHint");
+  },
+  get connectorBackground() {
+    return t("app.connectorBackground");
+  },
+  get connectorBackgroundHint() {
+    return t("app.connectorBackgroundHint");
+  },
+  get connectorChecker() {
+    return t("app.connectorChecker");
+  },
+  get connectorCheckerHint() {
+    return t("app.connectorCheckerHint");
+  },
+  get connectorAskAll() {
+    return t("app.connectorAskAll");
+  },
+  get connectorAskAllHint() {
+    return t("app.connectorAskAllHint");
+  },
+  get connectorReconnect() {
+    return t("app.connectorReconnect");
+  },
+  get connectorDelete() {
+    return t("app.connectorDelete");
+  },
+  connectorDeleteTitle: (title: string | number) => t("app.connectorDeleteTitle", { title }),
+  get connectorDeleteBody() {
+    return t("app.connectorDeleteBody");
+  },
+  connectorDeleted: (title: string | number) => t("app.connectorDeleted", { title }),
+  get connectorReconnected() {
+    return t("app.connectorReconnected");
+  },
+  get connectorTools() {
+    return t("app.connectorTools");
+  },
+  get connectorNoTools() {
+    return t("app.connectorNoTools");
+  },
+  get connectorMarkReadOnly() {
+    return t("app.connectorMarkReadOnly");
+  },
+  get connectorMarkOutward() {
+    return t("app.connectorMarkOutward");
+  },
+  get connectorMarkChecker() {
+    return t("app.connectorMarkChecker");
+  },
+  get connectorRemote() {
+    return t("app.connectorRemote");
+  },
+  get connectorLocal() {
+    return t("app.connectorLocal");
+  },
+  connectorSignInTitle: (title: string | number) => t("app.connectorSignInTitle", { title }),
+  get connectorSignInBody() {
+    return t("app.connectorSignInBody");
+  },
+  get connectorSignIn() {
+    return t("app.connectorSignIn");
+  },
+  get connectorSignOut() {
+    return t("app.connectorSignOut");
+  },
+  get connectorSignedIn() {
+    return t("app.connectorSignedIn");
+  },
+  get connectorOpenAuth() {
+    return t("app.connectorOpenAuth");
+  },
+  get connectorPasteLabel() {
+    return t("app.connectorPasteLabel");
+  },
+  get connectorPastePlaceholder() {
+    return t("app.connectorPastePlaceholder");
+  },
+  get connectorComplete() {
+    return t("app.connectorComplete");
+  },
+  get connectorCancelSignIn() {
+    return t("app.connectorCancelSignIn");
+  },
+  connectorSignInExpires: (time: string | number) => t("app.connectorSignInExpires", { time }),
+  get connectorSignInDone() {
+    return t("app.connectorSignInDone");
+  },
+  get connectorSignInRefreshed() {
+    return t("app.connectorSignInRefreshed");
+  },
+  get connectorSignedOut() {
+    return t("app.connectorSignedOut");
+  },
+  get connectorCodeWrongAddress() {
+    return t("app.connectorCodeWrongAddress");
+  },
+  get connectorCodeWrongState() {
+    return t("app.connectorCodeWrongState");
+  },
+  get connectorCodeNoFlow() {
+    return t("app.connectorCodeNoFlow");
+  },
+  connectorCodeProviderRefused: (detail: string | number) => t("app.connectorCodeProviderRefused", { detail }),
+  connectorCodeFailed: (detail: string | number) => t("app.connectorCodeFailed", { detail }),
+  get connectorCodeNoOauth() {
+    return t("app.connectorCodeNoOauth");
+  },
+  get connectorCodeUnknown() {
+    return t("app.connectorCodeUnknown");
+  },
+  connectorCodeOther: (reason: string | number) => t("app.connectorCodeOther", { reason }),
+  get connectorAddTitle() {
+    return t("app.connectorAddTitle");
+  },
+  get connectorPresets() {
+    return t("app.connectorPresets");
+  },
+  get connectorRecommended() {
+    return t("app.connectorRecommended");
+  },
+  get connectorCanSend() {
+    return t("app.connectorCanSend");
+  },
+  get connectorOwn() {
+    return t("app.connectorOwn");
+  },
+  get connectorOwnHint() {
+    return t("app.connectorOwnHint");
+  },
+  get connectorKindRemote() {
+    return t("app.connectorKindRemote");
+  },
+  get connectorKindLocal() {
+    return t("app.connectorKindLocal");
+  },
+  get connectorName() {
+    return t("app.connectorName");
+  },
+  get connectorNameHint() {
+    return t("app.connectorNameHint");
+  },
+  get connectorTitle() {
+    return t("app.connectorTitle");
+  },
+  get connectorUrl() {
+    return t("app.connectorUrl");
+  },
+  get connectorUrlHint() {
+    return t("app.connectorUrlHint");
+  },
+  get connectorHeaders() {
+    return t("app.connectorHeaders");
+  },
+  get connectorHeadersHint() {
+    return t("app.connectorHeadersHint");
+  },
+  get connectorHeaderName() {
+    return t("app.connectorHeaderName");
+  },
+  get connectorHeaderValue() {
+    return t("app.connectorHeaderValue");
+  },
+  get connectorAddHeader() {
+    return t("app.connectorAddHeader");
+  },
+  get connectorClientId() {
+    return t("app.connectorClientId");
+  },
+  get connectorClientSecret() {
+    return t("app.connectorClientSecret");
+  },
+  get connectorOauthHint() {
+    return t("app.connectorOauthHint");
+  },
+  get connectorScope() {
+    return t("app.connectorScope");
+  },
+  get connectorCommand() {
+    return t("app.connectorCommand");
+  },
+  get connectorCommandHint() {
+    return t("app.connectorCommandHint");
+  },
+  get connectorArgs() {
+    return t("app.connectorArgs");
+  },
+  get connectorArgsHint() {
+    return t("app.connectorArgsHint");
+  },
+  get connectorEnv() {
+    return t("app.connectorEnv");
+  },
+  get connectorEnvName() {
+    return t("app.connectorEnvName");
+  },
+  get connectorAddEnv() {
+    return t("app.connectorAddEnv");
+  },
+  get connectorRemoveRow() {
+    return t("app.connectorRemoveRow");
+  },
+  get connectorLocalWarningTitle() {
+    return t("app.connectorLocalWarningTitle");
+  },
+  get connectorLocalWarning() {
+    return t("app.connectorLocalWarning");
+  },
+  get connectorDocs() {
+    return t("app.connectorDocs");
+  },
+  connectorNeeds: (fields: string | number) => t("app.connectorNeeds", { fields }),
+  get connectorBack() {
+    return t("app.connectorBack");
+  },
+  get connectorCreate() {
+    return t("app.connectorCreate");
+  },
+  connectorAdded: (title: string | number) => t("app.connectorAdded", { title }),
+  get connectorRequired() {
+    return t("app.connectorRequired");
+  },
+  get connectorSaved() {
+    return t("app.connectorSaved");
+  },
+  get githubTitle() {
+    return t("app.githubTitle");
+  },
+  get githubNote() {
+    return t("app.githubNote");
+  },
+  get githubNotInstalled() {
+    return t("app.githubNotInstalled");
+  },
+  githubVersion: (version: string | number) => t("app.githubVersion", { version }),
+  get githubNotLoggedIn() {
+    return t("app.githubNotLoggedIn");
+  },
+  githubActive: (host: string | number, login: string | number) => t("app.githubActive", { host, login }),
+  githubAccount: (host: string | number, login: string | number) => t("app.githubAccount", { host, login }),
+  githubProblem: (problem: string | number) => t("app.githubProblem", { problem }),
 };

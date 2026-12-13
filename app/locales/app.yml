@@ -2175,8 +2175,8 @@ app.skillsIntroTitle:
   zh: "技能是助手在后台任务里遵循的说明。"
 
 app.skillsIntroBody:
-  en: "The assistant adds and changes them: ask it for one (“write meeting notes this way from now on, as a skill”), and it may write one by itself too. Here you can read and delete them. Anyone who can write to the skills folder on the assistant's machine can change what the assistant does."
-  zh: "助手会加技能、改技能：可以让它加一个（比如“以后会议纪要都这样写，记成一个技能”），它也可能自己写一个。这里可以查看和删除。能写入助手那台电脑上技能文件夹的人，都能改变助手的做法。"
+  en: "The assistant writes and improves them itself when it finds a way of working worth keeping, and you can ask it to (“remember to always write meeting notes this way, as a skill”). Each shows who wrote it and when, and what it said before a change. Delete any you do not want: a skill written because a page or an email told the assistant to would be a mistake worth deleting. Anyone who can write to the skills folder on the assistant's machine can change what the assistant does."
+  zh: "助手发现值得保留的做法时，会自己写技能、改进技能；你也可以让它写（比如“以后会议纪要都这样写，记成一个技能”）。每个技能都写明是谁、什么时候写的，改过的还留着以前的内容。不想要的就删掉：如果哪个技能是因为网页或邮件让助手写才写的，那是个错，应该删。能写入助手那台电脑上技能文件夹的人，都能改变助手的做法。"
 
 app.skillsHowToAdd:
   en: "To add one, ask cutiepi in the conversation."
@@ -2285,3 +2285,455 @@ app.skillOpenFor:
 app.sectionConnectors:
   en: "Connectors"
   zh: "连接器"
+
+app.skillChangedByAssistant:
+  en: "cutiepi changed it %{when}"
+  zh: "cutiepi %{when}改过"
+
+app.skillChangedByPerson:
+  en: "Changed %{when}, outside cutiepi"
+  zh: "%{when}在 cutiepi 之外改过"
+
+app.skillWrittenByTask:
+  en: "Written by task %{task} %{when}"
+  zh: "任务 %{task} %{when}写的"
+
+app.skillFirstSeen:
+  en: "First seen %{when}"
+  zh: "%{when}第一次出现"
+
+app.skillHistory:
+  en: "Earlier versions of SKILL.md"
+  zh: "SKILL.md 以前的版本"
+
+app.skillHistoryEntry:
+  en: "Replaced %{when} · written by %{by}"
+  zh: "%{when}被替换 · 写的人：%{by}"
+
+app.skillByAssistant:
+  en: "cutiepi"
+  zh: "cutiepi"
+
+app.skillByPerson:
+  en: "you, or someone outside cutiepi"
+  zh: "你，或 cutiepi 之外的人"
+
+app.skillByAssistantTask:
+  en: "cutiepi (task %{task})"
+  zh: "cutiepi（任务 %{task}）"
+
+app.connectorsIntro:
+  en: "A connector is a service or a program whose tools cutiepi's background tasks can use: a mail account, a calendar, a tool server on your machine."
+  zh: "连接器是一个服务或一个程序，cutiepi 的后台任务可以用它的工具：一个邮箱、一份日历、你电脑上的工具服务。"
+
+app.connectorsFrontNote:
+  en: "The assistant you talk to never uses a connector itself: it hands the work to a background task."
+  zh: "和你说话的助手自己从不用连接器，它会把事情交给后台任务。"
+
+app.connectorsAdd:
+  en: "Add a connector"
+  zh: "添加连接器"
+
+app.connectorsEmpty:
+  en: "No connectors yet"
+  zh: "还没有连接器"
+
+app.connectorStateOff:
+  en: "Off"
+  zh: "已关闭"
+
+app.connectorStateConnecting:
+  en: "Connecting"
+  zh: "正在连接"
+
+app.connectorStateConnected:
+  en: "Connected"
+  zh: "已连接"
+
+app.connectorStateNeedsSignIn:
+  en: "Needs signing in"
+  zh: "需要登录"
+
+app.connectorStateError:
+  en: "Error: %{reason}"
+  zh: "出错了：%{reason}"
+
+app.connectorStateErrorPlain:
+  en: "Error"
+  zh: "出错了"
+
+app.connectorToolsOne:
+  en: "1 tool"
+  zh: "1 个工具"
+
+app.connectorToolsMany:
+  en: "%{n} tools"
+  zh: "%{n} 个工具"
+
+app.connectorAll:
+  en: "All connectors"
+  zh: "所有连接器"
+
+app.connectorOpenFor:
+  en: "Open the connector: %{title}"
+  zh: "打开连接器：%{title}"
+
+app.connectorEnabled:
+  en: "On"
+  zh: "启用"
+
+app.connectorEnabledHint:
+  en: "Off keeps it without connecting it anywhere."
+  zh: "关掉后保留设置，但哪里都不连。"
+
+app.connectorBackground:
+  en: "Background tasks"
+  zh: "后台任务"
+
+app.connectorBackgroundHint:
+  en: "Background tasks can use all of this connector's tools. A tool that the service does not mark as read-only (sending, deleting, changing) is used only after you said so yourself, in the task or in the conversation."
+  zh: "后台任务可以用这个连接器的所有工具。服务没标成只读的工具（发送、删除、修改），要你自己在任务里或对话里说过才会用。"
+
+app.connectorChecker:
+  en: "Follow-up checks"
+  zh: "跟进检查"
+
+app.connectorCheckerHint:
+  en: "Follow-up checks can use only the tools the service marks as read-only. The service decides what it marks; cutiepi believes it. A service that marks nothing gives the checks nothing."
+  zh: "跟进检查只能用服务标成只读的工具。标不标由服务决定，cutiepi 相信它的标注。什么都不标的服务，跟进检查就什么都用不了。"
+
+app.connectorAskAll:
+  en: "Ask before every action"
+  zh: "每个动作都先问"
+
+app.connectorAskAllHint:
+  en: "Also tools marked as read-only wait for your words."
+  zh: "标成只读的工具也要等你同意。"
+
+app.connectorReconnect:
+  en: "Reconnect"
+  zh: "重新连接"
+
+app.connectorDelete:
+  en: "Delete connector"
+  zh: "删除连接器"
+
+app.connectorDeleteTitle:
+  en: "Delete the connector “%{title}”?"
+  zh: "删除连接器「%{title}」？"
+
+app.connectorDeleteBody:
+  en: "Its settings and its sign-in are removed. Running tasks lose its tools."
+  zh: "它的设置和登录都会删掉，正在做的任务也不能再用它的工具。"
+
+app.connectorDeleted:
+  en: "Deleted “%{title}”"
+  zh: "删掉了「%{title}」"
+
+app.connectorReconnected:
+  en: "Checked again"
+  zh: "重新检查过了"
+
+app.connectorTools:
+  en: "Tools"
+  zh: "工具"
+
+app.connectorNoTools:
+  en: "No tools found yet. They show once a check connects."
+  zh: "还没找到工具，连上之后会显示。"
+
+app.connectorMarkReadOnly:
+  en: "Read-only"
+  zh: "只读"
+
+app.connectorMarkOutward:
+  en: "Needs your words"
+  zh: "要你同意"
+
+app.connectorMarkChecker:
+  en: "For follow-up checks"
+  zh: "跟进检查可用"
+
+app.connectorRemote:
+  en: "Address"
+  zh: "地址"
+
+app.connectorLocal:
+  en: "Program"
+  zh: "程序"
+
+app.connectorSignInTitle:
+  en: "Sign in to %{title}"
+  zh: "登录 %{title}"
+
+app.connectorSignInBody:
+  en: "A page of the service opens. After you approve, it sends your browser back to an address on the assistant's machine. If you are on that machine, the sign-in completes by itself. If not, the page will fail to load: copy the whole address from the address bar (it starts with http://127.0.0.1) and paste it here."
+  zh: "会打开服务的页面。你同意后，它会把浏览器送回助手那台电脑上的一个地址。如果你就在那台电脑上，登录会自己完成；如果不在，那个页面会打不开：把地址栏里的完整地址复制下来（以 http://127.0.0.1 开头），粘贴到这里。"
+
+app.connectorSignIn:
+  en: "Sign in"
+  zh: "登录"
+
+app.connectorSignOut:
+  en: "Sign out"
+  zh: "退出登录"
+
+app.connectorSignedIn:
+  en: "Signed in"
+  zh: "已登录"
+
+app.connectorOpenAuth:
+  en: "Open the sign-in page"
+  zh: "打开登录页面"
+
+app.connectorPasteLabel:
+  en: "The address the browser ended on"
+  zh: "浏览器最后停在的地址"
+
+app.connectorPastePlaceholder:
+  en: "http://127.0.0.1:…/callback?code=…"
+  zh: "http://127.0.0.1:…/callback?code=…"
+
+app.connectorComplete:
+  en: "Finish signing in"
+  zh: "完成登录"
+
+app.connectorCancelSignIn:
+  en: "Cancel"
+  zh: "取消"
+
+app.connectorSignInExpires:
+  en: "This sign-in ends at %{time} if not finished."
+  zh: "没完成的话，这次登录 %{time} 失效。"
+
+app.connectorSignInDone:
+  en: "Signed in"
+  zh: "登录好了"
+
+app.connectorSignInRefreshed:
+  en: "Signed in again, without the browser"
+  zh: "不用浏览器就重新登录好了"
+
+app.connectorSignedOut:
+  en: "Signed out"
+  zh: "已退出登录"
+
+app.connectorCodeWrongAddress:
+  en: "That is not the address the sign-in returns to. Copy the whole address from the address bar again."
+  zh: "这不是登录要回到的地址。请重新从地址栏复制完整地址。"
+
+app.connectorCodeWrongState:
+  en: "That address belongs to an earlier sign-in. Use the address from the sign-in you just did."
+  zh: "这个地址属于之前的一次登录。请用刚才这次登录的地址。"
+
+app.connectorCodeNoFlow:
+  en: "No sign-in is waiting: it ended after 10 minutes or finished already. Start it again."
+  zh: "没有等着完成的登录：已经过了 10 分钟，或者已经完成了。请重新开始。"
+
+app.connectorCodeProviderRefused:
+  en: "The service did not approve the sign-in (%{detail})."
+  zh: "服务没有同意这次登录（%{detail}）。"
+
+app.connectorCodeFailed:
+  en: "The sign-in failed: %{detail}"
+  zh: "登录没成功：%{detail}"
+
+app.connectorCodeNoOauth:
+  en: "This connector does not sign in this way."
+  zh: "这个连接器不用这种方式登录。"
+
+app.connectorCodeUnknown:
+  en: "This connector is gone."
+  zh: "这个连接器已经没有了。"
+
+app.connectorCodeOther:
+  en: "Not done: %{reason}"
+  zh: "没办成：%{reason}"
+
+app.connectorAddTitle:
+  en: "Add a connector"
+  zh: "添加连接器"
+
+app.connectorPresets:
+  en: "Ready to fill in"
+  zh: "现成的"
+
+app.connectorRecommended:
+  en: "Recommended"
+  zh: "推荐"
+
+app.connectorCanSend:
+  en: "Can send for you"
+  zh: "能替你发送"
+
+app.connectorOwn:
+  en: "Any other server"
+  zh: "其他服务"
+
+app.connectorOwnHint:
+  en: "A remote server at an address, or a program on the assistant's machine."
+  zh: "一个在某个地址上的远程服务，或者助手电脑上的一个程序。"
+
+app.connectorKindRemote:
+  en: "Remote"
+  zh: "远程"
+
+app.connectorKindLocal:
+  en: "Local program"
+  zh: "本地程序"
+
+app.connectorName:
+  en: "Name"
+  zh: "名字"
+
+app.connectorNameHint:
+  en: "Lowercase letters and digits, words joined by hyphens. It cannot be changed later."
+  zh: "小写字母和数字，用连字符连接，以后不能改。"
+
+app.connectorTitle:
+  en: "Title"
+  zh: "标题"
+
+app.connectorUrl:
+  en: "Address"
+  zh: "地址"
+
+app.connectorUrlHint:
+  en: "https, or http for localhost only."
+  zh: "要 https；http 只能用于 localhost。"
+
+app.connectorHeaders:
+  en: "Headers"
+  zh: "请求头"
+
+app.connectorHeadersHint:
+  en: "Values are sent once and never shown again."
+  zh: "值只发送一次，之后不会再显示。"
+
+app.connectorHeaderName:
+  en: "Header name"
+  zh: "请求头名字"
+
+app.connectorHeaderValue:
+  en: "Value"
+  zh: "值"
+
+app.connectorAddHeader:
+  en: "Add a header"
+  zh: "添加请求头"
+
+app.connectorClientId:
+  en: "OAuth client ID"
+  zh: "OAuth 客户端 ID"
+
+app.connectorClientSecret:
+  en: "OAuth client secret"
+  zh: "OAuth 客户端密钥"
+
+app.connectorOauthHint:
+  en: "For a service that wants a client registered with it beforehand. Without one, signing in registers a client by itself."
+  zh: "有的服务要求先注册客户端。不填的话，登录时会自己注册一个。"
+
+app.connectorScope:
+  en: "Scope"
+  zh: "权限范围"
+
+app.connectorCommand:
+  en: "Command"
+  zh: "命令"
+
+app.connectorCommandHint:
+  en: "One program, not a shell line."
+  zh: "一个程序，不是一行 shell 命令。"
+
+app.connectorArgs:
+  en: "Arguments"
+  zh: "参数"
+
+app.connectorArgsHint:
+  en: "One per line. They are shown here later: put secrets in the variables."
+  zh: "每行一个。以后会显示在这里，密钥请放进环境变量。"
+
+app.connectorEnv:
+  en: "Environment variables"
+  zh: "环境变量"
+
+app.connectorEnvName:
+  en: "Variable"
+  zh: "变量名"
+
+app.connectorAddEnv:
+  en: "Add a variable"
+  zh: "添加环境变量"
+
+app.connectorRemoveRow:
+  en: "Remove"
+  zh: "移除"
+
+app.connectorLocalWarningTitle:
+  en: "A local connector runs a program on the assistant's machine."
+  zh: "本地连接器会在助手的电脑上运行一个程序。"
+
+app.connectorLocalWarning:
+  en: "It runs as the same user as the assistant, with access to that user's files, and starts whenever a background task starts. Add only a program you trust, from a source you trust. Put secrets in the variables, not in the arguments: the arguments are shown here."
+  zh: "它以助手的同一个用户身份运行，能访问这个用户的文件，每次后台任务开始时都会启动。只添加你信任的、来源可靠的程序。密钥放进环境变量，不要放进参数：参数会显示在这里。"
+
+app.connectorDocs:
+  en: "Where to get these"
+  zh: "去哪里拿这些"
+
+app.connectorNeeds:
+  en: "Fill in: %{fields}"
+  zh: "需要填写：%{fields}"
+
+app.connectorBack:
+  en: "Back"
+  zh: "返回"
+
+app.connectorCreate:
+  en: "Add"
+  zh: "添加"
+
+app.connectorAdded:
+  en: "Added “%{title}”"
+  zh: "添加好了「%{title}」"
+
+app.connectorRequired:
+  en: "Required."
+  zh: "必填。"
+
+app.connectorSaved:
+  en: "Saved"
+  zh: "已保存"
+
+app.githubTitle:
+  en: "GitHub"
+  zh: "GitHub"
+
+app.githubNote:
+  en: "Background tasks use the GitHub CLI (gh) on the assistant's machine. Follow-up checks cannot watch GitHub."
+  zh: "后台任务用助手电脑上的 GitHub 命令行（gh）。跟进检查没法盯 GitHub。"
+
+app.githubNotInstalled:
+  en: "gh is not installed on the assistant's machine."
+  zh: "助手的电脑上没有装 gh。"
+
+app.githubVersion:
+  en: "gh %{version}"
+  zh: "gh %{version}"
+
+app.githubNotLoggedIn:
+  en: "Nobody is logged in."
+  zh: "还没有登录任何账号。"
+
+app.githubActive:
+  en: "%{host} · %{login} (active)"
+  zh: "%{host} · %{login}（当前）"
+
+app.githubAccount:
+  en: "%{host} · %{login}"
+  zh: "%{host} · %{login}"
+
+app.githubProblem:
+  en: "gh did not answer: %{problem}"
+  zh: "gh 没有回应：%{problem}"
