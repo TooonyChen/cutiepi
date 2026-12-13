@@ -31,6 +31,7 @@ import {
   Ellipsis,
   Equal,
   Eye,
+  Gauge,
   File,
   Globe,
   House,
@@ -140,6 +141,8 @@ export const glyphs = {
   unchanged: Equal,
   unknown: CircleQuestionMark,
   trash: Trash2,
+  // Settings > Models: a purpose's thinking effort (its model is `model`).
+  effort: Gauge,
 } satisfies Record<string, Glyph>;
 
 export type GlyphName = keyof typeof glyphs;

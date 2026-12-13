@@ -1265,6 +1265,80 @@ export const s = {
     return t("app.searchTestSearched", { details: parts.join(t("app.searchListSep")) });
   },
 
+  // Settings > Models: three purposes.
+  get purposeMain() {
+    return t("app.purposeMain");
+  },
+  get purposeMainHint() {
+    return t("app.purposeMainHint");
+  },
+  get purposeBackground() {
+    return t("app.purposeBackground");
+  },
+  get purposeBackgroundHint() {
+    return t("app.purposeBackgroundHint");
+  },
+  get purposeChecker() {
+    return t("app.purposeChecker");
+  },
+  get purposeCheckerHint() {
+    return t("app.purposeCheckerHint");
+  },
+  get sameAsMain() {
+    return t("app.sameAsMain");
+  },
+  get sameAsBackground() {
+    return t("app.sameAsBackground");
+  },
+  get manualModel() {
+    return t("app.manualModel");
+  },
+  get manualModelLabel() {
+    return t("app.manualModelLabel");
+  },
+  get manualModelHint() {
+    return t("app.manualModelHint");
+  },
+  get listingModels() {
+    return t("app.listingModels");
+  },
+  get noModelsListed() {
+    return t("app.noModelsListed");
+  },
+  get noEffortLevels() {
+    return t("app.noEffortLevels");
+  },
+  get noModelYet() {
+    return t("app.noModelYet");
+  },
+  get endpointGroup() {
+    return t("app.endpointGroup");
+  },
+  get endpointGroupHint() {
+    return t("app.endpointGroupHint");
+  },
+  get otherEndpoint() {
+    return t("app.otherEndpoint");
+  },
+  get sameEndpoint() {
+    return t("app.sameEndpoint");
+  },
+  get advanced() {
+    return t("app.advanced");
+  },
+  get followBody() {
+    return t("app.followBody");
+  },
+  get followConfirm() {
+    return t("app.followConfirm");
+  },
+  inheritedValue: (value: string, same: string) => t("app.inheritedValue", { value, same }),
+  modelPick: (purpose: string) => t("app.modelPick", { purpose }),
+  effortPick: (purpose: string) => t("app.effortPick", { purpose }),
+  followAgain: (same: string) => t("app.followAgain", { same }),
+  followTitle: (purpose: string, same: string) => t("app.followTitle", { purpose, same }),
+  inheritedNote: (same: string) => t("app.inheritedNote", { same }),
+
   // Built from more than one entry.
   monthDay: (m: number, d: number) => t("app.monthDay", { d, month: monthName(m) }),
   yearMonthDay: (y: number, m: number, d: number) => t("app.yearMonthDay", { y, d, month: monthName(m) }),

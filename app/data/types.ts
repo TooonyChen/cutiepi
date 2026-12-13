@@ -271,9 +271,18 @@ export interface ModelView {
    * before endpoint search.
    */
   webSearch?: WebSearchMode;
+  /**
+   * Background and checker models: the fields whose value shown comes from the model followed
+   * (any of baseUrl, apiKey, contextWindow, maxTokens, effort, webSearch). Absent from the main
+   * model and from a daemon from before it.
+   */
+  inherited?: string[];
 }
 
 export type WebSearchMode = "endpoint" | "off";
+
+/** The three model slots: the conversation, background tasks, follow-up checks. */
+export type ModelSlot = "main" | "background" | "checker";
 
 export type TelegramState = "off" | "starting" | "running" | "error";
 
@@ -289,6 +298,8 @@ export interface SettingsView {
     main: ModelView;
     /** null: background sessions run on the main model. */
     background: ModelView | null;
+    /** The model of follow-up checks; null: they run on the background model. Absent from a daemon from before it. */
+    checker?: ModelView | null;
     /** false while no usable main model is configured (endpoint, name and key). */
     ready: boolean;
     /** The efforts offered for a model whose own are not known. Absent from a daemon too old to have them. */
@@ -353,9 +364,10 @@ export interface ModelPatch {
   baseUrl?: string | null;
   id?: string | null;
   apiKey?: string | null;
-  contextWindow?: number;
-  maxTokens?: number;
-  /** The effort to send; null asks for none. */
+  /** On a background or checker model null follows the model before it again. */
+  contextWindow?: number | null;
+  maxTokens?: number | null;
+  /** The effort to send; null asks for none (on a background or checker model, follows). */
   effort?: string | null;
   /** What the endpoint said about the model's efforts; null: not known. */
   efforts?: string[] | null;
@@ -364,7 +376,7 @@ export interface ModelPatch {
 }
 
 export interface SettingsPatch {
-  models?: { main?: ModelPatch; background?: ModelPatch | null };
+  models?: { main?: ModelPatch; background?: ModelPatch | null; checker?: ModelPatch | null };
   search?: { model: string };
   telegram?: { token?: string | null; chatId?: number | null };
   quietHours?: string;

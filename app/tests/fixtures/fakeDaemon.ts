@@ -315,6 +315,10 @@ export function createFakeDaemon() {
     transcript?: string;
     /** A daemon from before endpoint search: no `webSearch` on the models and no search test. */
     noWebSearch?: boolean;
+    /** A daemon from before the checker model: no `models.checker`, and `which: "checker"` refused. */
+    noChecker?: boolean;
+    /** A daemon from before `inherited` on the background and checker models. */
+    noInherited?: boolean;
     /** A daemon from before follow-ups: 404 on their routes, and no follow-up events. */
     noFollowups?: boolean;
     /** A refusal code POST /followups/:id/check answers with (404 for unknown_followup, else 409). */
@@ -349,14 +353,20 @@ export function createFakeDaemon() {
     ...Array.from({ length: 40 }, (_, i) => ({ id: `example-extra-${String(i + 1).padStart(2, "0")}` })),
   ];
   const fallbackEfforts = ["minimal", "low", "medium", "high", "xhigh", "max"];
-  /** The background model's own web search choice; null follows the main model's. */
-  let backgroundWebSearch: "endpoint" | "off" | null = null;
+  /**
+   * The background and checker models' own fields; a field left out follows the model before it
+   * (the checker follows the background model in effect, which follows the main model). null: the
+   * slot follows as a whole, as `background: null` and `checker: null` say.
+   */
+  type OwnModel = { baseUrl?: string; id?: string; contextWindow?: number; maxTokens?: number; effort?: string; efforts?: string[] | null; webSearch?: "endpoint" | "off" };
+  const slots: Record<"background" | "checker", OwnModel | null> = { background: null, checker: null };
   const isEffort = (v: unknown) => typeof v === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(v);
   // The daemon's settings, as docs/api.md describes them. The keys are kept here only, as the
   // daemon keeps them: GET says whether one is set. Made-up values, never a real key.
-  const secrets: { main: string | null; background: string | null; telegram: string | null; voice: string | null } = {
+  const secrets: { main: string | null; background: string | null; checker: string | null; telegram: string | null; voice: string | null } = {
     main: "fake-main-key",
     background: null,
+    checker: null,
     telegram: "123456:fake-telegram-token-for-tests",
     voice: "fake-voice-key",
   };
@@ -523,7 +533,60 @@ export function createFakeDaemon() {
     if ("webSearch" in raw && raw.webSearch !== null && raw.webSearch !== "endpoint" && raw.webSearch !== "off") return { error: `${at("webSearch")} must be "endpoint", "off" or null`, field: at("webSearch") };
     return null;
   };
-  const applyModel = (target: ModelView, raw: Record<string, unknown>, which: "main" | "background") => {
+  /** A model as the daemon shows it: its own fields, the rest from `parent`, and which came from there. */
+  const effective = (own: OwnModel, parent: ModelView, keySet: boolean): ModelView => {
+    const inherited: string[] = [];
+    const take = <K extends "baseUrl" | "contextWindow" | "maxTokens">(field: K): ModelView[K] => {
+      if (own[field] !== undefined) return own[field] as ModelView[K];
+      inherited.push(field);
+      return parent[field];
+    };
+    const baseUrl = take("baseUrl");
+    if (!keySet) inherited.push("apiKey");
+    const contextWindow = take("contextWindow");
+    const maxTokens = take("maxTokens");
+    const efforts = own.efforts ?? null;
+    let effort: string | null;
+    if (own.effort !== undefined) effort = own.effort;
+    else if (efforts && efforts.length === 0) effort = null;
+    else {
+      inherited.push("effort");
+      const followed = parent.effort ?? null;
+      effort = followed && (efforts === null || efforts.includes(followed)) ? followed : null;
+    }
+    let webSearch = own.webSearch;
+    if (webSearch === undefined) {
+      inherited.push("webSearch");
+      webSearch = parent.webSearch ?? "off";
+    }
+    return { baseUrl, id: own.id ?? null, apiKeySet: keySet || parent.apiKeySet, contextWindow, maxTokens, effort, efforts, webSearch, inherited };
+  };
+  /** A slot as GET shows it: null when it follows as a whole. */
+  const slotView = (which: "background" | "checker"): ModelView | null => {
+    const own = slots[which];
+    if (!own) return null;
+    return effective(own, which === "background" ? settings.models.main : inEffect("background"), secrets[which] !== null);
+  };
+  /** The model a slot runs on: its own view, or the one it follows. */
+  const inEffect = (which: "main" | "background" | "checker"): ModelView =>
+    which === "main" ? settings.models.main : (slotView(which) ?? inEffect(which === "checker" ? "background" : "main"));
+  const slotNames = () => (state.noChecker ? ["main", "background"] : ["main", "background", "checker"]);
+  /** Applies a valid change to a background or checker slot: null in a field follows again. */
+  const applySlot = (which: "background" | "checker", raw: Record<string, unknown>) => {
+    const own: OwnModel = { ...(slots[which] ?? {}) };
+    for (const field of ["baseUrl", "contextWindow", "maxTokens", "effort", "webSearch"] as const) {
+      if (!(field in raw)) continue;
+      if (raw[field] === null) delete own[field];
+      else (own as Record<string, unknown>)[field] = raw[field];
+    }
+    if ("id" in raw) own.id = raw.id as string;
+    if ("efforts" in raw) own.efforts = raw.efforts as string[] | null;
+    else if ("id" in raw) own.efforts = null;
+    if ("apiKey" in raw) secrets[which] = raw.apiKey as string | null;
+    if (own.efforts?.length === 0) delete own.effort;
+    slots[which] = own;
+  };
+  const applyModel = (target: ModelView, raw: Record<string, unknown>, which: "main") => {
     if ("baseUrl" in raw) target.baseUrl = raw.baseUrl as string | null;
     if ("id" in raw) target.id = raw.id as string | null;
     if ("apiKey" in raw) secrets[which] = raw.apiKey as string | null;
@@ -532,11 +595,7 @@ export function createFakeDaemon() {
     if ("effort" in raw) target.effort = raw.effort as string | null;
     if ("efforts" in raw) target.efforts = raw.efforts as string[] | null;
     else if ("id" in raw) target.efforts = null;
-    if ("webSearch" in raw) {
-      const mode = raw.webSearch as "endpoint" | "off" | null;
-      if (which === "main") target.webSearch = mode ?? "off";
-      else backgroundWebSearch = mode;
-    }
+    if ("webSearch" in raw) target.webSearch = (raw.webSearch as "endpoint" | "off" | null) ?? "off";
     // A model without thinking levels is never given an effort.
     if (target.efforts?.length === 0) target.effort = null;
   };
@@ -548,13 +607,14 @@ export function createFakeDaemon() {
     const models = body.models;
     if (models !== undefined) {
       if (!isObject(models)) return { error: "models must be an object", field: "models" };
-      const m = only(models, ["main", "background"], "models") ?? ("main" in models ? checkModel(models.main, "models.main") : null);
+      const m = only(models, slotNames(), "models") ?? ("main" in models ? checkModel(models.main, "models.main") : null);
       if (m) return m;
-      if ("background" in models && models.background !== null) {
-        const b = checkModel(models.background, "models.background");
+      for (const which of ["background", "checker"] as const) {
+        if (!(which in models) || models[which] === null) continue;
+        const b = checkModel(models[which], `models.${which}`);
         if (b) return b;
-        const id = (models.background as Record<string, unknown>).id ?? settings.models.background?.id;
-        if (!id) return { error: "models.background.id must name the model background sessions run on", field: "models.background.id" };
+        const id = (models[which] as Record<string, unknown>).id ?? slots[which]?.id;
+        if (!id) return { error: `models.${which}.id must name the model it runs on`, field: `models.${which}.id` };
       }
     }
     const telegram = body.telegram;
@@ -579,20 +639,11 @@ export function createFakeDaemon() {
     // Every part is valid: apply.
     if (isObject(models)) {
       if (isObject(models.main)) applyModel(settings.models.main, models.main, "main");
-      if (models.background === null) {
-        settings.models.background = null;
-        secrets.background = null;
-        backgroundWebSearch = null;
-      } else if (isObject(models.background)) {
-        const main = settings.models.main;
-        const own = settings.models.background ?? { baseUrl: null, id: null, apiKeySet: false, contextWindow: main.contextWindow, maxTokens: main.maxTokens, effort: null, efforts: null };
-        applyModel(own, models.background, "background");
-        settings.models.background = {
-          ...own,
-          baseUrl: own.baseUrl ?? main.baseUrl,
-          apiKeySet: secrets.background !== null || main.apiKeySet,
-          effort: own.effort ?? main.effort ?? null,
-        };
+      for (const which of ["background", "checker"] as const) {
+        if (models[which] === null) {
+          slots[which] = null;
+          secrets[which] = null;
+        } else if (isObject(models[which])) applySlot(which, models[which] as Record<string, unknown>);
       }
       refreshReady();
     }
@@ -630,11 +681,11 @@ export function createFakeDaemon() {
   /** POST /settings/models/test: a model named "broken-model" does not answer; any other does. */
   const testModel = (body: unknown): [number, unknown] => {
     if (!isObject(body)) return [400, { error: "send a JSON object", field: "" }];
-    if (body.which !== "main" && body.which !== "background") return [400, { error: 'which must be "main" or "background"', field: "which" }];
+    if (typeof body.which !== "string" || !slotNames().includes(body.which)) return [400, { error: `which must be one of ${slotNames().join(", ")}`, field: "which" }];
     const { which: _w, ...fields } = body;
     const bad = checkModel(fields, "");
     if (bad) return [400, { error: bad.error.replace(/^\./, ""), field: bad.field.replace(/^\./, "") }];
-    const saved = body.which === "background" ? (settings.models.background ?? settings.models.main) : settings.models.main;
+    const saved = inEffect(body.which as "main" | "background" | "checker");
     const id = (fields.id as string | undefined) ?? saved.id;
     if (id === "broken-model") return [200, { ok: false, error: "the endpoint refused the API key (HTTP 401)" }];
     return [200, { ok: true, ms: 840 }];
@@ -642,11 +693,11 @@ export function createFakeDaemon() {
   /** POST /settings/models/list: an endpoint whose address has "down" in it cannot be reached; any other lists `endpointModels`. */
   const listModels = (body: unknown): [number, unknown] => {
     if (!isObject(body)) return [400, { error: "send a JSON object", field: "" }];
-    if (body.which !== "main" && body.which !== "background") return [400, { error: 'which must be "main" or "background"', field: "which" }];
+    if (typeof body.which !== "string" || !slotNames().includes(body.which)) return [400, { error: `which must be one of ${slotNames().join(", ")}`, field: "which" }];
     const { which: _w, ...fields } = body;
     const bad = only(fields, ["baseUrl", "apiKey"], "") ?? checkModel(fields, "");
     if (bad) return [400, { error: bad.error.replace(/^\./, ""), field: bad.field.replace(/^\./, "") }];
-    const saved = body.which === "background" ? (settings.models.background ?? settings.models.main) : settings.models.main;
+    const saved = inEffect(body.which as "main" | "background" | "checker");
     const baseUrl = (fields.baseUrl as string | undefined) ?? saved.baseUrl;
     if (baseUrl?.includes("down")) return [200, { ok: false, error: "could not reach the endpoint: Unable to connect" }];
     return [200, { ok: true, models: endpointModels }];
@@ -657,26 +708,34 @@ export function createFakeDaemon() {
    * own, or the main model's); a daemon from before endpoint search has none.
    */
   const present = (view: SettingsView): SettingsView => {
-    const main = view.models.main;
-    const background = view.models.background;
-    if (state.noWebSearch) {
-      const strip = (model: ModelView): ModelView => {
-        const { webSearch: _w, ...rest } = model;
-        return rest;
-      };
-      return { ...view, models: { ...view.models, main: strip(main), background: background ? strip(background) : null } };
-    }
-    return { ...view, models: { ...view.models, background: background ? { ...background, webSearch: backgroundWebSearch ?? main.webSearch ?? "off" } : null } };
+    const strip = (model: ModelView | null): ModelView | null => {
+      if (!model) return null;
+      const out: ModelView = { ...model };
+      if (state.noWebSearch) delete out.webSearch;
+      if (state.noInherited) delete out.inherited;
+      else if (state.noWebSearch && out.inherited) out.inherited = out.inherited.filter((field) => field !== "webSearch");
+      return out;
+    };
+    const { checker: _c, ...models } = view.models;
+    return {
+      ...view,
+      models: {
+        ...models,
+        main: strip(view.models.main) as ModelView,
+        background: strip(slotView("background")),
+        ...(state.noChecker ? {} : { checker: strip(slotView("checker")) }),
+      },
+    };
   };
 
   /** POST /settings/models/search-test: by the model's name, a search, none, or no count; an endpoint with "down" in it fails. */
   const searchTest = async (body: unknown): Promise<[number, unknown]> => {
     if (!isObject(body)) return [400, { error: "send a JSON object", field: "" }];
-    if (body.which !== "main" && body.which !== "background") return [400, { error: 'which must be "main" or "background"', field: "which" }];
+    if (typeof body.which !== "string" || !slotNames().includes(body.which)) return [400, { error: `which must be one of ${slotNames().join(", ")}`, field: "which" }];
     const { which: _w, ...fields } = body;
     const bad = only(fields, ["baseUrl", "id", "apiKey"], "") ?? checkModel(fields, "");
     if (bad) return [400, { error: bad.error.replace(/^\./, ""), field: bad.field.replace(/^\./, "") }];
-    const saved = body.which === "background" ? (settings.models.background ?? settings.models.main) : settings.models.main;
+    const saved = inEffect(body.which as "main" | "background" | "checker");
     const id = (fields.id as string | undefined) ?? saved.id;
     const baseUrl = (fields.baseUrl as string | undefined) ?? saved.baseUrl;
     // The real test takes 15 to 30 seconds; this one long enough to see it wait.
@@ -695,7 +754,15 @@ export function createFakeDaemon() {
       return rest;
     };
     const { efforts: _e, fallbackEfforts: _f, ...models } = view.models;
-    return { ...view, models: { ...models, main: strip(models.main), background: models.background ? strip(models.background) : null } };
+    return {
+      ...view,
+      models: {
+        ...models,
+        main: strip(models.main),
+        background: models.background ? strip(models.background) : null,
+        ...(models.checker !== undefined ? { checker: models.checker ? strip(models.checker) : null } : {}),
+      },
+    };
   };
 
   const fetchImpl: HttpFetch = async (url, request) => {
@@ -850,7 +917,7 @@ export function createFakeDaemon() {
       if (state.noSettings) return json(404, { error: `no route ${path}` });
       if ((state.noModelList || state.listGone) && path === "/settings/models/list") return json(404, { error: `no route ${path}` });
       if (path === "/settings" && request.method === "GET") {
-        const shown = present(state.noModelList ? withoutEfforts(settings) : settings);
+        const shown = (state.noModelList ? withoutEfforts(present(settings)) : present(settings));
         if (state.noVoice) {
           const { voice: _v, ...rest } = shown;
           return json(200, rest);
@@ -864,7 +931,7 @@ export function createFakeDaemon() {
       const refused = patchSettings(body);
       if (refused) return json(400, refused);
       setTimeout(() => push({ type: "settings" }), 0);
-      return json(200, present(state.noModelList ? withoutEfforts(settings) : settings));
+      return json(200, (state.noModelList ? withoutEfforts(present(settings)) : present(settings)));
     }
     if (path === "/session/new") {
       if (state.refuseNewSession) return json(409, { started: false, code: state.refuseNewSession, reason: "A task is still running." });
@@ -933,6 +1000,11 @@ export function createFakeDaemon() {
       change(settings);
       refreshReady();
       push({ type: "settings" });
+    },
+    /** Gives a background or checker model fields of its own (null: it follows as a whole). */
+    setSlot(which: "background" | "checker", own: OwnModel | null, key: string | null = null) {
+      slots[which] = own;
+      secrets[which] = key;
     },
     /** A daemon started with no model at all. */
     clearModel() {

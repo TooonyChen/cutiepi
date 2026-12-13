@@ -1932,3 +1932,116 @@ app.searchTestFailed:
 app.errWebSearch:
   en: "It can only be on or off."
   zh: "只能是开或关。"
+
+# Settings > Models: three purposes, each with its model and thinking effort.
+app.purposeMain:
+  en: "Conversation"
+  zh: "前台对话"
+
+app.purposeMainHint:
+  en: "The assistant you talk to runs on it."
+  zh: "和你说话的助手用它。"
+
+app.purposeBackground:
+  en: "Background tasks"
+  zh: "后台任务"
+
+app.purposeBackgroundHint:
+  en: "Work handed to the background runs on it; a stronger model fits here."
+  zh: "交给后台去做的事用它，可以选强一点的模型。"
+
+app.purposeChecker:
+  en: "Follow-up checks"
+  zh: "跟进检查"
+
+app.purposeCheckerHint:
+  en: "Checks of what is being watched run on it. They run often, so a cheaper model fits."
+  zh: "查看在留意的事用它。查得勤，可以选便宜的模型。"
+
+app.sameAsMain:
+  en: "Same as Conversation"
+  zh: "跟前台对话一样"
+
+app.sameAsBackground:
+  en: "Same as Background tasks"
+  zh: "跟后台任务一样"
+
+app.inheritedValue:
+  en: "%{value} · %{same}"
+  zh: "%{value} · %{same}"
+
+app.modelPick:
+  en: "%{purpose}: model"
+  zh: "%{purpose}：模型"
+
+app.effortPick:
+  en: "%{purpose}: thinking effort"
+  zh: "%{purpose}：思考强度"
+
+app.manualModel:
+  en: "Type a name…"
+  zh: "手动填写…"
+
+app.manualModelLabel:
+  en: "Model name"
+  zh: "模型名"
+
+app.manualModelHint:
+  en: "A name the endpoint does not list works too."
+  zh: "接口没有列出的名字也能用。"
+
+app.listingModels:
+  en: "Fetching models…"
+  zh: "正在获取模型…"
+
+app.noModelsListed:
+  en: "No models listed. You can type a name."
+  zh: "没有列出模型，可以手动填写。"
+
+app.noEffortLevels:
+  en: "No thinking levels"
+  zh: "没有思考强度"
+
+app.noModelYet:
+  en: "No model yet"
+  zh: "还没有模型"
+
+app.endpointGroup:
+  en: "Endpoint"
+  zh: "接口"
+
+app.endpointGroupHint:
+  en: "Conversation uses this endpoint; background tasks and follow-up checks do too unless set otherwise."
+  zh: "前台对话用这个接口；后台任务和跟进检查没有单独设置时也用它。"
+
+app.otherEndpoint:
+  en: "Use a different endpoint"
+  zh: "用另一个接口"
+
+app.sameEndpoint:
+  en: "Use the same endpoint"
+  zh: "改回同一个接口"
+
+app.advanced:
+  en: "Advanced"
+  zh: "高级"
+
+app.followAgain:
+  en: "Back to: %{same}"
+  zh: "改回%{same}"
+
+app.followTitle:
+  en: "%{same} for %{purpose}?"
+  zh: "让「%{purpose}」%{same}？"
+
+app.followBody:
+  en: "Its own settings (endpoint, key, thinking effort, context window and output limit) are removed too."
+  zh: "它自己的设置（接口、密钥、思考强度、上下文和输出上限）会一起去掉。"
+
+app.followConfirm:
+  en: "Follow"
+  zh: "改为跟随"
+
+app.inheritedNote:
+  en: "Now %{same}."
+  zh: "现在%{same}。"
