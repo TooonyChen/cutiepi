@@ -25,12 +25,6 @@ import { AssistantMessage, AssistantText, Conversation, DateSeparator, UserMessa
 import { Icon } from "./components/Icon";
 import { RecommendationCard } from "./components/RecommendationCard";
 import { RecordsTable } from "./components/RecordsTable";
-import { AccountRow } from "./components/AccountRow";
-import { SettingsGroup, SettingsRow } from "./components/SettingsRow";
-import { SettingsWindow } from "./components/SettingsWindow";
-import { Button as UiButton } from "./components/ui/button";
-import { Input } from "./components/ui/input";
-import { Switch } from "./components/ui/switch";
 import * as data from "./gallery/data";
 import { baseText, shadow } from "./theme/tokens";
 
@@ -559,82 +553,6 @@ function Appearance() {
   );
 }
 
-function Accounts() {
-  return (
-    <View class="w-[240px] gap-3">
-      <AccountRow name="Ada" detail="192.168.1.5:4717" />
-      <AccountRow name="Grace" detail="Not connected" />
-      <View class="flex-row">
-        <AccountRow name="Linus" detail="" collapsed />
-      </View>
-    </View>
-  );
-}
-
-function Rows(props: { log: (e: string) => void }) {
-  const on = signal(true);
-  return (
-    <View class="w-full max-w-[520px]">
-      <SettingsGroup title="Main model" />
-      <SettingsRow title="Endpoint" description="An OpenAI-compatible address, http or https.">
-        <Input value="https://api.example.com/v1" onChange={({ value }) => props.log(`onChange(${value})`)} accessibilityLabel="Endpoint" style={{ width: 220 }} />
-      </SettingsRow>
-      <SettingsRow title="Context window" description="At least 1024." error="A whole number, at least 1024.">
-        <Input value="512" invalid onChange={() => undefined} accessibilityLabel="Context window" style={{ width: 220 }} />
-      </SettingsRow>
-      <SettingsRow title="Quiet hours" description="Messages nobody asked for wait.">
-        <Switch
-          checked={on()}
-          onCheckedChange={(next) => {
-            on.set(next);
-            props.log(`onCheckedChange(${next})`);
-          }}
-          accessibilityLabel="Quiet hours"
-        />
-      </SettingsRow>
-      <SettingsRow title="Source code" description="A stacked row puts the control under the text." stacked>
-        <UiButton variant="outline" onPress={() => props.log("onPress()")}>
-          Open
-        </UiButton>
-      </SettingsRow>
-    </View>
-  );
-}
-
-function Window(props: { log: (e: string) => void }) {
-  const open = signal(false);
-  const active = signal<string | null>("models");
-  return (
-    <View class="items-center gap-3">
-      <UiButton onPress={() => open.set(true)}>Open the settings window</UiButton>
-      <SettingsWindow
-        open={open()}
-        onOpenChange={(next) => {
-          open.set(next);
-          props.log(`onOpenChange(${next})`);
-        }}
-        title="Settings"
-        sections={[
-          { key: "general", label: "General", glyph: "gear", group: "This device" },
-          { key: "models", label: "Models", glyph: "model", group: "cutiepi" },
-          { key: "channels", label: "Channels", glyph: "send", group: "cutiepi" },
-          { key: "notifications", label: "Notifications", glyph: "bell", group: "cutiepi" },
-        ]}
-        active={active()}
-        onSelect={(key) => {
-          active.set(key);
-          props.log(`onSelect(${key})`);
-        }}
-        labels={{ close: "Close", back: "Back", sections: "Sections" }}
-      >
-        <SettingsRow title="Model name" description={`The rows of ${active() ?? "a section"} go here.`}>
-          <Input value="example-large" onChange={() => undefined} accessibilityLabel="Model name" style={{ width: 220 }} />
-        </SettingsRow>
-      </SettingsWindow>
-    </View>
-  );
-}
-
 function Gallery() {
   const events = signal<Record<string, string>>({});
   const logger = (section: string) => (e: string) => events.set({ ...events(), [section]: e });
@@ -779,15 +697,6 @@ function Gallery() {
           <LayoutFrame n={18} title="Shell" description="The one thread with the browser inline; on a narrow window the sidebar is a drawer." event={events().layoutA}>
             <LayoutShell log={logger("layoutA")} />
           </LayoutFrame>
-          <Section n={19} title="Account Row" description="The sidebar's footer: avatar, name, host; collapsed, the avatar alone.">
-            <Accounts />
-          </Section>
-          <Section n={20} title="Settings Row" description="Title, description, control, an error under it; a group heading." event={events().rows}>
-            <Rows log={logger("rows")} />
-          </Section>
-          <Section n={21} title="Settings Window" description="Sections on the left, rows on the right; full screen with the list first on a phone." event={events().window}>
-            <Window log={logger("window")} />
-          </Section>
         </View>
       </View>
     </Scroll>

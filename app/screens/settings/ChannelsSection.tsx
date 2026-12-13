@@ -2,17 +2,25 @@
 // never shown, an empty field keeping the saved one, and a way to remove it; and the chat
 // it serves. Until a chat is bound, the daemon lists the chats that wrote to the bot
 // (newest first, at most five) and one of them is bound here; a bound chat can be unbound.
+// Removing the token asks first, with shadcn-nsh's AlertDialog.
 
 import { Text, View, cleanup, signal } from "nsh";
-import { AlertDialog } from "nsh/base";
-import { SettingsGroup, SettingsRow } from "../../components/SettingsRow";
-import { Button } from "../../components/ui/button";
+import { Button } from "../../components/Button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "../../components/ui/alert-dialog";
 import { Input } from "../../components/ui/input";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "../../components/ui/item";
 import type { DaemonSettings } from "../../data/daemonSettings";
 import { shortTime } from "../../data/format";
 import type { SettingsPatch, SettingsView, WaitingChat } from "../../data/types";
 import { s } from "../../strings";
-import { ActionRow, DaemonGate, type Outcome, fieldStyle } from "./common";
+import { Actions, DaemonGate, Group, notify, pendingMark, Row, fieldStyle } from "./common";
 
 type Telegram = SettingsView["telegram"];
 
@@ -40,14 +48,14 @@ function TelegramGroup(props: { settings: DaemonSettings; view: () => SettingsVi
   const token = signal("");
   const tokenError = signal<string | undefined>(undefined);
   const chatError = signal<string | undefined>(undefined);
-  const outcome = signal<Outcome>(null);
+  /** The question before the token is removed is open. */
+  const confirming = signal(false);
   const busy = signal<string | null>(null);
   const now = signal(Date.now());
   const tick = setInterval(() => now.set(Date.now()), 30_000);
   cleanup(() => clearInterval(tick));
 
   const change = async (what: string, patch: SettingsPatch): Promise<boolean> => {
-    outcome.set(null);
     tokenError.set(undefined);
     chatError.set(undefined);
     busy.set(what);
@@ -57,7 +65,7 @@ function TelegramGroup(props: { settings: DaemonSettings; view: () => SettingsVi
     const text = s.settingError(result.field, result.message);
     if (result.field === "telegram.token") tokenError.set(text);
     else if (result.field === "telegram.chatId") chatError.set(text);
-    else outcome.set({ tone: "bad", text });
+    else notify("telegram", { tone: "bad", text });
     return false;
   };
 
@@ -67,20 +75,11 @@ function TelegramGroup(props: { settings: DaemonSettings; view: () => SettingsVi
     if (await change("token", { telegram: { token: typed } })) {
       // Sent once and not kept.
       token.set("");
-      outcome.set({ tone: "quiet", text: s.saved });
+      notify("telegram", { tone: "quiet", text: s.saved });
     }
   };
 
   const removeToken = async () => {
-    const answer = await AlertDialog.show({
-      title: s.tgRemoveTitle,
-      description: s.tgRemoveBody,
-      actions: [
-        { id: "cancel", label: s.cancel, role: "cancel" },
-        { id: "remove", label: s.tgRemove, role: "destructive" },
-      ],
-    });
-    if (answer.action !== "remove") return;
     token.set("");
     await change("remove", { telegram: { token: null } });
   };
@@ -94,13 +93,13 @@ function TelegramGroup(props: { settings: DaemonSettings; view: () => SettingsVi
 
   return (
     <View testID="settings-telegram">
-      <SettingsGroup title={s.telegramGroup} />
-      <SettingsRow title={s.tgState} testID="settings-row-telegram-state">
+      <Group title={s.telegramGroup} />
+      <Row title={s.tgState} testID="settings-row-telegram-state">
         <Text testID="telegram-state" class={`max-w-[320px] text-right text-[13px] leading-5 ${stateTone(telegram())}`}>
           {stateText(telegram())}
         </Text>
-      </SettingsRow>
-      <SettingsRow title={s.tgToken} description={s.tgTokenHint} stacked={props.compact} error={tokenError()} testID="settings-row-telegram-token">
+      </Row>
+      <Row title={s.tgToken} description={s.tgTokenHint} stacked={props.compact} error={tokenError()} testID="settings-row-telegram-token">
         <Input
           value={token()}
           onChange={({ value }) => {
@@ -118,21 +117,49 @@ function TelegramGroup(props: { settings: DaemonSettings; view: () => SettingsVi
           onSubmit={() => void saveToken()}
           style={fieldStyle(props.compact)}
         />
-      </SettingsRow>
-      <ActionRow outcome={outcome()} testID="telegram-outcome">
+      </Row>
+      <Actions>
         <If when={telegram().tokenSet}>
-          <Button variant="ghost" pending={busy() === "remove"} onPress={() => void removeToken()} testID="telegram-remove">
-            {s.tgRemove}
-          </Button>
+          <Button
+            variant="quiet"
+            size="sm"
+            label={s.tgRemove}
+            leading={pendingMark(busy() === "remove")}
+            disabled={busy() === "remove"}
+            onPress={() => confirming.set(true)}
+            testID="telegram-remove"
+          />
         </If>
-        <Button disabled={!token().trim()} pending={busy() === "token"} onPress={() => void saveToken()} testID="telegram-save">
-          {s.save}
-        </Button>
-      </ActionRow>
+        <Button
+          variant="primary"
+          size="sm"
+          label={s.save}
+          leading={pendingMark(busy() === "token")}
+          disabled={!token().trim() || busy() === "token"}
+          onPress={() => void saveToken()}
+          testID="telegram-save"
+        />
+      </Actions>
+      <AlertDialog
+        open={confirming()}
+        onOpenChange={(open) => confirming.set(open)}
+        onAction={({ action }) => {
+          if (action === "remove") void removeToken();
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogTitle>{s.tgRemoveTitle}</AlertDialogTitle>
+          <AlertDialogDescription>{s.tgRemoveBody}</AlertDialogDescription>
+          <AlertDialogCancel>{s.cancel}</AlertDialogCancel>
+          <AlertDialogAction id="remove" role="destructive">
+            {s.tgRemove}
+          </AlertDialogAction>
+        </AlertDialogContent>
+      </AlertDialog>
       <If
         when={telegram().chatId !== null}
         else={
-          <SettingsRow
+          <Row
             title={s.tgChat}
             description={telegram().tokenSet ? (telegram().bot ? s.tgWaitingHintBot(telegram().bot ?? "") : s.tgWaitingHint) : s.tgNeedToken}
             stacked
@@ -144,43 +171,49 @@ function TelegramGroup(props: { settings: DaemonSettings; view: () => SettingsVi
                 when={telegram().waiting.length > 0}
                 else={<Text class="text-[13px] text-ink-3">{s.tgNoWaiting}</Text>}
               >
-                <View role="list" class="gap-1">
+                <ItemGroup class="gap-1">
                   <Each of={telegram().waiting} key={(chat: WaitingChat) => String(chat.chatId)}>
                     {(chat) => (
-                      <View testID={`waiting-${chat().chatId}`} class="flex-row items-center gap-3 rounded-control bg-hover px-3 py-2.5">
-                        <View class="min-w-0 flex-1">
-                          <Text class="truncate text-[13.5px] text-ink">{chat().name}</Text>
-                          <Text class="text-[12px] text-ink-3">{s.tgWrote(shortTime(chat().at, now()))}</Text>
-                        </View>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          pending={busy() === `bind-${chat().chatId}`}
-                          onPress={() => void change(`bind-${chat().chatId}`, { telegram: { chatId: chat().chatId } })}
-                          accessibilityLabel={`${s.tgBind} ${chat().name}`}
-                          testID={`bind-${chat().chatId}`}
-                        >
-                          {s.tgBind}
-                        </Button>
-                      </View>
+                      <Item variant="muted" size="sm" testID={`waiting-${chat().chatId}`}>
+                        <ItemContent>
+                          <ItemTitle>{chat().name}</ItemTitle>
+                          <ItemDescription>{s.tgWrote(shortTime(chat().at, now()))}</ItemDescription>
+                        </ItemContent>
+                        <ItemActions>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            label={s.tgBind}
+                            leading={pendingMark(busy() === `bind-${chat().chatId}`)}
+                            onPress={() => void change(`bind-${chat().chatId}`, { telegram: { chatId: chat().chatId } })}
+                            accessibilityLabel={`${s.tgBind} ${chat().name}`}
+                            testID={`bind-${chat().chatId}`}
+                          />
+                        </ItemActions>
+                      </Item>
                     )}
                   </Each>
-                </View>
+                </ItemGroup>
               </If>
             </If>
-          </SettingsRow>
+          </Row>
         }
       >
-        <SettingsRow title={s.tgChat} description={s.tgBoundHint} stacked={props.compact} error={chatError()} testID="settings-row-telegram-chat">
+        <Row title={s.tgChat} description={s.tgBoundHint} stacked={props.compact} error={chatError()} testID="settings-row-telegram-chat">
           <View class="flex-row items-center gap-3">
             <Text testID="telegram-bound" class="text-[13px] text-ink-2">
               {boundName()}
             </Text>
-            <Button size="sm" variant="outline" pending={busy() === "unbind"} onPress={() => void change("unbind", { telegram: { chatId: null } })} testID="telegram-unbind">
-              {s.tgUnbind}
-            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              label={s.tgUnbind}
+              leading={pendingMark(busy() === "unbind")}
+              onPress={() => void change("unbind", { telegram: { chatId: null } })}
+              testID="telegram-unbind"
+            />
           </View>
-        </SettingsRow>
+        </Row>
       </If>
     </View>
   );

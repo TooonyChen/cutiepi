@@ -497,6 +497,9 @@ export const s = {
   get sectionNotifications() {
     return t("app.sectionNotifications");
   },
+  get settingsUnsupportedTitle() {
+    return t("app.settingsUnsupportedTitle");
+  },
   get settingsUnsupported() {
     return t("app.settingsUnsupported");
   },

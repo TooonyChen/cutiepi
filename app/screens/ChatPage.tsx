@@ -5,7 +5,8 @@
 // holds the browser, and the composer.
 
 import { Text, View, cleanup, signal } from "nsh";
-import { Button } from "../components/ui/button";
+import { Button } from "../components/Button";
+import { Alert, ALERT_ICON, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { AssistantMarkdown, AssistantMessage, Conversation, DateSeparator, Turn, UserMessage } from "../components/Conversation";
 import { Icon } from "../components/Icon";
 import type { GlyphName } from "../components/icons";
@@ -28,25 +29,21 @@ import type { SettingsKey } from "./settings/Settings";
 const NO_MODEL = /^No model is configured yet\b/;
 export const errorText = (text: string): string => (NO_MODEL.test(text) ? s.noModelError : text);
 
-/** While no model is configured: what is missing, and the way straight to 设置 > 模型. */
+/** While no model is configured: what is missing, and the way straight to 设置 > 模型 (shadcn-nsh's Alert, a Beautiful UI Button). */
 function NotReady(props: { onOpenSettings?: (section: SettingsKey) => void }) {
   return (
-    <View testID="not-ready" class="max-w-[620px] gap-3 rounded-card border border-line bg-surface px-5 py-4">
-      <View class="flex-row items-center gap-2.5">
-        <View class="text-orange">
-          <Icon glyph="model" size={18} strokeWidth={1.8} />
+    <Alert testID="not-ready" class="max-w-[620px]">
+      <View class="text-orange">
+        <Icon glyph="model" size={ALERT_ICON} strokeWidth={1.8} />
+      </View>
+      <AlertTitle>{s.notReadyTitle}</AlertTitle>
+      <AlertDescription>
+        <Text>{s.notReadyBody}</Text>
+        <View class="flex-row pt-1.5">
+          <Button variant="primary" size="sm" label={s.notReadyAction} onPress={() => props.onOpenSettings?.("models")} testID="not-ready-open" />
         </View>
-        <Text role="header" class="text-[14px] font-semibold text-ink">
-          {s.notReadyTitle}
-        </Text>
-      </View>
-      <Text class="text-[13px] leading-5 text-ink-2">{s.notReadyBody}</Text>
-      <View class="flex-row">
-        <Button onPress={() => props.onOpenSettings?.("models")} testID="not-ready-open">
-          {s.notReadyAction}
-        </Button>
-      </View>
-    </View>
+      </AlertDescription>
+    </Alert>
   );
 }
 

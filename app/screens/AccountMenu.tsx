@@ -1,11 +1,21 @@
 // The sidebar's account row and its menu: the daemon's address, 设置 (with its shortcut
 // where there is a keyboard) and 断开连接, which asks once and then forgets the connection.
+// The row is shadcn-nsh's Item with its Avatar, inside the Menu's trigger; the question is
+// shadcn-nsh's AlertDialog (DisconnectConfirm, shared with 设置 > 连接).
 
 import type { JSX } from "nsh";
 import { Text, View, keymap, platform } from "nsh";
-import { AlertDialog } from "nsh/base";
-import { AccountRow } from "../components/AccountRow";
 import { Icon } from "../components/Icon";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "../components/ui/alert-dialog";
+import { Avatar } from "../components/ui/avatar";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "../components/ui/item";
 import type { GlyphName } from "../components/icons";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuShortcut, MenuTrigger, menuItemLabel } from "../components/ui/menu";
 import { s } from "../strings";
@@ -22,19 +32,26 @@ export function hostOf(address: string): string {
   }
 }
 
-/** Asks once, then forgets the connection. Resolves whether it did. */
-export async function confirmDisconnect(onForget: () => void): Promise<boolean> {
-  const answer = await AlertDialog.show({
-    title: s.disconnectTitle,
-    description: s.disconnectBody,
-    actions: [
-      { id: "cancel", label: s.cancel, role: "cancel" },
-      { id: "disconnect", label: s.disconnect, role: "destructive" },
-    ],
-  });
-  if (answer.action !== "disconnect") return false;
-  onForget();
-  return true;
+/** The question before the connection is forgotten. `onConfirm` runs only on a yes. */
+export function DisconnectConfirm(props: { open: boolean; onOpenChange: (open: boolean) => void; onConfirm: () => void }) {
+  return (
+    <AlertDialog
+      open={props.open}
+      onOpenChange={(open) => props.onOpenChange(open)}
+      onAction={({ action }) => {
+        if (action === "disconnect") props.onConfirm();
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogTitle>{s.disconnectTitle}</AlertDialogTitle>
+        <AlertDialogDescription>{s.disconnectBody}</AlertDialogDescription>
+        <AlertDialogCancel>{s.cancel}</AlertDialogCancel>
+        <AlertDialogAction id="disconnect" role="destructive">
+          {s.disconnect}
+        </AlertDialogAction>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
 }
 
 /** A menu row's content: an icon, the label and, at the end, a shortcut. */
@@ -59,7 +76,8 @@ export function AccountMenu(props: {
   connected: boolean;
   collapsed?: boolean;
   onSettings: () => void;
-  onForget: () => void;
+  /** 断开连接 was chosen: ask (DisconnectConfirm). */
+  onDisconnect: () => void;
 }) {
   // A keyboard to press it on: desktops and browsers. Elsewhere there is no hint.
   const hasKeyboard = platform.desktop;
@@ -67,7 +85,24 @@ export function AccountMenu(props: {
   return (
     <Menu>
       <MenuTrigger>
-        <AccountRow name={props.name} detail={detail()} collapsed={props.collapsed} accessibilityLabel={s.accountMenu} testID="account-row" />
+        <View role="button" accessibilityLabel={s.accountMenu} testID="account-row" class="w-full rounded-control">
+          <Item size="sm" selectable={false} class="h-11" style={{ paddingLeft: 6, paddingRight: 6, gap: 10 }}>
+            <ItemMedia>
+              <Avatar name={props.name} style={{ width: 28, height: 28 }} accessibilityElementsHidden />
+            </ItemMedia>
+            <If when={!props.collapsed}>
+              <ItemContent>
+                <ItemTitle>{props.name}</ItemTitle>
+                <ItemDescription>{detail()}</ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <View class="text-ink-3">
+                  <Icon glyph="chevronUp" size={14} strokeWidth={2} />
+                </View>
+              </ItemActions>
+            </If>
+          </Item>
+        </View>
       </MenuTrigger>
       <MenuContent side="top" align="start" minWidth={220}>
         <MenuLabel>{props.address || s.notConnected}</MenuLabel>
@@ -75,7 +110,7 @@ export function AccountMenu(props: {
           {row("gear", s.settings, hasKeyboard ? keymap.label(SETTINGS_KEYS) : undefined)}
         </MenuItem>
         <MenuSeparator />
-        <MenuItem destructive onSelect={() => void confirmDisconnect(props.onForget)} testID="menu-account-disconnect" accessibilityLabel={s.disconnect}>
+        <MenuItem destructive onSelect={() => props.onDisconnect()} testID="menu-account-disconnect" accessibilityLabel={s.disconnect}>
           {row("signOut", s.disconnect)}
         </MenuItem>
       </MenuContent>

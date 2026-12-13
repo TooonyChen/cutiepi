@@ -6,6 +6,30 @@ memory page. It is written in NSH 0.9.0 TSX on a component kit ported from [Beau
 through the client API described in `../docs/api.md` and nothing else. What changed from the kit's originals is in
 `PORTING.md`; the approved design is in `../docs/design/`.
 
+## Where components come from
+
+The owner's rule, for every screen: **use Beautiful UI where it has a component for the job; where it has none, use
+shadcn-nsh; never write a component of our own.**
+
+- Beautiful UI is our NSH port in `components/` (from the registry at `https://www.beautifului.dev/r/registry.json`,
+  MIT; what changed is in `PORTING.md`). It comes first: its `Button`, `SidebarNav`, `SearchList`, `PromptBar`,
+  `TaskRows`, `ContextCards` and the rest. Before reaching for shadcn-nsh, check the registry for the job; a Beautiful
+  UI component we have not ported yet is ported (same conventions, a `PORTING.md` entry, a gallery section, tests).
+- shadcn-nsh 0.19.0 is in `components/ui/`, added only with its CLI at that exact version
+  (`npx shadcn-nsh@0.19.0 add <name>`; see `PORTING.md` for serving the tag's registry when GitHub raw files are not
+  reachable). It covers what Beautiful UI lacks, composed as its docs show: a settings row is `Field` with
+  `FieldLabel`, `FieldDescription`, the control and `FieldError`, with a `Separator` under it; a group heading is
+  `FieldLegend`; confirmations are `AlertDialog`; the window is `Dialog`; list rows are `Item` (in a `Pressable` when
+  the row is pressed); a card is `Card`; a page-wide notice is `Alert`; nothing-here is `Empty`; what an action came to
+  is a `Toast` (one `Toaster`, in `screens/Main.tsx`); work under way is a `Spinner`, as a Beautiful UI Button's
+  `leading` element. Copied files are not edited; an edit that cannot be avoided is recorded in `PORTING.md`.
+- When neither library has it, it is composed where it is used, from the two libraries' components, with `View` and
+  `Text` for layout and plain copy only. Pieces shared by several screens of one area live next to them
+  (`screens/settings/common.tsx`: the settings `Row`, `Group`, `DaemonGate`, `Actions`, `notify`), not in
+  `components/`.
+- `nsh/base` is used directly only where a library component is built on it and exposes no equivalent.
+- A shadcn-nsh copy that nothing uses any more is removed, with its `PORTING.md` line.
+
 ## Layout
 
 | Path | What |
@@ -16,7 +40,7 @@ through the client API described in `../docs/api.md` and nothing else. What chan
 | `locales/ui.yml` | shadcn-nsh's own words (close, more, ...), trimmed to Chinese and English |
 | `nsh-ui.json`, `lib/ui/`, `components/ui/`, `themes/` | shadcn-nsh 0.19.0, copied in (see `PORTING.md`) |
 | `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `daemonSettings.ts` (the daemon's own settings: models, search, Telegram, quiet hours), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations in words), `types.ts` |
-| `screens/` | `Main` (shell, sidebar, header status, 更多 menu), `AccountMenu`, `ChatPage`, `BrowserBlock`, `ActivityPage`, `MemoryPage`, `ConnectForm`, `settings/` (the settings window and its sections) |
+| `screens/` | `Main` (shell, sidebar, header status, 更多 menu, the questions, the Toaster), `AccountMenu` (the account row and its menu, `DisconnectConfirm`), `ChatPage`, `BrowserBlock`, `ActivityPage`, `MemoryPage`, `ConnectForm`, `settings/` (the settings window, its sections, and `common.tsx`: the pieces they share) |
 | `components/` | The kit: one component per file, plus `icons.ts` |
 | `theme/` | Design tokens, fonts, motion |
 | `Gallery.tsx`, `gallery/data.ts` | The component gallery, a second entry |
@@ -74,7 +98,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 90 headless tests
+nsh test .                                          # 92 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -84,8 +108,9 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   the memory search's debounce, the refusal code of 整理上下文.
 - `tests/names.test.tsx`: what triggers and triggered tasks are called, with and without a title.
 - `tests/settings.test.tsx`: the account row, its menu (设置, Ctrl+, and 断开连接 asking first), the name, language
-  and appearance kept across a restart, the connection section (the token never in a field or the tree), and the
-  window on a phone. The app tests pin the system language to Chinese (`locale: "zh-CN"`); `tests/format.test.tsx`
+  and appearance kept across a restart, the connection section (the token never in a field or the tree, and its
+  断开连接 asking the same question as the menu, a no keeping the connection), the sections (the active one selected,
+  Escape closing the window, Ctrl+, opening it again), and the window on a phone. The app tests pin the system language to Chinese (`locale: "zh-CN"`); `tests/format.test.tsx`
   also checks the English dates and schedules.
 - `tests/daemonSettings.test.tsx`: the daemon's settings on the fake daemon, which answers `GET` and `PATCH /settings`
   the model test and the model list with the daemon's checks and pushes the `settings` event: 模型 (the saved model
@@ -99,7 +124,7 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   a daemon from before model lists and efforts and one whose list answers 404, the search model and the case with no models listed), 渠道 (the bot's state, a refused token, binding a chat from the waiting list, unbinding, a new token sent once,
   removing it after a question), 通知 (quiet hours on, off, and a wrong time), a change made elsewhere shown at once on
   the event, the not-ready conversation and its jump to 设置 > 模型 (wide and on a phone), a daemon without settings
-  (404), the repository link, and 模型, 渠道 and 通知 in English. `tests/gallery.test.tsx`: the gallery's settings pieces.
+  (404), the repository link, and 模型, 渠道 and 通知 in English. Also what an action came to as a Toast that goes away, while a refusal by field stays under its field.
 - `tests/thread.test.tsx`: where tasks go in the conversation (`data/thread.ts`), and that live events and a reload
   give the same order.
 - `tests/app.test.tsx`: each screen on an in-memory daemon (`tests/fixtures/fakeDaemon.ts`): the conversation, task
@@ -138,7 +163,9 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
 - **设置** (a window; full screen with a list of sections first on a phone): 通用 (name, language 跟随系统 / 中文 /
   English, appearance 跟随系统 / 浅色 / 深色; all kept on this device and applied at once), 连接 (state, address,
   token typed masked and never shown, an empty field keeping the saved one; API version, daemon version, browser,
-  断开连接), and the daemon's own settings below. Escape closes it.
+  断开连接), and the daemon's own settings below. Escape closes it. What a save or a test came to (已保存, the time a
+  test took, why it failed) shows as a toast in the window's corner for a few seconds; a value refused by its field
+  stays under that field, which turns red.
   - **模型**: the main model and the background model, each with 地址, API 密钥, 模型名, 思考强度, 上下文窗口 and 输出上限,
     测试连接 (one small request with what is typed, nothing saved; the time it took, or why it failed) and 保存.
     获取模型, under the model name, lists the endpoint's models with the endpoint and key in the form (so it works before
@@ -288,31 +315,19 @@ narrower than 1024pt: no window chrome, the sidebar becomes a drawer opened by a
 **GlideMenu** `createGlide()` returns `{ row(key), moveTo(key), leave(), Highlight }`: the gliding hover layer used
 by the menus above.
 
-**AccountRow** `name`, `detail` (the muted second line), `collapsed?` (the avatar alone), `accessibilityLabel?`,
-`testID?`. A look only, with no press of its own: it is meant as a menu's trigger element. The avatar is
-shadcn-nsh's (`components/ui/avatar.tsx`): the name's first character on its identity color.
-
-**SettingsRow** `title`, `description?`, `error?` (red, under the row), `stacked?` (control under the text),
-children (the control), `testID?`. Hairline under each row. **SettingsGroup** `title`: the sub-heading between groups.
-
-**SettingsWindow** `open`, `onOpenChange(open)`, `title`, `sections: { key label glyph group? }[]`, `active` (null:
-the list, on a narrow window), `onSelect(key | null)`, children (the active section's rows), `compact?` (default:
-window narrower than 720), `labels: { close back sections }`, `testID?`. Built on shadcn-nsh's `Dialog`: wide, an
-860pt card with the sections on the left; compact, the whole screen, the list first, then one section with a back
-button. Escape closes it.
-
 **SidebarNav** also takes `renderFooter?(collapsed)`, drawn in place of the footer button (the app's account row);
 unlike the button it stays when the sidebar is collapsed.
 
 ### shadcn-nsh
 
-`components/ui/` holds the shadcn-nsh components the settings use (`dialog`, `menu`, `avatar`, `tabs`, `input`, and
-`switch`, `select`, `field`, `label`, `separator`, `tooltip`, `toast`, `kbd` copied for the sections that follow).
-They read their colors from `theme/theme.json` like the rest of the kit, and their geometry from
-`themes/cutiepi.ts` (see `PORTING.md`). The existing screens keep the kit's own Button, menus and lists; only new
-pieces use shadcn-nsh.
+`components/ui/` holds the shadcn-nsh components the app uses where Beautiful UI has nothing for the job:
+`alert`, `alert-dialog`, `avatar`, `card`, `dialog`, `empty`, `field`, `input`, `item`, `menu`, `pressable`, `select`,
+`separator`, `spinner`, `switch`, `tabs`, `toast`, and `button`, which `dialog`, `alert-dialog` and `toast` are built
+on (the screens use Beautiful UI's `Button`). They read their colors from `theme/theme.json` like the rest of the kit,
+and their geometry from `themes/cutiepi.ts` (see `PORTING.md`).
 
 ## Gallery
 
-`Gallery.tsx` (`nsh run Gallery.tsx`) shows every component with sample content (sections 1 to 17), the app
-shell with the browser inline (18), and the settings pieces: AccountRow (19), SettingsRow (20) and SettingsWindow (21). Under each section, `event:` shows the last callback.
+`Gallery.tsx` (`nsh run Gallery.tsx`) shows every Beautiful UI component with sample content (sections 1 to 17) and
+the app shell with the browser inline (18). Under each section, `event:` shows the last callback. (The sections that
+showed our own account row, settings row and settings window went with those components.)

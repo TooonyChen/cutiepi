@@ -8,15 +8,15 @@
 
 import type { JSX } from "nsh";
 import { Text, View, effect, signal, untracked } from "nsh";
-import { SettingsGroup, SettingsRow } from "../../components/SettingsRow";
-import { Button } from "../../components/ui/button";
+import { Button } from "../../components/Button";
+import { FieldDescription, FieldError } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "../../components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import type { DaemonSettings } from "../../data/daemonSettings";
 import type { ListedModel, ModelView, SettingsPatch, SettingsView } from "../../data/types";
 import { s } from "../../strings";
-import { ActionRow, DaemonGate, type Outcome, fieldStyle } from "./common";
+import { Actions, DaemonGate, Group, notify, pendingMark, Row, fieldStyle } from "./common";
 import { PerLanguage } from "./GeneralSection";
 import { type ModelDraft, type ModelField, createModelDraft } from "./modelDraft";
 
@@ -75,7 +75,7 @@ function ModelNameRow(props: {
 
   const title = s.modelName;
   return (
-    <SettingsRow title={title} description={s.modelNameHint} stacked={props.compact} error={props.draft.errors().id} testID={`settings-row-${props.which}-id`}>
+    <Row title={title} description={s.modelNameHint} stacked={props.compact} error={props.draft.errors().id} testID={`settings-row-${props.which}-id`}>
       <View class="gap-2" style={fieldStyle(props.compact)}>
         <If
           when={choosing()}
@@ -111,28 +111,33 @@ function ModelNameRow(props: {
         </If>
         <If when={props.canList && !unsupported()}>
           <View class="flex-row flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" pending={listing()} onPress={() => void fetchModels()} testID={`model-${props.which}-fetch`}>
-              {s.fetchModels}
-            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              label={s.fetchModels}
+              leading={pendingMark(listing())}
+              disabled={listing()}
+              onPress={() => void fetchModels()}
+              testID={`model-${props.which}-fetch`}
+            />
             <If when={listed() !== null}>
-              <Button size="sm" variant="outline" onPress={() => manual.set(!manual())} testID={`model-${props.which}-manual`}>
-                {manual() ? s.pickModelFromList : s.typeModelByHand}
-              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                label={manual() ? s.pickModelFromList : s.typeModelByHand}
+                onPress={() => manual.set(!manual())}
+                testID={`model-${props.which}-manual`}
+              />
             </If>
           </View>
           <If when={note()}>
-            <Text
-              testID={`model-${props.which}-list-note`}
-              accessibilityLiveRegion="polite"
-              {...(note()?.bad ? { role: "alert" as const } : {})}
-              class={`text-[12.5px] leading-[18px] ${note()?.bad ? "text-red" : "text-ink-3"}`}
-            >
-              {note()?.text ?? ""}
-            </Text>
+            <If when={note()?.bad} else={<FieldDescription testID={`model-${props.which}-list-note`}>{note()?.text ?? ""}</FieldDescription>}>
+              <FieldError testID={`model-${props.which}-list-note`} errors={[{ message: note()?.text ?? "" }]} />
+            </If>
           </If>
         </If>
       </View>
-    </SettingsRow>
+    </Row>
   );
 }
 
@@ -144,7 +149,7 @@ function ModelNameRow(props: {
 function EffortRow(props: { which: Which; group: string; draft: ModelDraft; compact?: boolean }) {
   const none = () => props.draft.efforts()?.length === 0;
   return (
-    <SettingsRow
+    <Row
       title={s.effort}
       description={props.which === "background" ? s.effortHintBackground : s.effortHint}
       stacked={props.compact}
@@ -173,12 +178,10 @@ function EffortRow(props: { which: Which; group: string; draft: ModelDraft; comp
           )}
         </Each>
         <If when={none()}>
-          <Text testID={`model-${props.which}-no-efforts`} class="text-[12.5px] leading-[18px] text-ink-3">
-            {s.noThinkingLevels}
-          </Text>
+          <FieldDescription testID={`model-${props.which}-no-efforts`}>{s.noThinkingLevels}</FieldDescription>
         </If>
       </View>
-    </SettingsRow>
+    </Row>
   );
 }
 
@@ -204,33 +207,33 @@ function ModelFields(props: {
     return "";
   };
   const row = (field: ModelField): JSX.Element => (
-    <SettingsRow
+    <Row
       title={fieldTitle(field)}
       description={fieldHint(field)}
       stacked={props.compact}
       error={props.draft.errors()[field]}
       testID={`settings-row-${props.which}-${field}`}
     >
-      <Input
-        value={props.draft.values[field]()}
-        onChange={({ value }) => props.draft.set(field, value)}
-        placeholder={placeholder(field)}
-        accessibilityLabel={s.fieldOf(props.group, fieldTitle(field))}
-        testID={`model-${props.which}-${field}`}
-        invalid={!!props.draft.errors()[field]}
-        autoCapitalize="none"
-        autoCorrect={false}
-        {...(field === "apiKey" ? { masked: true, autoComplete: "off" as const } : {})}
-        {...(field === "baseUrl" ? { keyboardType: "url" as const } : {})}
-        {...(field === "contextWindow" || field === "maxTokens" ? { keyboardType: "number-pad" as const } : {})}
-        style={fieldStyle(props.compact)}
-      />
-      <If when={(field === "contextWindow" || field === "maxTokens") && props.draft.fromEndpoint()[field]}>
-        <Text testID={`model-${props.which}-${field}-filled`} class="pt-1.5 text-[12.5px] leading-[18px] text-ink-3">
-          {s.filledFromEndpoint}
-        </Text>
-      </If>
-    </SettingsRow>
+      <View class="gap-1.5">
+        <Input
+          value={props.draft.values[field]()}
+          onChange={({ value }) => props.draft.set(field, value)}
+          placeholder={placeholder(field)}
+          accessibilityLabel={s.fieldOf(props.group, fieldTitle(field))}
+          testID={`model-${props.which}-${field}`}
+          invalid={!!props.draft.errors()[field]}
+          autoCapitalize="none"
+          autoCorrect={false}
+          {...(field === "apiKey" ? { masked: true, autoComplete: "off" as const } : {})}
+          {...(field === "baseUrl" ? { keyboardType: "url" as const } : {})}
+          {...(field === "contextWindow" || field === "maxTokens" ? { keyboardType: "number-pad" as const } : {})}
+          style={fieldStyle(props.compact)}
+        />
+        <If when={(field === "contextWindow" || field === "maxTokens") && props.draft.fromEndpoint()[field]}>
+          <FieldDescription testID={`model-${props.which}-${field}-filled`}>{s.filledFromEndpoint}</FieldDescription>
+        </If>
+      </View>
+    </Row>
   );
   return (
     <View>
@@ -257,7 +260,6 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
   const own = signal(!background() || props.view().models.background !== null);
   const saving = signal(false);
   const testing = signal(false);
-  const outcome = signal<Outcome>(null);
   const group = () => (background() ? s.modelBackground : s.modelMain);
   const knowsEfforts = () => fallback() !== undefined;
   /** The daemon stores what the endpoint said about each model. */
@@ -278,11 +280,10 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
       draft.errors.set({ id: s.errModelIdMissing });
       return;
     }
-    if (!draft.refuse(field, s.settingError(field, message))) outcome.set({ tone: "bad", text: s.settingError(field, message) });
+    if (!draft.refuse(field, s.settingError(field, message))) notify(`model-${props.which}`, { tone: "bad", text: s.settingError(field, message) });
   };
 
   const save = async () => {
-    outcome.set(null);
     draft.clearErrors();
     let change: SettingsPatch | null;
     if (background() && !own()) {
@@ -305,31 +306,30 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
     }
     // The key was sent once and is not kept; the fields show what the daemon now has.
     draft.load(background() ? props.view().models.background : props.view().models.main, props.view().models.main);
-    outcome.set({ tone: "quiet", text: s.saved });
+    notify(`model-${props.which}`, { tone: "quiet", text: s.saved });
   };
 
   const test = async () => {
-    outcome.set(null);
     draft.clearErrors();
     testing.set(true);
     const result = await props.settings.testModel({ which: props.which, ...draft.testFields(saved(), knowsEfforts()) });
     testing.set(false);
     if (result.ok) {
-      outcome.set({ tone: "ok", text: s.testOk(result.ms) });
+      notify(`model-${props.which}`, { tone: "ok", text: s.testOk(result.ms) });
       return;
     }
     if ("field" in result) {
       refused(result.field, result.message);
       return;
     }
-    outcome.set({ tone: "bad", text: s.testFailed(result.error) });
+    notify(`model-${props.which}`, { tone: "bad", text: s.testFailed(result.error) });
   };
 
   return (
     <View testID={`settings-model-${props.which}`}>
-      <SettingsGroup title={group()} />
+      <Group title={group()} />
       <If when={background()}>
-        <SettingsRow title={s.backgroundRunsOn} description={s.modelBackgroundHint} stacked={props.compact} testID="settings-row-background-mode">
+        <Row title={s.backgroundRunsOn} description={s.modelBackgroundHint} stacked={props.compact} testID="settings-row-background-mode">
           <PerLanguage
             render={() => (
               <Tabs
@@ -337,7 +337,6 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
                 onValueChange={(value) => {
                   own.set(value === "own");
                   draft.dirty.set(true);
-                  outcome.set(null);
                 }}
               >
                 <TabsList accessibilityLabel={s.modelBackground}>
@@ -347,7 +346,7 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
               </Tabs>
             )}
           />
-        </SettingsRow>
+        </Row>
       </If>
       <If when={own()}>
         <ModelFields
@@ -361,16 +360,28 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
           compact={props.compact}
         />
       </If>
-      <ActionRow outcome={outcome()} testID={`model-${props.which}-outcome`}>
+      <Actions>
         <If when={own()}>
-          <Button variant="outline" pending={testing()} onPress={() => void test()} testID={`model-${props.which}-test`}>
-            {s.testConnection}
-          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            label={s.testConnection}
+            leading={pendingMark(testing())}
+            disabled={testing()}
+            onPress={() => void test()}
+            testID={`model-${props.which}-test`}
+          />
         </If>
-        <Button disabled={!draft.dirty()} pending={saving()} onPress={() => void save()} testID={`model-${props.which}-save`}>
-          {s.save}
-        </Button>
-      </ActionRow>
+        <Button
+          variant="primary"
+          size="sm"
+          label={s.save}
+          leading={pendingMark(saving())}
+          disabled={!draft.dirty() || saving()}
+          onPress={() => void save()}
+          testID={`model-${props.which}-save`}
+        />
+      </Actions>
     </View>
   );
 }
@@ -391,8 +402,8 @@ function SearchModel(props: { settings: DaemonSettings; view: () => SettingsView
   };
   return (
     <View testID="settings-search">
-      <SettingsGroup title={s.searchGroup} />
-      <SettingsRow title={s.searchModel} description={s.searchModelHint} stacked={props.compact} error={error()} testID="settings-row-search-model">
+      <Group title={s.searchGroup} />
+      <Row title={s.searchModel} description={s.searchModelHint} stacked={props.compact} error={error()} testID="settings-row-search-model">
         <Select value={props.view().search.model} onValueChange={(value) => void choose(value)}>
           <SelectTrigger accessibilityLabel={s.searchModel} testID="search-model" style={fieldStyle(props.compact)} />
           <SelectContent>
@@ -401,7 +412,7 @@ function SearchModel(props: { settings: DaemonSettings; view: () => SettingsView
             </Each>
           </SelectContent>
         </Select>
-      </SettingsRow>
+      </Row>
     </View>
   );
 }

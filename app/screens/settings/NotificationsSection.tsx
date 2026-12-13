@@ -2,14 +2,13 @@
 // of the computer it runs on, or off. A message nobody asked for waits until it ends.
 
 import { View, effect, signal, untracked } from "nsh";
-import { SettingsRow } from "../../components/SettingsRow";
-import { Button } from "../../components/ui/button";
+import { Button } from "../../components/Button";
 import { Input } from "../../components/ui/input";
 import { Switch } from "../../components/ui/switch";
 import type { DaemonSettings } from "../../data/daemonSettings";
 import type { SettingsView } from "../../data/types";
 import { s } from "../../strings";
-import { ActionRow, DaemonGate, type Outcome } from "./common";
+import { Actions, DaemonGate, notify, pendingMark, Row } from "./common";
 
 /** "23:00-08:00" as its two ends; "off" as off, with a usual stretch ready to switch on. */
 export function splitQuietHours(value: string): { on: boolean; from: string; to: string } {
@@ -24,7 +23,6 @@ function QuietHours(props: { settings: DaemonSettings; view: () => SettingsView;
   const to = signal("");
   const dirty = signal(false);
   const error = signal<string | undefined>(undefined);
-  const outcome = signal<Outcome>(null);
   const saving = signal(false);
 
   // From the daemon, and again when it changes, unless something was changed here.
@@ -43,7 +41,6 @@ function QuietHours(props: { settings: DaemonSettings; view: () => SettingsView;
     apply();
     dirty.set(true);
     error.set(undefined);
-    outcome.set(null);
   };
 
   const save = async () => {
@@ -62,7 +59,7 @@ function QuietHours(props: { settings: DaemonSettings; view: () => SettingsView;
       from.set(parts.from);
       to.set(parts.to);
     }
-    outcome.set({ tone: "quiet", text: s.saved });
+    notify("quiet", { tone: "quiet", text: s.saved });
   };
 
   const time = (label: string, value: () => string, set: (v: string) => void, testID: string) => (
@@ -82,22 +79,28 @@ function QuietHours(props: { settings: DaemonSettings; view: () => SettingsView;
 
   return (
     <View>
-      <SettingsRow title={s.quietHours} description={s.quietHoursHint} error={on() ? undefined : error()} testID="settings-row-quiet">
+      <Row title={s.quietHours} description={s.quietHoursHint} error={on() ? undefined : error()} testID="settings-row-quiet">
         <Switch checked={on()} onCheckedChange={(next) => edit(() => on.set(next))} accessibilityLabel={s.quietHours} testID="quiet-switch" />
-      </SettingsRow>
+      </Row>
       <If when={on()}>
-        <SettingsRow title={s.quietFrom} testID="settings-row-quiet-from">
+        <Row title={s.quietFrom} testID="settings-row-quiet-from">
           {time(s.quietFrom, from, (v) => from.set(v), "quiet-from")}
-        </SettingsRow>
-        <SettingsRow title={s.quietTo} error={error()} testID="settings-row-quiet-to">
+        </Row>
+        <Row title={s.quietTo} error={error()} testID="settings-row-quiet-to">
           {time(s.quietTo, to, (v) => to.set(v), "quiet-to")}
-        </SettingsRow>
+        </Row>
       </If>
-      <ActionRow outcome={outcome()} testID="quiet-outcome">
-        <Button disabled={!dirty()} pending={saving()} onPress={() => void save()} testID="quiet-save">
-          {s.save}
-        </Button>
-      </ActionRow>
+      <Actions>
+        <Button
+          variant="primary"
+          size="sm"
+          label={s.save}
+          leading={pendingMark(saving())}
+          disabled={!dirty() || saving()}
+          onPress={() => void save()}
+          testID="quiet-save"
+        />
+      </Actions>
     </View>
   );
 }

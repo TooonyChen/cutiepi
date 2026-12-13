@@ -3,11 +3,11 @@
 
 import type { JSX } from "nsh";
 import { View } from "nsh";
-import { SettingsRow } from "../../components/SettingsRow";
 import { Input } from "../../components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import type { Appearance, Language, PrefsStore } from "../../data/prefs";
 import { s } from "../../strings";
+import { Row } from "./common";
 
 /**
  * Draws `render` again when the language changes. shadcn-nsh's tabs read a string label once,
@@ -25,7 +25,7 @@ export function GeneralSection(props: { prefs: PrefsStore; compact?: boolean }) 
   const p = () => props.prefs.prefs();
   return (
     <View>
-      <SettingsRow title={s.nameLabel} description={s.nameHint} stacked={props.compact} testID="settings-row-name">
+      <Row title={s.nameLabel} description={s.nameHint} stacked={props.compact} testID="settings-row-name">
         <Input
           value={p().name}
           onChange={({ value }) => void props.prefs.setName(value)}
@@ -34,8 +34,8 @@ export function GeneralSection(props: { prefs: PrefsStore; compact?: boolean }) 
           autoCorrect={false}
           style={{ width: props.compact ? undefined : 220 }}
         />
-      </SettingsRow>
-      <SettingsRow title={s.languageLabel} description={s.languageHint} stacked={props.compact} testID="settings-row-language">
+      </Row>
+      <Row title={s.languageLabel} description={s.languageHint} stacked={props.compact} testID="settings-row-language">
         <PerLanguage
           render={() => (
             <Tabs value={p().language} onValueChange={(value) => void props.prefs.setLanguage(value as Language)}>
@@ -47,8 +47,8 @@ export function GeneralSection(props: { prefs: PrefsStore; compact?: boolean }) 
             </Tabs>
           )}
         />
-      </SettingsRow>
-      <SettingsRow title={s.appearanceLabel} description={s.appearanceHint} stacked={props.compact} testID="settings-row-appearance">
+      </Row>
+      <Row title={s.appearanceLabel} description={s.appearanceHint} stacked={props.compact} testID="settings-row-appearance">
         <PerLanguage
           render={() => (
             <Tabs value={p().appearance} onValueChange={(value) => void props.prefs.setAppearance(value as Appearance)}>
@@ -60,7 +60,7 @@ export function GeneralSection(props: { prefs: PrefsStore; compact?: boolean }) 
             </Tabs>
           )}
         />
-      </SettingsRow>
+      </Row>
     </View>
   );
 }

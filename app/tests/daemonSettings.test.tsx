@@ -464,3 +464,26 @@ test("English: 模型 and 渠道 in English, refusals too", async () => {
   await app.press("id:settings-section-notifications");
   await app.waitFor("text:Quiet hours");
 });
+
+test("toasts: what a save or a test came to is a toast that goes away; a refused field stays under it", async () => {
+  const app = await open("./fixtures/AppModels.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-id") === "example-large");
+  await app.clear("id:model-main-id");
+  await app.type("id:model-main-id", "example-small");
+  await app.press("id:model-main-save");
+  await app.waitFor("text:已保存");
+  // A toast: gone after a few seconds, unlike the inline text it replaced.
+  await app.waitUntil(() => !app.shows("text:已保存"), { timeout: 8000 });
+  await app.clear("id:model-main-id");
+  await app.type("id:model-main-id", "broken-model");
+  await app.press("id:model-main-test");
+  await app.waitFor("text:没连上：the endpoint refused the API key (HTTP 401)");
+  await app.waitUntil(() => !app.shows("text:没连上：the endpoint refused the API key (HTTP 401)"), { timeout: 8000 });
+  // A refusal by field stays under its field.
+  await app.clear("id:model-main-baseUrl");
+  await app.type("id:model-main-baseUrl", "not an address");
+  await app.press("id:model-main-test");
+  await app.waitFor("text:要填 http 或 https 地址，里面不能有用户名和密码。");
+  await app.wait(5000);
+  expect(app.shows("text:要填 http 或 https 地址，里面不能有用户名和密码。")).toBe(true);
+});

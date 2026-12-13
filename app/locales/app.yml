@@ -806,6 +806,10 @@ app.sectionNotifications:
   en: "Notifications"
   zh: "通知"
 
+app.settingsUnsupportedTitle:
+  en: "Not available here yet"
+  zh: "这里还不能设置"
+
 app.settingsUnsupported:
   en: "This version of cutiepi cannot be set up from the app. Update it, then come back here."
   zh: "这个版本的 cutiepi 还不能在应用里设置，升级后再来这里。"

@@ -2,12 +2,15 @@
 // connection section uses the same draft (createConnectDraft).
 // The token is typed masked and never shown or logged.
 
-import { Text, View, signal } from "nsh";
-import { Input } from "nsh/base";
+import { signal } from "nsh";
 import { Button } from "../components/Button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "../components/ui/card";
+import { Field, FieldError, FieldGroup, FieldLabel } from "../components/ui/field";
+import { Input } from "../components/ui/input";
+import { Spinner } from "../components/ui/spinner";
+import { colors } from "../lib/ui/theme";
 import { type Connection, normalizeAddress } from "../data/api";
 import { s } from "../strings";
-import { shadow } from "../theme/tokens";
 
 export type ConnectResult = { ok: true } | { ok: false; message: string };
 
@@ -43,6 +46,7 @@ export function createConnectDraft(options: {
   return { address, token, busy, error, done, ready, submit };
 }
 
+/** The first-run form: shadcn-nsh's Card with two Fields (Input in each), and a Beautiful UI Button. */
 export function ConnectForm(props: {
   initialAddress: string;
   /** Checks and saves; says why it could not. */
@@ -50,47 +54,56 @@ export function ConnectForm(props: {
 }) {
   const { address, token, busy, error, ready, submit } = createConnectDraft(props);
 
-  const field = `h-10 rounded-control border border-line bg-surface px-3 text-[14px] text-ink placeholder:text-ink-3 focus:border-line-strong ${shadow.insetField}`;
-
   return (
-    <View class={`w-full max-w-[420px] flex-col gap-5 rounded-window bg-surface p-6 ${shadow.overlay}`}>
-      <View class="flex-col gap-1.5">
-        <Text class="text-[18px] font-semibold tracking-[-0.02em] text-ink">{s.connectTitle}</Text>
-        <Text class="text-[13px] leading-[20px] text-ink-2">{s.connectIntro}</Text>
-      </View>
-      <View class="flex-col gap-1.5">
-        <Text class="text-[12.5px] font-medium text-ink-2">{s.addressLabel}</Text>
-        <Input
-          value={address()}
-          onChange={({ value }) => address.set(value)}
-          placeholder={s.addressPlaceholder}
-          accessibilityLabel={s.addressLabel}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          class={field}
+    <Card class="w-full max-w-[420px]" testID="connect-card">
+      <CardHeader>
+        <CardTitle>{s.connectTitle}</CardTitle>
+        <CardDescription>{s.connectIntro}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <FieldGroup>
+          <Field>
+            <FieldLabel>{s.addressLabel}</FieldLabel>
+            <Input
+              value={address()}
+              onChange={({ value }) => address.set(value)}
+              placeholder={s.addressPlaceholder}
+              accessibilityLabel={s.addressLabel}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+            />
+          </Field>
+          <Field invalid={!!error()}>
+            <FieldLabel>{s.tokenLabel}</FieldLabel>
+            <Input
+              value={token()}
+              onChange={({ value }) => token.set(value)}
+              placeholder={s.tokenPlaceholder}
+              accessibilityLabel={s.tokenLabel}
+              masked
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="off"
+              returnKeyType="go"
+              onSubmit={() => void submit()}
+            />
+            <If when={error()}>
+              <FieldError errors={[{ message: error() ?? "" }]} />
+            </If>
+          </Field>
+        </FieldGroup>
+      </CardContent>
+      <CardFooter class="justify-end">
+        <Button
+          variant="primary"
+          size="md"
+          label={busy() ? s.connecting : s.connect}
+          leading={busy() ? <Spinner size="sm" tint={colors.background} /> : undefined}
+          disabled={!ready() || busy()}
+          onPress={() => void submit()}
         />
-      </View>
-      <View class="flex-col gap-1.5">
-        <Text class="text-[12.5px] font-medium text-ink-2">{s.tokenLabel}</Text>
-        <Input
-          value={token()}
-          onChange={({ value }) => token.set(value)}
-          placeholder={s.tokenPlaceholder}
-          accessibilityLabel={s.tokenLabel}
-          masked
-          autoCapitalize="none"
-          autoCorrect={false}
-          autoComplete="off"
-          returnKeyType="go"
-          onSubmit={() => void submit()}
-          class={field}
-        />
-      </View>
-      {error() ? <Text class="text-[12.5px] leading-[19px] text-red">{error() ?? ""}</Text> : null}
-      <View class="flex-row items-center justify-end gap-2">
-        <Button variant="primary" size="md" label={busy() ? s.connecting : s.connect} disabled={!ready()} onPress={() => void submit()} />
-      </View>
-    </View>
+      </CardFooter>
+    </Card>
   );
 }

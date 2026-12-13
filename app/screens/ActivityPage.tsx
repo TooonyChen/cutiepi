@@ -3,9 +3,16 @@
 // to its detail; running tasks can be stopped, triggers run now or deleted.
 
 import { Scroll, Text, View, signal } from "nsh";
-import { AlertDialog } from "nsh/base";
 import { Button } from "../components/Button";
 import { TaskRows, type TaskRow } from "../components/TaskRows";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "../components/ui/alert-dialog";
 import { dayLabel, duration, scheduleInWords, shortTime } from "../data/format";
 import { taskLabel, triggerLabel } from "../data/names";
 import type { Store } from "../data/store";
@@ -97,16 +104,14 @@ export function ActivityPage(props: { store: Store }) {
       if (outcome) notice.set(outcome === "started" ? s.fireStarted : s.fireDropped(outcome));
       return;
     }
+    deleting.set(name);
+  };
+  /** The trigger the question before deleting is about; null while none is asked. */
+  const deleting = signal<string | null>(null);
+  const deletingLabel = () => {
+    const name = deleting() ?? "";
     const trigger = store.triggers().find((t) => t.name === name);
-    const answer = await AlertDialog.show({
-      title: s.deleteTitle(trigger ? triggerLabel(trigger) : name),
-      description: s.deleteBody,
-      actions: [
-        { id: "cancel", label: s.cancel, role: "cancel" },
-        { id: "delete", label: s.delete, role: "destructive" },
-      ],
-    });
-    if (answer.action === "delete") await store.deleteTrigger(name);
+    return trigger ? triggerLabel(trigger) : name;
   };
 
   return (
@@ -145,6 +150,25 @@ export function ActivityPage(props: { store: Store }) {
           </View>
         </Section>
       </View>
+      <AlertDialog
+        open={deleting() !== null}
+        // Closing with an action reports it after this: onAction clears the name then.
+        onOpenChange={(open, details) => !open && details.reason !== "select" && deleting.set(null)}
+        onAction={({ action }) => {
+          const name = deleting();
+          deleting.set(null);
+          if (action === "delete" && name) void store.deleteTrigger(name);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogTitle>{s.deleteTitle(deletingLabel())}</AlertDialogTitle>
+          <AlertDialogDescription>{s.deleteBody}</AlertDialogDescription>
+          <AlertDialogCancel>{s.cancel}</AlertDialogCancel>
+          <AlertDialogAction id="delete" role="destructive">
+            {s.delete}
+          </AlertDialogAction>
+        </AlertDialogContent>
+      </AlertDialog>
     </Scroll>
   );
 }

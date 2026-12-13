@@ -133,3 +133,41 @@ test("phone: the window fills the screen, sections first, then one with a back b
   await app.press("id:settings-back");
   await app.waitFor("id:settings-section-connection");
 });
+
+test("sections: shadcn-nsh rows, the active one selected; Escape closes the window and Ctrl+, opens it again", async () => {
+  const app = await open("./fixtures/AppChat.fixture.tsx", wide);
+  await app.waitFor("text:昨天");
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-window");
+  const selected = (key: string) => (app.accessibility(`id:settings-section-${key}`) as { selected?: boolean } | null)?.selected === true;
+  expect(selected("general")).toBe(true);
+  expect(selected("models")).toBe(false);
+  for (const [key, title] of [["models", "模型"], ["channels", "渠道"], ["notifications", "通知"], ["connection", "连接"], ["about", "关于"]] as const) {
+    await app.press(`id:settings-section-${key}`);
+    await app.waitUntil(() => selected(key));
+    expect(selected("general")).toBe(false);
+    expect(app.count(`text:${title}`)).toBeGreaterThan(1);
+  }
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:settings-window"));
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:settings-window");
+});
+
+test("连接: 断开连接 asks the same question as the menu, and a no keeps the connection", async () => {
+  const app = await open("./fixtures/AppSettings.fixture.tsx", wide);
+  await app.waitFor("id:settings-section-connection");
+  await app.press("id:settings-section-connection");
+  await app.waitFor("id:settings-disconnect");
+  const asked: string[] = [];
+  app.onDialog((dialog) => {
+    asked.push(`${dialog.title ?? ""} | ${dialog.message ?? ""} | ${dialog.buttons.join(",")}`);
+    return "取消";
+  });
+  await app.press("id:settings-disconnect");
+  await app.waitUntil(() => asked.length === 1);
+  expect(asked[0]).toBe("断开连接？ | 这台设备会忘掉保存的地址和令牌，回到连接页。cutiepi 本身不受影响。 | 取消,断开连接");
+  await app.wait(200);
+  expect(calls(app)).not.toContain("forget");
+  expect(app.shows("id:settings-window")).toBe(true);
+});

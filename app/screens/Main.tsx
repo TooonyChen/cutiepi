@@ -1,18 +1,28 @@
 // The app once it is connected: the sidebar (对话, 活动, 记忆, the triggers
 // under 在留意, and the account row with its menu), the header with the status and
-// the 更多 menu, the page shown in the main window, and the settings window.
+// the 更多 menu, the page shown in the main window, and the settings window. Questions are
+// shadcn-nsh AlertDialogs, the 更多 menu is its Menu, and what an action came to is a Toast
+// (the Toaster is mounted here, once).
 
-import { Text, View, computed, keymap, signal, windowSize } from "nsh";
-import { AlertDialog, Button as BaseButton, Popover } from "nsh/base";
+import { computed, keymap, signal, windowSize } from "nsh";
 import { AppShell } from "../components/AppShell";
 import { SidebarNav } from "../components/SidebarNav";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "../components/ui/alert-dialog";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../components/ui/menu";
+import { Toaster } from "../components/ui/toast";
 import type { Connection } from "../data/api";
 import type { PrefsStore } from "../data/prefs";
 import { triggerLabel } from "../data/names";
 import type { Store } from "../data/store";
 import { s } from "../strings";
-import { shadow } from "../theme/tokens";
-import { AccountMenu, SETTINGS_KEYS, confirmDisconnect } from "./AccountMenu";
+import { AccountMenu, DisconnectConfirm, SETTINGS_KEYS } from "./AccountMenu";
 import { ActivityPage } from "./ActivityPage";
 import { ChatPage } from "./ChatPage";
 import type { ConnectResult } from "./ConnectForm";
@@ -61,6 +71,12 @@ export function Main(props: {
     settingsOpen.set(true);
   };
   const displayName = () => props.prefs.prefs().name || s.defaultName;
+  /** The question before the connection is forgotten is open. */
+  const askDisconnect = signal(false);
+  /** The question before 整理上下文 is open. */
+  const askTidy = signal(false);
+  /** What 整理上下文 came to, shown once it answered. */
+  const tidied = signal<{ ok: true } | { ok: false; code?: string } | null>(null);
   // The settings shortcut works wherever there is a keyboard.
   keymap.bind(SETTINGS_KEYS, () => openSettings(), { when: "always" });
   store.start();
@@ -75,22 +91,8 @@ export function Main(props: {
   };
 
   const tidy = async () => {
-    menuOpen.set(false);
-    const answer = await AlertDialog.show({
-      title: s.tidyTitle,
-      description: s.tidyBody,
-      actions: [
-        { id: "cancel", label: s.cancel, role: "cancel" },
-        { id: "tidy", label: s.tidyConfirm, role: "default" },
-      ],
-    });
-    if (answer.action !== "tidy") return;
     const result = await store.newSession();
-    await AlertDialog.show({
-      title: result.ok ? s.tidyDoneFor() : s.tidyRefusedTitle,
-      ...(result.ok ? {} : { description: s.tidyRefusedFor(result.code) }),
-      actions: [{ id: "ok", label: s.ok, role: "default" }],
-    });
+    tidied.set(result.ok ? { ok: true } : { ok: false, ...(result.code !== undefined ? { code: result.code } : {}) });
   };
 
   const waiting = () => store.waitingTasks().length;
@@ -115,17 +117,11 @@ export function Main(props: {
           connected={store.connection() === "open"}
           collapsed={collapsed}
           onSettings={() => openSettings()}
-          onForget={props.onForget}
+          onDisconnect={() => askDisconnect.set(true)}
         />
       )}
       labels={{ group: s.watching, searchPlaceholder: s.searchPlaceholder, groupEmpty: s.nothingWatching }}
     />
-  );
-
-  const menuRow = (label: string, testID: string, onPress: () => void) => (
-    <BaseButton onPress={onPress} testID={testID} class="h-9 w-full flex-row items-center rounded-[8px] px-2.5 hover:bg-hover">
-      <Text class="text-[13.5px] text-ink">{label}</Text>
-    </BaseButton>
   );
 
   return (
@@ -142,21 +138,17 @@ export function Main(props: {
           glyph: "ellipsis",
           label: s.more,
           render: (button) => (
-            <Popover
-              open={menuOpen()}
-              onOpenChange={(e) => menuOpen.set(e.open)}
-              placement="bottom"
-              align="end"
-              offset={6}
-              margin={8}
-              popupClass={`w-48 rounded-[12px] bg-surface p-1 ${shadow.overlay} transition-all duration-150 ease-out-strong`}
-              popupStartingClass="opacity-0 scale-95"
-              popupEndingClass="opacity-0 scale-95"
-              trigger={<View>{button}</View>}
-            >
-              {menuRow(s.tidyContext, "menu-tidy", () => void tidy())}
-              {menuRow(s.settings, "menu-settings", () => openSettings())}
-            </Popover>
+            <Menu open={menuOpen()} onOpenChange={(open) => menuOpen.set(open)}>
+              <MenuTrigger>{button}</MenuTrigger>
+              <MenuContent side="bottom" align="end" minWidth={192}>
+                <MenuItem onSelect={() => askTidy.set(true)} testID="menu-tidy">
+                  {s.tidyContext}
+                </MenuItem>
+                <MenuItem onSelect={() => openSettings()} testID="menu-settings">
+                  {s.settings}
+                </MenuItem>
+              </MenuContent>
+            </Menu>
           ),
         },
       ]}
@@ -180,8 +172,37 @@ export function Main(props: {
         {...(props.initialSettings ? { initialSection: props.initialSettings } : {})}
         section={settingsSection()}
         onSaveConnection={props.onSaveConnection}
-        onDisconnect={() => void confirmDisconnect(props.onForget)}
+        onDisconnect={() => askDisconnect.set(true)}
       />
+      <DisconnectConfirm open={askDisconnect()} onOpenChange={(open) => askDisconnect.set(open)} onConfirm={props.onForget} />
+      <AlertDialog
+        open={askTidy()}
+        onOpenChange={(open) => askTidy.set(open)}
+        onAction={({ action }) => {
+          if (action === "tidy") void tidy();
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogTitle>{s.tidyTitle}</AlertDialogTitle>
+          <AlertDialogDescription>{s.tidyBody}</AlertDialogDescription>
+          <AlertDialogCancel>{s.cancel}</AlertDialogCancel>
+          <AlertDialogAction id="tidy" role="default">
+            {s.tidyConfirm}
+          </AlertDialogAction>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={tidied() !== null} onOpenChange={(open) => !open && tidied.set(null)}>
+        <AlertDialogContent>
+          <AlertDialogTitle>{tidied()?.ok ? s.tidyDoneFor() : s.tidyRefusedTitle}</AlertDialogTitle>
+          <If when={tidied() && !tidied()?.ok}>
+            <AlertDialogDescription>{s.tidyRefusedFor((tidied() as { code?: string } | null)?.code)}</AlertDialogDescription>
+          </If>
+          <AlertDialogAction id="ok" role="default">
+            {s.ok}
+          </AlertDialogAction>
+        </AlertDialogContent>
+      </AlertDialog>
+      <Toaster />
     </AppShell>
   );
 }

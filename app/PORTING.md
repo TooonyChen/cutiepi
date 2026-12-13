@@ -40,17 +40,20 @@ Android, Windows or Linux GTK.
 | context-cards | `wide`, and keys that let two chunks share a title. | The memory page. |
 | icons | menu, list, book, expand, shrink, stop, pause; send, bell, model. | The sidebar, the browser block and the settings sections. |
 | sidebar-nav | `renderFooter(collapsed)` draws the footer in place of the button, and stays visible when collapsed. | The account row. |
-| new: account-row, settings-row, settings-window | Built for the settings, on shadcn-nsh's Avatar and Dialog and our tokens. | The owner's account menu and settings window. |
 
 ## shadcn-nsh
 
-The settings window and the account menu use [shadcn-nsh](https://github.com/aningdev/shadcn-nsh) **0.19.0**
+Where Beautiful UI has no component for a job, the app uses [shadcn-nsh](https://github.com/aningdev/shadcn-nsh) **0.19.0** (the rule is in `README.md`, "Where components come from")
 (MIT, (c) 2026 Aning; files adapted from NSH's `examples/nsh-gallery-ui` stay Apache-2.0, (c) Longbridge; license and
 notice in `third-party/shadcn-nsh/`). It was copied in with its own CLI, `npx shadcn-nsh@0.19.0 init` and
 `add dialog menu avatar switch select tabs input field label separator tooltip toast kbd theme-shadcn`, reading the
 registry of the `v0.19.0` tag (served from a local checkout of that tag, as this machine cannot fetch GitHub raw
-files; `nsh-ui.json` names the tag's URL for later `diff`s). Copied files belong to the app; none was edited except
-`lib/ui/preset.ts` and `locales/ui.yml` (below).
+files; `nsh-ui.json` names the tag's URL for later `diff`s). Later, `add alert-dialog card item pressable empty alert`
+at the same version, the same way: the tag's built registry (`public/r/`) served on a local port and passed with
+`--registry http://127.0.0.1:<port>/{name}.json`. Each `add` writes its own `theme.json` and `DESIGN.md` and points
+`nsh-ui.json` at the local registry again; all three were undone each time. `kbd`, `label` and `tooltip` were removed
+once nothing used them (the menu's shortcut is `MenuShortcut`; a field's label is `FieldLabel`). Copied files belong to
+the app; none was edited except `lib/ui/preset.ts` and `locales/ui.yml` (below).
 
 How it sits on our look, without changing the existing screens:
 
@@ -70,21 +73,24 @@ How it sits on our look, without changing the existing screens:
 
 | File in this app | Upstream path at `v0.19.0` |
 |---|---|
+| `components/ui/alert.tsx` | `packages/ui/alert.tsx` |
+| `components/ui/alert-dialog.tsx` | `packages/ui/alert-dialog.tsx` |
 | `components/ui/avatar.tsx` | `packages/ui/avatar.tsx` |
 | `components/ui/button.tsx` | `packages/ui/button.tsx` |
+| `components/ui/card.tsx` | `packages/ui/card.tsx` |
 | `components/ui/dialog.tsx` | `packages/ui/dialog.tsx` |
+| `components/ui/empty.tsx` | `packages/ui/empty.tsx` |
 | `components/ui/field.tsx` | `packages/ui/field.tsx` |
 | `components/ui/input.tsx` | `packages/ui/input.tsx` |
-| `components/ui/kbd.tsx` | `packages/ui/kbd.tsx` |
-| `components/ui/label.tsx` | `packages/ui/label.tsx` |
+| `components/ui/item.tsx` | `packages/ui/item.tsx` |
 | `components/ui/menu.tsx` | `packages/ui/menu.tsx` |
+| `components/ui/pressable.tsx` | `packages/ui/pressable.tsx` |
 | `components/ui/select.tsx` | `packages/ui/select.tsx` |
 | `components/ui/separator.tsx` | `packages/ui/separator.tsx` |
 | `components/ui/spinner.tsx` | `packages/ui/spinner.tsx` |
 | `components/ui/switch.tsx` | `packages/ui/switch.tsx` |
 | `components/ui/tabs.tsx` | `packages/ui/tabs.tsx` |
 | `components/ui/toast.tsx` | `packages/ui/toast.tsx` |
-| `components/ui/tooltip.tsx` | `packages/ui/tooltip.tsx` |
 | `lib/ui/base.ts` | `packages/theme/themes/nsh-gallery/index.ts` |
 | `lib/ui/choice.tsx` | `packages/ui/lib/choice.tsx` |
 | `lib/ui/corners.ts` | `packages/theme/corners.ts` |
