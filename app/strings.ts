@@ -805,9 +805,6 @@ export const s = {
     return t("app.taskResultFailed");
   },
   taskStepsFailed: (steps: string, n: number) => t("app.taskStepsFailed", { steps, n }),
-  get taskLatestStep() {
-    return t("app.taskLatestStep");
-  },
   get taskStepStillRunning() {
     return t("app.taskStepStillRunning");
   },
@@ -882,6 +879,7 @@ export const s = {
   },
   taskOpenChip: (title: string) => t("app.taskOpenChip", { title }),
   taskReopenedFor: (n: number) => (n === 1 ? t("app.taskReopenedOnce") : t("app.taskReopenedTimes", { n })),
+  taskRunningCmdsFor: (n: number) => (n === 1 ? t("app.taskRunningCmdsOne") : t("app.taskRunningCmds", { n })),
   taskRanFor: (n: number) => (n === 1 ? t("app.taskRanOne") : t("app.taskRan", { n })),
   /** What a message to a task came to when it was not delivered, by the daemon's `code`; an unknown code keeps the daemon's reason. */
   taskRefusedFor: (code: string | undefined, reason: string): string => {

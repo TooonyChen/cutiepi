@@ -141,7 +141,7 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
 - `tests/task.test.tsx`: a task's page on the fake daemon, which also answers the task conversation routes and events
   (`tests/fixtures/fakeDaemon.ts`; the harness's `controls` make it write, finish a step, drop the connection or
   refuse): each way in (the status line, an activity row, the question card's chip) and back; a task's state as an
-  icon, not a word; every kind of entry; steps folding and opening, the latest one open while the task works; tool
+  icon, not a word; every kind of entry; steps in three levels (the folded line with nothing of any command, "Running" turning to "Ran" live when the last step ends, a failed last step too, one and many in both languages; the list of tool names; a row's code blocks); tool
   output as plain text (markup in it shown as written, nothing opened); the text being written and live entries;
   older pages; answering, steering and reopening, each refusal code in the app's words (an unknown one with the
   daemon's reason, the text kept); catching up after a reconnect with nothing twice; unfollowing on leaving; 停止
@@ -186,14 +186,14 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   (named for screen readers), a reopened mark with the count, and 停止 while it runs (asking first). Then its
   conversation (`GET /tasks/:id/messages`, newest page first, older ones when you scroll to the top, kept live with
   `follow_task`, caught up with `after` after a reconnect, unfollowed when the page goes): the brief, what its session
-  wrote (Markdown, streaming as it writes), its steps (Beautiful UI's ToolChips: runs of consecutive steps fold into
-  one line, "N 步", that opens; each step shows the tool, the one-line summary as a chip and its state as the row's
-  icon; opened, it shows what it was called with (命令 for a shell, 路径 for a file tool, 网址 for an address, else
+  wrote (Markdown, streaming as it writes), its steps (Beautiful UI's ToolChips, in three levels: a run of consecutive steps
+  is one folded line, "正在运行 N 条命令" with a turning icon while one of them is in progress and "运行了 N 条命令"
+  (with how many failed) once all have ended, folded by default; opened, it lists the steps, each only its state or
+  kind icon, the tool's name and a chevron, with nothing of what it was called with; a step opened shows what it was called with (命令 for a shell, 路径 for a file tool, 网址 for an address, else
   输入) and what came back (输出) in two shadcn-nsh CodeBlocks with Copy, the output as plain text that wraps (it is the
   daemon's excerpt of at most 2,000 characters, so the block is not given a height of its own) with a line under it
-  when the daemon cut it, and a failed step's output in the danger tone; while the task works its latest step stays open beside the fold of the
-  ones before it, and a LoadingState under the conversation names the tool it runs and for how long, or a moving
-  grid while it thinks), the person's own words on the right, questions and who answered (cutiepi for you, or you),
+  when the daemon cut it, and a failed step's output in the danger tone; while the task works, a LoadingState under
+  the conversation names the tool it runs and for how long, or a moving grid while it thinks), the person's own words on the right, questions and who answered (cutiepi for you, or you),
   quiet lines for notices and reopenings, and the result in a card. At the bottom a composer talks to the task
   (回复任务; for a finished task, saying that writing reopens it): what a message did (answered, passed on, reopened)
   or why it was refused, by the daemon's `code` in the app's words, is a Toast, and a refused message goes back into
@@ -333,9 +333,11 @@ customPlaceholder sentMessage startOver reopen`), `onSubmit?(answers)` (each `{ 
 `onAnswerChange?(i, answer)`, `onDismiss?()`, `resettable?` (true).
 
 **ToolChips** `steps: ToolStep[]` (`kind` `think` `write` `run` `read`, `label chip mono? detailMono? detail[]`, `key?` (keeps
-the row when labels repeat), `status?` (`running` a turning loader, `failed`, `stopped`: shown in place of the kind's icon)),
+the row when labels repeat), `status?` (`running` a turning loader, `failed`, `stopped`: shown in place of the kind's icon); an empty `chip` leaves
+the row its icon, its label and a chevron at the end; with a `key` the row's test id is `step-row-<key>`),
 `diffs?: { file, add, del }[]`, `diffLines?: Record<file, { text, tone: "add" | "del" | "ctx" }[]>`, `labels` (`header`,
-`more`), `defaultOpen?`, `wide?` (as wide as the conversation's column), `renderDetail?(step)` (what an open row shows
+`more`), `defaultOpen?`, `wide?` (as wide as the conversation's column), `working?` (a turning loader beside the
+header), `renderDetail?(step)` (what an open row shows
 instead of its detail lines, made only while open), `onOpenChange?`, `onToggleRow?(label, open)`, `onDiffPress?(file)`,
 `onMorePress?()`.
 

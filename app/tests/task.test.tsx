@@ -178,19 +178,57 @@ test("steps: a run folds into one line that opens, and each step opens to its ou
   await app.waitUntil(() => !app.shows("text:wc -l todo.md") && !app.shows("text:bash"));
 });
 
-test("steps: while the task runs its latest step stays open beside the fold of the ones before it", async () => {
+test("steps: a run with a step in progress is one folded line in the running wording, with a turning icon", async () => {
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
-  await app.waitFor("text:最新一步");
-  expect(app.texts()).toContain("运行了 9 条命令");
-  // The step it is on: a turning icon and the tool's name; its command only once its row is opened.
+  await app.waitFor("text:正在运行 10 条命令");
+  expect(app.count("id:run-working")).toBe(1);
+  // Folded by default: no tool names and no commands; the line at the bottom names the tool.
+  expect(app.texts().filter((t) => t === "bash")).toHaveLength(1);
+  expect(app.texts()).not.toContain("curl -s https://example.com/hotel/70");
+  expect(app.count("id:step-running")).toBe(0);
+  // Opened: the tool names, the one in progress turning; a row opened: its command.
+  await app.press("正在运行 10 条命令");
+  await app.waitFor("id:step-row-call_78");
   expect(app.count("id:step-running")).toBe(1);
   expect(app.texts()).not.toContain("curl -s https://example.com/hotel/70");
-  expect(app.texts().filter((t) => t === "bash")).toHaveLength(2); // the row, and the line at the bottom
   await app.press("id:step-row-call_78");
   await app.waitFor("text:curl -s https://example.com/hotel/70");
   expect(app.shows("label:正在做")).toBe(true);
   expect(app.shows("id:task-stop")).toBe(true);
-  expect(has(app, "正在")).toBe(false);
+});
+
+test("steps: the run's line turns from Running to Ran when its last step ends, live; a failed last step ends it too", async () => {
+  for (const [control, after] of [
+    ["stepDone", "运行了 10 条命令"],
+    ["stepFail", "运行了 10 条命令，1 条出错"],
+  ] as const) {
+    const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
+    await app.waitFor("text:正在运行 10 条命令");
+    await app.waitUntil(() => calls(app).includes('WS {"type":"follow_task","taskId":"t4"}'));
+    await app.press(`id:ctl-${control}`);
+    await app.waitFor(`text:${after}`);
+    expect(app.shows("text:正在运行 10 条命令")).toBe(false);
+    expect(app.count("id:run-working")).toBe(0);
+  }
+});
+
+test("steps: Running and Ran, one and many, in both languages", async () => {
+  const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
+  await app.waitFor("text:正在运行 10 条命令");
+  await app.waitUntil(() => calls(app).includes('WS {"type":"follow_task","taskId":"t4"}'));
+  await app.press("id:ctl-single");
+  await app.waitFor("text:正在运行 1 条命令");
+  expect(app.texts()).toContain("运行了 10 条命令");
+  await app.press("id:ctl-stepDone");
+  await app.waitFor("text:运行了 1 条命令");
+  const en = await open("./fixtures/AppTaskDirect.fixture.tsx", { ...wide, storage: english });
+  await en.waitFor("text:Running 10 commands");
+  await en.waitUntil(() => calls(en).includes('WS {"type":"follow_task","taskId":"t4"}'));
+  await en.press("id:ctl-single");
+  await en.waitFor("text:Running 1 command");
+  expect(en.texts()).toContain("Ran 10 commands");
+  await en.press("id:ctl-stepDone");
+  await en.waitFor("text:Ran 1 command");
 });
 
 test("tool output is plain text: markup, Markdown and links in it are shown as written and never followed", async () => {
@@ -222,31 +260,32 @@ test("tool output is plain text: markup, Markdown and links in it are shown as w
 
 test("steps: a running step shows its command at once, and its output once it has one", async () => {
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
-  await app.waitFor("text:最新一步");
+  await app.waitFor("text:正在运行 10 条命令");
   // Opened while it runs: its command at once, and no output yet.
+  await app.press("正在运行 10 条命令");
   await app.press("id:step-row-call_78");
   await app.waitFor("id:step-input-78");
   expect(app.texts()).toContain("curl -s https://example.com/hotel/70");
   expect(app.shows("id:step-output-78")).toBe(false);
   await app.waitUntil(() => calls(app).includes('WS {"type":"follow_task","taskId":"t4"}'));
+  // The step ends and the next starts in the same run; the open row shows its output as it arrives.
   await app.press("id:ctl-step");
-  await app.press("运行了 10 条命令");
-  await app.press("id:step-row-call_78");
   await app.waitFor("id:step-output-78");
+  await app.waitFor("text:正在运行 11 条命令");
   expect(app.texts()).toContain("<script>alert(1)</script> & **not bold**");
 });
 
 test("live: the text being written shows as it comes, the finished entry replaces it, and steps arrive", async () => {
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
-  await app.waitFor("text:最新一步");
+  await app.waitFor("text:正在运行 10 条命令");
   await app.waitUntil(() => calls(app).includes('WS {"type":"follow_task","taskId":"t4"}'));
   await app.press("id:ctl-step");
-  await app.waitUntil(() => app.texts().filter((t) => t === "browser_snapshot").length === 2);
-  expect(app.count("id:step-running")).toBe(1);
+  // The new step joins the run; folded, nothing of it shows but the tool's name at the bottom.
+  await app.waitFor("text:正在运行 11 条命令");
+  expect(app.texts().filter((t) => t === "browser_snapshot")).toHaveLength(1);
   expect(app.texts()).not.toContain("https://example.com/page/79");
-  // The step that finished went into the fold before the new one, with its output as plain text.
-  expect(app.texts()).toContain("运行了 10 条命令");
-  await app.press("运行了 10 条命令");
+  // The step that finished has its output as plain text.
+  await app.press("正在运行 11 条命令");
   await app.press("id:step-row-call_78");
   await app.waitFor("text:<script>alert(1)</script> & **not bold**");
   await app.press("id:ctl-delta");
@@ -260,20 +299,21 @@ test("live: the text being written shows as it comes, the finished entry replace
 
 test("live: the task finishing shows its result, and the composer says writing reopens it", async () => {
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
-  await app.waitFor("text:最新一步");
+  await app.waitFor("text:正在运行 10 条命令");
   await app.waitUntil(() => calls(app).includes('WS {"type":"follow_task","taskId":"t4"}'));
   await app.press("id:ctl-finish");
   await app.waitFor("text:A 最便宜，每晚 700 元。");
   await app.waitFor("label:做完了");
   expect(app.shows("id:task-headline")).toBe(false);
   expect(app.shows("id:task-stop")).toBe(false);
-  expect(app.shows("text:最新一步")).toBe(false);
+  expect(app.shows("id:run-working")).toBe(false);
+  expect(app.texts()).toContain("运行了 11 条命令");
   expect(app.shows("text:在这里写点什么，会重新打开这个任务")).toBe(true);
 });
 
 test("older pages: scrolling to the top loads the steps before the first page, back to the brief", async () => {
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
-  await app.waitFor("text:最新一步");
+  await app.waitFor("text:正在运行 10 条命令");
   // The first page holds the newest 50 entries; reaching the top asks for the ones before them.
   for (let i = 0; i < 6 && !app.shows("text:任务从这里开始"); i++) {
     await app.scroll("id:task-page", -20000);
@@ -302,7 +342,7 @@ test("talking: an answer to the waiting question resolves its card and the task 
 
 test("talking: a message to a running task steers it and shows once", async () => {
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
-  await app.waitFor("text:最新一步");
+  await app.waitFor("text:正在运行 10 条命令");
   expect(app.shows("text:回复任务")).toBe(true);
   await app.type("label:Prompt", "只看评分 8 分以上的");
   await app.submit("label:Prompt");
@@ -332,7 +372,7 @@ test("talking: a message to a finished task reopens it", async () => {
 
 test("talking: each refusal says why in the app's words, an unknown code keeps the daemon's reason, and the text stays", async () => {
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
-  await app.waitFor("text:最新一步");
+  await app.waitFor("text:正在运行 10 条命令");
   const cases: Array<[string, string]> = [
     ["unknown_task", "没有这个任务。"],
     ["task_not_live", "这个任务标着在做，但 cutiepi 里没有在跑它，联系不上。"],
@@ -358,7 +398,7 @@ test("talking: each refusal says why in the app's words, an unknown code keeps t
 
 test("reconnect: following again catches up on what was missed, with nothing twice", async () => {
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
-  await app.waitFor("text:最新一步");
+  await app.waitFor("text:正在运行 10 条命令");
   await app.waitUntil(() => calls(app).includes('WS {"type":"follow_task","taskId":"t4"}'));
   await app.press("id:ctl-delta");
   await app.waitUntil(() => has(app, "我比较了三家，A 最便宜。"));
@@ -370,12 +410,12 @@ test("reconnect: following again catches up on what was missed, with nothing twi
   expect(count(app, "断线时写的第一句。")).toBe(1);
   expect(count(app, "断线时写的第二句。")).toBe(1);
   expect(count(app, "第 7 轮：再看几家。")).toBe(1);
-  expect(count(app, "最新一步")).toBe(1);
+  expect(count(app, "正在运行 10 条命令")).toBe(1);
 });
 
 test("leaving: going to another page stops following the task", async () => {
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
-  await app.waitFor("text:最新一步");
+  await app.waitFor("text:正在运行 10 条命令");
   await app.press("记忆");
   await app.waitFor("text:长期笔记");
   await app.waitUntil(() => calls(app).includes('WS {"type":"unfollow_task","taskId":"t4"}'));
@@ -384,7 +424,7 @@ test("leaving: going to another page stops following the task", async () => {
 
 test("stop: 停止 asks first, and only a yes stops the task", async () => {
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
-  await app.waitFor("text:最新一步");
+  await app.waitFor("text:正在运行 10 条命令");
   const asked: string[] = [];
   let answer = "取消";
   app.onDialog((dialog) => {
@@ -462,7 +502,7 @@ test("phone: the task's page fills the screen, and back returns", async () => {
   const app = await open("./fixtures/AppTasks.fixture.tsx", phone);
   await app.waitFor("text:比较酒店");
   await app.press("比较酒店");
-  await app.waitFor("text:最新一步");
+  await app.waitFor("text:正在运行 10 条命令");
   const page = app.layout("id:task-page");
   expect(page?.width).toBe(390);
   expect(page?.x).toBe(0);
@@ -495,7 +535,7 @@ function clear(app: { layout(selector: string): { x: number; y: number; width: n
 test("toasts: the composer moves out of a toast's way, on a narrow desktop and on a phone", async () => {
   for (const size of [{ width: 1100, height: 900, platform: "web" as const, ...zh }, phone]) {
     const app = await open("./fixtures/AppTaskDirect.fixture.tsx", size);
-    await app.waitFor("text:最新一步");
+    await app.waitFor("text:正在运行 10 条命令");
     const before = app.layout("id:task-composer");
     // The longest refusal text that the controls on a phone reach: it wraps there.
     await app.press("id:ctl-refuse-task_not_live");

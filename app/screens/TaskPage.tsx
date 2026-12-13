@@ -79,12 +79,12 @@ export function toolSteps(steps: readonly StepEntry[]): ToolStep[] {
   });
 }
 
+/** A run's folded line: "Running N commands" while one of them runs, then "Ran N commands" (and how many failed). */
 function stepsHeader(item: Extract<TaskItem, { kind: "steps" }>): string {
-  if (item.part === "latest") return s.taskLatestStep;
   const n = item.steps.length;
-  const header = s.taskRanFor(n);
+  if (item.steps.some((step) => step.status === "running")) return s.taskRunningCmdsFor(n);
   const failed = item.steps.filter((step) => step.status === "error" || step.status === "interrupted").length;
-  return failed > 0 ? s.taskStepsFailed(header, failed) : header;
+  return failed > 0 ? s.taskStepsFailed(s.taskRanFor(n), failed) : s.taskRanFor(n);
 }
 
 const INPUT_LABEL = { command: () => s.stepCommand, path: () => s.stepPath, url: () => s.stepUrl, input: () => s.stepInput };
@@ -143,7 +143,8 @@ function Steps(props: { item: Extract<TaskItem, { kind: "steps" }> }) {
         wide
         steps={toolSteps(props.item.steps)}
         labels={{ header: stepsHeader(props.item), more: "" }}
-        defaultOpen={props.item.part === "latest"}
+        working={props.item.steps.some((step) => step.status === "running")}
+        defaultOpen={false}
         renderDetail={(step) => (
           <If when={props.item.steps.find((entry) => stepKey(entry) === step.key)}>{(entry) => <StepDetail step={entry()} />}</If>
         )}
@@ -259,8 +260,7 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void }
     return current ? taskLabel(current, store.triggers()) : props.id;
   };
   const running = () => task()?.status === "running";
-  // While its session is at work, the step it is on stays out of the fold.
-  const blocks = () => arrangeTask(conversation.entries(), taskWorking(task()));
+  const blocks = () => arrangeTask(conversation.entries());
   const question = () => {
     const q = openQuestion(conversation.entries(), task());
     return q && q.n !== answered() ? q : undefined;

@@ -1222,10 +1222,6 @@ app.taskStepsFailed:
   en: "%{steps}, %{n} failed"
   zh: "%{steps}，%{n} 条出错"
 
-app.taskLatestStep:
-  en: Latest step
-  zh: 最新一步
-
 app.taskStepStillRunning:
   en: Still running
   zh: 还在运行
@@ -1369,3 +1365,11 @@ app.taskRanOne:
 app.taskRan:
   en: "Ran %{n} commands"
   zh: "运行了 %{n} 条命令"
+
+app.taskRunningCmdsOne:
+  en: Running 1 command
+  zh: 正在运行 1 条命令
+
+app.taskRunningCmds:
+  en: "Running %{n} commands"
+  zh: "正在运行 %{n} 条命令"

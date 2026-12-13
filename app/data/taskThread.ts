@@ -1,7 +1,6 @@
 // How a task's conversation reads on its page: its entries in order, with runs of
-// consecutive steps folded into one block (while the task runs, its latest step stays out
-// of the fold), the person's words apart from the rest, and day changes marked. Depends only
-// on the entries and whether the task runs, so a reload and live entries read the same.
+// consecutive steps folded into one block, the person's words apart from the rest, and day
+// changes marked. Depends only on the entries, so a reload and live entries read the same.
 // No UI here.
 
 import { dayKey } from "./format";
@@ -11,8 +10,8 @@ import type { StepEntry, TaskEntry, TaskView } from "./types";
 export type TaskItem =
   | { kind: "brief"; key: string; text: string }
   | { kind: "assistant"; key: string; text: string }
-  /** A run of steps. `latest`: the step the running task is on, shown open; `earlier`: the steps before it. */
-  | { kind: "steps"; key: string; steps: StepEntry[]; part: "all" | "earlier" | "latest" }
+  /** A run of consecutive steps: one folded line, in the running wording while one of them runs. */
+  | { kind: "steps"; key: string; steps: StepEntry[] }
   | { kind: "question"; key: string; text: string }
   | { kind: "answer"; key: string; text: string; by: "requester" | "nobody" }
   | { kind: "result"; key: string; status: "done" | "failed"; summary?: string; failure?: string }
@@ -30,14 +29,12 @@ export type TaskBlock =
 /** The task's session is at work: not finished, not waiting for an answer. */
 export const taskWorking = (task: TaskView | null | undefined): boolean => !!task && task.status === "running" && !task.waiting;
 
-export function arrangeTask(entries: readonly TaskEntry[], running: boolean): TaskBlock[] {
+export function arrangeTask(entries: readonly TaskEntry[]): TaskBlock[] {
   const out: TaskBlock[] = [];
   let day = "";
   let group: Extract<TaskBlock, { kind: "group" }> | null = null;
   let run: StepEntry[] = [];
   let runGroup: Extract<TaskBlock, { kind: "group" }> | null = null;
-  // The index in `out` and in its group of the last run of steps, to split it once all are read.
-  let lastRun: { group: Extract<TaskBlock, { kind: "group" }>; index: number } | null = null;
 
   const item = (next: TaskItem) => {
     if (!group) {
@@ -51,8 +48,7 @@ export function arrangeTask(entries: readonly TaskEntry[], running: boolean): Ta
     const steps = run;
     run = [];
     const target = runGroup as Extract<TaskBlock, { kind: "group" }>;
-    target.items.push({ kind: "steps", key: `s${(steps[0] as StepEntry).n}`, steps, part: "all" });
-    lastRun = { group: target, index: target.items.length - 1 };
+    target.items.push({ kind: "steps", key: `s${(steps[0] as StepEntry).n}`, steps });
   };
 
   for (const entry of entries) {
@@ -121,16 +117,6 @@ export function arrangeTask(entries: readonly TaskEntry[], running: boolean): Ta
   }
   closeRun();
 
-  // While the task runs, its latest step stays visible beside the fold of the ones before it.
-  const last = lastRun as { group: Extract<TaskBlock, { kind: "group" }>; index: number } | null;
-  if (running && last) {
-    const all = last.group.items[last.index] as Extract<TaskItem, { kind: "steps" }>;
-    const latest = all.steps[all.steps.length - 1] as StepEntry;
-    const parts: TaskItem[] = [];
-    if (all.steps.length > 1) parts.push({ ...all, steps: all.steps.slice(0, -1), part: "earlier" });
-    parts.push({ kind: "steps", key: `l${latest.n}`, steps: [latest], part: "latest" });
-    last.group.items.splice(last.index, 1, ...parts);
-  }
   return out;
 }
 

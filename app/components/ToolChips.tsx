@@ -49,6 +49,8 @@ export type ToolChipsProps = {
   defaultOpen?: boolean;
   /** Extensions for the app (PORTING.md): as wide as the conversation's column instead of 320pt. */
   wide?: boolean;
+  /** A step of the run is still in progress: a turning loader beside the header. */
+  working?: boolean;
   /** What an open row shows, in place of its detail lines (the task page's code blocks); made only while it is open. */
   renderDetail?: (step: ToolStep) => JSX.Element;
   onOpenChange?: (open: boolean) => void;
@@ -281,6 +283,11 @@ export function ToolChips(props: ToolChipsProps) {
           class="-mx-1.5 flex-row items-center gap-1.5 self-start rounded-control px-1.5 py-1 text-ink-2 transition-colors duration-100 hover:bg-hover-2"
         >
           <Icon glyph="chevronDown" size={12} rotate={open() ? 0 : -90} />
+          <If when={props.working}>
+            <View class="animate-spin" style={{ animationDuration: 900, animationTimingFunction: "linear" }} testID="run-working">
+              <Icon glyph="loader" size={12} />
+            </View>
+          </If>
           <Text class="text-[12.5px] tabular-nums">{props.labels.header}</Text>
         </Button>
       </Collapsible>

@@ -29,29 +29,22 @@ const entries: TaskEntry[] = [
 ];
 
 test("consecutive steps fold into one run; the person's words stand apart", () => {
-  const blocks = arrangeTask([...entries.slice(0, 4), { n: 8, at: at(8), kind: "person", text: "hi" }, step(9)], false);
+  const blocks = arrangeTask([...entries.slice(0, 4), { n: 8, at: at(8), kind: "person", text: "hi" }, step(9)]);
   expect(blocks.map((b) => b.kind)).toEqual(["day", "group", "person", "group"]);
   const first = blocks[1] as Extract<(typeof blocks)[number], { kind: "group" }>;
   expect(first.items.map((i) => i.kind)).toEqual(["brief", "steps", "assistant"]);
   const run = first.items[1] as Extract<(typeof first.items)[number], { kind: "steps" }>;
   expect(run.steps.map((s) => s.n)).toEqual([2, 3]);
-  expect(run.part).toBe("all");
 });
 
-test("while the task works, its latest step stays out of the fold", () => {
-  const working = arrangeTask(entries, true);
-  const group = working[1] as Extract<(typeof working)[number], { kind: "group" }>;
+test("a run with a step in progress is one run too, keyed by its first step", () => {
+  const blocks = arrangeTask(entries);
+  const group = blocks[1] as Extract<(typeof blocks)[number], { kind: "group" }>;
   const runs = group.items.filter((i) => i.kind === "steps") as Array<Extract<(typeof group.items)[number], { kind: "steps" }>>;
-  expect(runs.map((r) => [r.part, r.steps.map((s) => s.n)])).toEqual([
-    ["all", [2, 3]],
-    ["earlier", [5, 6]],
-    ["latest", [7]],
+  expect(runs.map((r) => [r.key, r.steps.map((s) => s.n)])).toEqual([
+    ["s2", [2, 3]],
+    ["s5", [5, 6, 7]],
   ]);
-  // The fold keeps its key when the task stops working, so it stays as the reader left it.
-  const idle = arrangeTask(entries, false);
-  const idleRuns = (idle[1] as typeof group).items.filter((i) => i.kind === "steps");
-  expect(idleRuns.map((r) => r.key)).toEqual(["s2", "s5"]);
-  expect(runs[1]?.key).toBe("s5");
 });
 
 test("an answer by the person is theirs; others are the session's side; an unknown kind is nothing", () => {
@@ -63,7 +56,6 @@ test("an answer by the person is theirs; others are the session's side; an unkno
       { n: 4, at: at(4), kind: "reopened" },
       { n: 5, at: at(5), kind: "later" } as unknown as TaskEntry,
     ],
-    false,
   );
   expect(blocks.map((b) => b.kind)).toEqual(["day", "group", "person", "group", "reopened"]);
   expect((blocks[2] as { answer: boolean }).answer).toBe(true);

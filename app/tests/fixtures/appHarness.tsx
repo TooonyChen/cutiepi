@@ -79,6 +79,13 @@ function nextStep(daemon: Daemon, output: string) {
   daemon.putEntry("t4", { n, at, kind: "step", id: `call_${n}`, tool: "mcp__browser__browser_snapshot", summary: `https://example.com/page/${n}`, status: "running" });
 }
 
+/** Ends the long task's step in progress. */
+function endStep(daemon: Daemon, status: "ok" | "error") {
+  const list = daemon.taskEntries.t4 ?? [];
+  const running = [...list].reverse().find((e): e is StepEntry => e.kind === "step" && e.status === "running");
+  if (running) daemon.putEntry("t4", { ...running, status, output: status === "ok" ? "done" : "exit 1", finishedAt: new Date().toISOString() });
+}
+
 /** What the task page tests make the daemon do. */
 export const appControls: Record<string, (daemon: Daemon) => void> = {
   // The long task's session writes; the finished text then replaces the pieces.
@@ -88,6 +95,17 @@ export const appControls: Record<string, (daemon: Daemon) => void> = {
   },
   said: (daemon) => daemon.putEntry("t4", { n: daemon.nextN("t4"), at: new Date().toISOString(), kind: "assistant", text: "我比较了三家，A 最便宜。" }),
   step: (daemon) => nextStep(daemon, "<script>alert(1)</script> & **not bold**"),
+  // The step in progress ends, ok or failed, and no other starts: the run is over.
+  stepDone: (daemon) => endStep(daemon, "ok"),
+  stepFail: (daemon) => endStep(daemon, "error"),
+  // A word from the session, then a new run of one step in progress.
+  single: (daemon) => {
+    endStep(daemon, "ok");
+    const at = new Date().toISOString();
+    daemon.putEntry("t4", { n: daemon.nextN("t4"), at, kind: "assistant", text: "再看最后一家。" });
+    const n = daemon.nextN("t4");
+    daemon.putEntry("t4", { n, at, kind: "step", id: `call_${n}`, tool: "bash", summary: "curl -s https://example.com/last", status: "running" });
+  },
   // The connection drops; while it is down the task writes two entries nobody is told about.
   drop: (daemon) => {
     daemon.dropSocket();
