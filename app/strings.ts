@@ -1465,4 +1465,80 @@ export const s = {
   waitingForSubtasksFor: (n: number): string => (n === 1 ? t("app.waitingForSubtasksOne") : t("app.waitingForSubtasks", { n })),
   /** A token count with thousands marked: 48,200. */
   tokenCount: (n: number): string => n.toLocaleString("en-US"),
+  get sectionSkills() {
+    return t("app.sectionSkills");
+  },
+  get skillsIntroTitle() {
+    return t("app.skillsIntroTitle");
+  },
+  get skillsIntroBody() {
+    return t("app.skillsIntroBody");
+  },
+  get skillsHowToAdd() {
+    return t("app.skillsHowToAdd");
+  },
+  get skillsFolder() {
+    return t("app.skillsFolder");
+  },
+  get skillsEmptyTitle() {
+    return t("app.skillsEmptyTitle");
+  },
+  get skillOriginBundled() {
+    return t("app.skillOriginBundled");
+  },
+  get skillOriginPerson() {
+    return t("app.skillOriginPerson");
+  },
+  get skillOriginAssistant() {
+    return t("app.skillOriginAssistant");
+  },
+  get skillOriginAdded() {
+    return t("app.skillOriginAdded");
+  },
+  get skillHasScripts() {
+    return t("app.skillHasScripts");
+  },
+  skillChanged: (when: string | number) => t("app.skillChanged", { when }),
+  get skillNoSessions() {
+    return t("app.skillNoSessions");
+  },
+  get skillProblemsTitle() {
+    return t("app.skillProblemsTitle");
+  },
+  get skillAll() {
+    return t("app.skillAll");
+  },
+  skillFileBinary: (path: string | number) => t("app.skillFileBinary", { path }),
+  get skillTextCut() {
+    return t("app.skillTextCut");
+  },
+  get skillDelete() {
+    return t("app.skillDelete");
+  },
+  skillDeleteTitle: (name: string | number) => t("app.skillDeleteTitle", { name }),
+  get skillDeleteBody() {
+    return t("app.skillDeleteBody");
+  },
+  skillDeleted: (name: string | number) => t("app.skillDeleted", { name }),
+  get skillRefusedUnknown() {
+    return t("app.skillRefusedUnknown");
+  },
+  get skillRefusedBundled() {
+    return t("app.skillRefusedBundled");
+  },
+  get skillRefusedOutside() {
+    return t("app.skillRefusedOutside");
+  },
+  skillRefusedOther: (reason: string | number) => t("app.skillRefusedOther", { reason }),
+  get skillGone() {
+    return t("app.skillGone");
+  },
+  skillReadFailed: (reason: string | number) => t("app.skillReadFailed", { reason }),
+  get skillLoading() {
+    return t("app.skillLoading");
+  },
+  skillOpenFor: (name: string | number) => t("app.skillOpenFor", { name }),
+  get sectionConnectors() {
+    return t("app.sectionConnectors");
+  },
 };

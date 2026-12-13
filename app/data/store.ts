@@ -6,7 +6,9 @@
 
 import { batch, computed, signal } from "nsh";
 import { type Api, ApiError } from "./api";
+import { createConnectors } from "./connectors";
 import { createDaemonSettings } from "./daemonSettings";
+import { createSkills } from "./skills";
 import type { Recorder } from "./recorder";
 import { type TaskConversation, createTaskConversation } from "./taskConversation";
 import { createVoice } from "./voice";
@@ -147,6 +149,8 @@ export function createStore(options: StoreOptions) {
   const taskPages = signal<boolean | null>(null);
 
   const daemonSettings = createDaemonSettings(api, (error) => fail(error));
+  const skills = createSkills(api, (error) => fail(error));
+  const connectors = createConnectors(api, (error) => fail(error));
   const voice = createVoice({ api, recorder: options.recorder, settings: () => daemonSettings.view()?.voice, clock });
 
   let socket: SocketHandle | null = null;
@@ -348,7 +352,17 @@ export function createStore(options: StoreOptions) {
         void refreshFollowups();
         void refreshBrowser();
         void daemonSettings.refresh();
+        void skills.refresh();
+        void connectors.refresh();
         for (const conversation of following.values()) conversation.onReconnect();
+        return;
+      case "skills":
+        // A skill was deleted, or the daemon noticed a change on disk.
+        void skills.refresh();
+        return;
+      case "connectors":
+        // A connector was added, changed or removed, its state or tools changed, or a sign-in moved.
+        void connectors.refresh();
         return;
       case "settings":
         // Changed here, in another client, or the bot's state or waiting list moved.
@@ -537,6 +551,10 @@ export function createStore(options: StoreOptions) {
     daemonSettings,
     /** Speech to text in the composer. */
     voice,
+    /** The skills on the daemon: view and delete. */
+    skills,
+    /** The connectors (MCP servers) and the GitHub CLI's state. */
+    connectors,
 
     start() {
       stopped = false;

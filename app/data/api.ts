@@ -3,6 +3,13 @@
 
 import type {
   BrowserState,
+  ConnectorBody,
+  ConnectorPreset,
+  ConnectorView,
+  GithubStatus,
+  SignInStart,
+  SkillDetail,
+  SkillList,
   CheckTrace,
   ConversationSummary,
   FollowupCheck,
@@ -51,6 +58,8 @@ export class ApiError extends Error {
     readonly code?: string,
     /** The refused setting as a dotted path (`models.main.baseUrl`), when the daemon names one. */
     readonly field?: string,
+    /** More about a failure (a connector's sign-in: the provider's error code), never a secret. */
+    readonly detail?: string,
   ) {
     super(message);
   }
@@ -102,13 +111,14 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
       parsed = undefined;
     }
     if (response.status >= 400) {
-      const body = (parsed && typeof parsed === "object" ? parsed : {}) as { error?: unknown; reason?: unknown; code?: unknown; field?: unknown };
+      const body = (parsed && typeof parsed === "object" ? parsed : {}) as { error?: unknown; reason?: unknown; code?: unknown; field?: unknown; detail?: unknown };
       const message = body.error !== undefined ? String(body.error) : body.reason !== undefined ? String(body.reason) : text;
       throw new ApiError(
         response.status,
         message,
         typeof body.code === "string" ? body.code : undefined,
         typeof body.field === "string" ? body.field : undefined,
+        typeof body.detail === "string" ? body.detail : undefined,
       );
     }
     return parsed as T;
@@ -167,5 +177,23 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
     testVoice: (body: VoicePatch) => call<VoiceTestResult>("POST", "/settings/voice/test", body),
     /** A recording, sent as it is with its media type; the text comes back to this client only. */
     transcribe: (data: Blob | Uint8Array, type: string) => call<Transcription>("POST", "/voice/transcriptions", undefined, { data, type }),
+    /** The skills on disk. A daemon from before skills answers 404. */
+    skills: () => call<SkillList>("GET", "/skills"),
+    skill: (id: string) => call<SkillDetail>("GET", `/skills/${encodeURIComponent(id)}`),
+    /** Deletes an added skill; a refusal carries `code` (unknown_skill, bundled, outside). */
+    deleteSkill: (id: string) => call<{ removed: boolean }>("DELETE", `/skills/${encodeURIComponent(id)}`),
+    /** The connectors and the presets. A daemon from before connectors answers 404. */
+    connectors: () => call<{ connectors: ConnectorView[]; presets?: ConnectorPreset[] }>("GET", "/connectors"),
+    addConnector: (body: ConnectorBody) => call<{ connector: ConnectorView }>("POST", "/connectors", body),
+    changeConnector: (name: string, body: ConnectorBody) => call<{ connector: ConnectorView }>("PATCH", `/connectors/${encodeURIComponent(name)}`, body),
+    deleteConnector: (name: string) => call<{ removed: boolean }>("DELETE", `/connectors/${encodeURIComponent(name)}`),
+    reconnectConnector: (name: string) => call<{ connector: ConnectorView }>("POST", `/connectors/${encodeURIComponent(name)}/reconnect`),
+    startSignIn: (name: string) => call<SignInStart>("POST", `/connectors/${encodeURIComponent(name)}/sign-in`),
+    /** The address the browser ended on, pasted; never fetched by the app or the daemon. */
+    completeSignIn: (name: string, url: string) => call<{ connector: ConnectorView }>("POST", `/connectors/${encodeURIComponent(name)}/sign-in/complete`, { url }),
+    cancelSignIn: (name: string) => call<{ cancelled: boolean }>("DELETE", `/connectors/${encodeURIComponent(name)}/sign-in`),
+    signOut: (name: string) => call<{ connector: ConnectorView }>("POST", `/connectors/${encodeURIComponent(name)}/sign-out`),
+    /** The gh CLI on the daemon's machine. */
+    github: () => call<GithubStatus>("GET", "/github"),
   };
 }

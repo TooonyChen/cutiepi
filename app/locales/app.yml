@@ -2165,3 +2165,123 @@ app.taskRefusedParentNotRunning:
 app.labelWithCount:
   en: "%{label} · %{count}"
   zh: "%{label} · %{count}"
+
+app.sectionSkills:
+  en: "Skills"
+  zh: "技能"
+
+app.skillsIntroTitle:
+  en: "Skills are instructions the assistant follows in its background tasks."
+  zh: "技能是助手在后台任务里遵循的说明。"
+
+app.skillsIntroBody:
+  en: "The assistant adds and changes them: ask it for one (“write meeting notes this way from now on, as a skill”), and it may write one by itself too. Here you can read and delete them. Anyone who can write to the skills folder on the assistant's machine can change what the assistant does."
+  zh: "助手会加技能、改技能：可以让它加一个（比如“以后会议纪要都这样写，记成一个技能”），它也可能自己写一个。这里可以查看和删除。能写入助手那台电脑上技能文件夹的人，都能改变助手的做法。"
+
+app.skillsHowToAdd:
+  en: "To add one, ask cutiepi in the conversation."
+  zh: "要加一个技能，在对话里跟 cutiepi 说就行。"
+
+app.skillsFolder:
+  en: "Folder"
+  zh: "文件夹"
+
+app.skillsEmptyTitle:
+  en: "No skills yet"
+  zh: "还没有技能"
+
+app.skillOriginBundled:
+  en: "Ships with cutiepi"
+  zh: "cutiepi 自带"
+
+app.skillOriginPerson:
+  en: "Added by you"
+  zh: "你让加的"
+
+app.skillOriginAssistant:
+  en: "Written by cutiepi"
+  zh: "cutiepi 自己写的"
+
+app.skillOriginAdded:
+  en: "Added"
+  zh: "已添加"
+
+app.skillHasScripts:
+  en: "Has scripts"
+  zh: "带脚本"
+
+app.skillChanged:
+  en: "Changed %{when}"
+  zh: "%{when}改过"
+
+app.skillNoSessions:
+  en: "Tasks are not told about it"
+  zh: "不会告诉任务有它"
+
+app.skillProblemsTitle:
+  en: "Some skills could not be loaded"
+  zh: "有的技能没能载入"
+
+app.skillAll:
+  en: "All skills"
+  zh: "所有技能"
+
+app.skillFileBinary:
+  en: "%{path}: a binary file or a link, not shown"
+  zh: "%{path}：二进制文件或链接，不显示"
+
+app.skillTextCut:
+  en: "Cut here: the file is longer."
+  zh: "到这里截断了，文件更长。"
+
+app.skillDelete:
+  en: "Delete skill"
+  zh: "删除技能"
+
+app.skillDeleteTitle:
+  en: "Delete the skill “%{name}”?"
+  zh: "删除技能「%{name}」？"
+
+app.skillDeleteBody:
+  en: "Its folder is removed from the assistant's machine. Tasks started after this no longer follow it."
+  zh: "它的文件夹会从助手的电脑上删掉。之后开始的任务不再遵循它。"
+
+app.skillDeleted:
+  en: "Deleted “%{name}”"
+  zh: "删掉了「%{name}」"
+
+app.skillRefusedUnknown:
+  en: "This skill is gone already."
+  zh: "这个技能已经没有了。"
+
+app.skillRefusedBundled:
+  en: "This skill ships with cutiepi and cannot be deleted."
+  zh: "这是 cutiepi 自带的技能，不能删。"
+
+app.skillRefusedOutside:
+  en: "That is not a skill in the skills folder, so nothing was deleted."
+  zh: "这不是技能文件夹里的技能，什么也没删。"
+
+app.skillRefusedOther:
+  en: "Not deleted: %{reason}"
+  zh: "没删掉：%{reason}"
+
+app.skillGone:
+  en: "This skill is gone: it was deleted or moved."
+  zh: "这个技能已经没有了：被删掉或者挪走了。"
+
+app.skillReadFailed:
+  en: "Could not read it: %{reason}"
+  zh: "没能读出来：%{reason}"
+
+app.skillLoading:
+  en: "Reading the skill…"
+  zh: "正在读取技能…"
+
+app.skillOpenFor:
+  en: "Read the skill: %{name}"
+  zh: "查看技能：%{name}"
+
+app.sectionConnectors:
+  en: "Connectors"
+  zh: "连接器"

@@ -19,6 +19,10 @@
 //   prints markup, which the task's page shows as plain text), then it reports. A
 //   message written to it on its page starts five more steps, so it can be steered;
 //   one written to it once it has finished reopens it the same way;
+// - a message containing 拆分 is delegated to a background session that splits the work: it
+//   starts two subtasks (the invoices and the contracts), waits for both, then reports. Each
+//   subtask works slowly (four shell steps of about four seconds) before it reports, so the
+//   parent's strip, its subtask rows and a subtask's own page can be watched;
 // - with --browser, a message containing 浏览器 is delegated to a background
 //   session that opens a local page in the real browser and then asks a question,
 //   so the browser stays in its hands until the question is answered;
@@ -141,7 +145,14 @@ function waitingQuestion(): string | undefined {
 	return undefined;
 }
 
+const SPLIT_PARENT = "整理发票和合同：把工作目录里 2025 年的发票加总，并找出 1 月要续约的合同。";
+const SPLIT_SUBTASKS = [
+	"发票加总：把 invoices/2025 里的发票加总，按月列出小计，把读不出来的文件单独列出。",
+	"合同续约：列出 contracts/ 里 1 月要续约的合同，自动续约的单独标出来。",
+];
+
 function briefOf(text: string): string {
+	if (text.includes("拆分")) return SPLIT_PARENT;
 	if (text.includes("浏览器")) return "查看 X 的提及通知：打开 X 的通知页，看看有没有人 @ 用户。";
 	if (text.includes("长任务")) return "比较酒店：比较难波站附近三家酒店的价格和评价。";
 	if (text.includes("提问")) return "订酒店：在大阪难波站附近找三晚的酒店，每晚不超过 800 元。";
@@ -174,7 +185,7 @@ function front(last: { role: string; text: string }): FakeReply {
 	if (last.role === "user") {
 		const question = waitingQuestion();
 		if (question) return call("reply", { questionId: question, text: last.text });
-		if (last.text.includes("任务") || last.text.includes("提问") || last.text.includes("长任务") || (withBrowser && last.text.includes("浏览器"))) {
+		if (last.text.includes("拆分") || last.text.includes("任务") || last.text.includes("提问") || last.text.includes("长任务") || (withBrowser && last.text.includes("浏览器"))) {
 			return call("delegate", { brief: briefOf(last.text) });
 		}
 		return { text: REPLY(last.text), delayMs: 600 };
@@ -216,7 +227,55 @@ function slowWorker(last: { role: string; text: string }, request: RecordedReque
 	return { text: "…" };
 }
 
+/** The task's first prompt: its brief and the reference data after it. */
+function firstPromptOf(request: RecordedRequest): string {
+	const messages = (request.body.messages ?? []) as Array<{ role: string; content: unknown }>;
+	const first = messages.find((m) => m.role === "user");
+	return typeof first?.content === "string" ? first.content : JSON.stringify(first?.content ?? "");
+}
+
+/** The parent of the split: two subtasks at once, then it waits for both results and reports. */
+function splitParent(last: { role: string; text: string }, request: RecordedRequest): FakeReply {
+	const messages = (request.body.messages ?? []) as Array<{ role: string; content: unknown }>;
+	const text = (m: { content: unknown }) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""));
+	// Content may be a list of parts, whose JSON escapes the quotes.
+	const results = messages.filter((m) => m.role === "user" && /<peer_message type=\\?"result/.test(text(m))).length;
+	const started = messages.some((m) => m.role === "tool");
+	if (!started) {
+		return {
+			text: "发票有 240 张，合同有 18 份，两部分互不相干。我把它拆成两块同时做。",
+			toolCalls: SPLIT_SUBTASKS.map((brief) => ({ name: "delegate", args: { brief } })),
+			delayMs: 800,
+		};
+	}
+	if (results >= SPLIT_SUBTASKS.length) {
+		const path = resultPathIn(request);
+		if (path && last.role !== "tool") return call("write", { path, content: "# 发票和合同\n- 发票合计 2,431,500 元\n- 1 月续约 3 份\n" }, { delayMs: 600 });
+		return call("report", { summary: "整理好了：2025 年发票合计 2,431,500 元；1 月要续约的合同有 3 份，其中 1 份自动续约。" }, { delayMs: 600 });
+	}
+	if (last.role === "user" && last.text.includes("<peer_message")) return { text: "收到一个结果，等另一个。" };
+	return { text: "两个子任务都开始了，等它们的结果。" };
+}
+
+/** A subtask of the split: four slow shell steps, then the report. */
+function splitSubtask(last: { role: string; text: string }, request: RecordedRequest, brief: string): FakeReply {
+	const invoices = brief.startsWith("发票");
+	const shell = (command: string, text?: string): FakeReply => call("bash", { command }, { ...(text ? { text } : {}), delayMs: 400 });
+	const steps = stepsSinceLastWord(request);
+	if (last.role === "user") return shell(`sleep 4; ls ${invoices ? "invoices/2025" : "contracts"} | head`, invoices ? "先看看有哪些发票。" : "先看看有哪些合同。");
+	if (last.role === "tool" && steps < 4) return shell(`sleep 4; echo '${invoices ? `第 ${steps * 3 + 1} 到 ${steps * 3 + 3} 月` : `第 ${steps + 1} 批合同`}'`);
+	return call(
+		"report",
+		{ summary: invoices ? "2025 年发票合计 2,431,500 元。\n有 2 个文件读不出来，列在结果里。" : "1 月要续约的合同有 3 份。\n其中 1 份自动续约。" },
+		{ delayMs: 400 },
+	);
+}
+
 function worker(last: { role: string; text: string }, request: RecordedRequest): FakeReply {
+	const first = firstPromptOf(request);
+	if (first.includes(SPLIT_PARENT)) return splitParent(last, request);
+	const sub = SPLIT_SUBTASKS.find((brief) => first.includes(brief));
+	if (sub) return splitSubtask(last, request, sub);
 	const task = JSON.stringify(request.body.messages ?? "");
 	if (task.includes("比较酒店")) return slowWorker(last, request);
 	const kind = task.includes("查看 X") ? "browser" : task.includes("订酒店") ? "ask" : "plain";

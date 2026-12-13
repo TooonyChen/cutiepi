@@ -154,3 +154,10 @@ export function elapsedInWords(ms: number): string {
   if (seconds < 60) return s.seconds(seconds);
   return s.minutes(Math.round(seconds / 60));
 }
+
+/** A file's size: 912 B, 2.8 KB, 1.4 MB. */
+export function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(Math.round((bytes / 1024) * 10) / 10).toFixed(1)} KB`;
+  return `${(Math.round((bytes / (1024 * 1024)) * 10) / 10).toFixed(1)} MB`;
+}

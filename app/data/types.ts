@@ -267,6 +267,10 @@ export type ServerEvent =
   | { type: "task_delta"; taskId: string; text: string }
   /** The answer to list_followups, and every change to the list: the whole list each time. */
   | { type: "followups" | "followups_changed"; followups: FollowupView[] }
+  /** A connector changed, or a sign-in started or ended: fetch the list again. */
+  | { type: "connectors" }
+  /** The skills on disk changed: fetch the list again. */
+  | { type: "skills" }
   | { type: "tasks" | "triggers" | "notice" | "task_message_outcome"; [key: string]: unknown };
 
 export type ClientEvent =
@@ -445,4 +449,145 @@ export interface ModelCheckFields {
   id?: string;
   apiKey?: string;
   effort?: string | null;
+}
+
+// ---------- skills (GET /api/v1/skills, GET and DELETE /api/v1/skills/:id) ----------
+
+/** One file of a skill; a link is listed as itself. */
+export interface SkillFileView {
+  path: string;
+  size: number;
+}
+
+/**
+ * A skill as the daemon lists it. Names, descriptions and file contents are written by whoever
+ * wrote the skill: text, never markup. The daemon may add fields.
+ */
+export interface SkillView {
+  /** `<source>:<folder>`; sent URL-encoded. */
+  id: string;
+  name: string;
+  description: string;
+  /** `bundled` ships with cutiepi; `added` is in the managed directory. A newer daemon may name more. */
+  source: "added" | "bundled" | (string & {});
+  location: string;
+  size: number;
+  files: SkillFileView[];
+  hasScripts: boolean;
+  modifiedAt: string;
+  sessions: string[];
+  disableModelInvocation?: boolean;
+  deletable: boolean;
+  /** Who wrote an added skill, where the daemon says so (any of these names): the person or the assistant. */
+  createdBy?: string;
+  writtenBy?: string;
+  author?: string;
+}
+
+export interface SkillProblem {
+  path: string;
+  message: string;
+}
+
+export interface SkillList {
+  directory: string;
+  skills: SkillView[];
+  problems: SkillProblem[];
+}
+
+/** A skill read in full: SKILL.md and its other files, text as text (cut when long), binaries named only. */
+export interface SkillDetail {
+  skill: SkillView;
+  text: string;
+  textTruncated: boolean;
+  files: Array<SkillFileView & { text?: string; truncated?: boolean; binary?: boolean }>;
+}
+
+// ---------- connectors (docs/api.md "Connectors" and "GitHub") ----------
+
+export type ConnectorState = "connecting" | "connected" | "needs_sign_in" | "error" | "off";
+
+export interface ConnectorTool {
+  name: string;
+  callName: string;
+  /** Written by whoever runs the server: text, never markup. */
+  description?: string;
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean; title?: string };
+  readOnly: boolean;
+  /** A call needs the person's own words in a background task. */
+  outward: boolean;
+  /** The follow-up checker gets it. */
+  checker: boolean;
+}
+
+/** A connector as the daemon shows it. Secret values are never returned: only names, and whether a secret is set. */
+export interface ConnectorView {
+  name: string;
+  title: string;
+  kind: "remote" | "local";
+  url?: string;
+  /** The names of the headers it sends. */
+  headers?: string[];
+  oauth?: { clientId?: string; clientSecretSet?: boolean; scope?: string; callbackPort?: number };
+  command?: string;
+  args?: string[];
+  /** The names of its variables. */
+  env?: string[];
+  enabled: boolean;
+  sessions: { background: boolean; checker: boolean; front: boolean };
+  outward: "annotations" | "all";
+  state: ConnectorState;
+  reason?: string;
+  checkedAt?: string;
+  usesOAuth?: boolean;
+  signedIn?: boolean;
+  /** While a sign-in waits for the browser. */
+  signIn?: { redirectUrl: string; expiresAt: string };
+  toolCount: number;
+  tools: ConnectorTool[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A connector's body for POST (all of it) or PATCH (any part). Secret values are only ever sent. */
+export interface ConnectorBody {
+  name?: string;
+  title?: string;
+  kind?: "remote" | "local";
+  url?: string;
+  headers?: Record<string, string | null> | null;
+  oauth?: { clientId?: string | null; clientSecret?: string | null; scope?: string | null; callbackPort?: number | null } | null;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string | null> | null;
+  enabled?: boolean;
+  sessions?: { background?: boolean; checker?: boolean };
+  outward?: "annotations" | "all";
+}
+
+/** A preset fills in the form; what it makes is an ordinary remote connector. */
+export interface ConnectorPreset {
+  id: string;
+  title: string;
+  description: string;
+  recommended: boolean;
+  canSend: boolean;
+  connector: ConnectorBody;
+  /** Fields the person fills in, as dotted paths. */
+  needs: string[];
+  docs?: string;
+}
+
+/** What POST /connectors/:name/sign-in answers. */
+export type SignInStart = { authorizationUrl: string; redirectUrl: string; expiresAt: string } | { signedIn: true };
+
+/** GET /api/v1/github: the gh CLI on the daemon's machine. */
+export interface GithubStatus {
+  installed: boolean;
+  version: string | null;
+  loggedIn: boolean;
+  accounts: Array<{ host: string; login: string; active: boolean }>;
+  /** One line for the person; shown as text. */
+  howToLogIn: string;
+  problem?: string;
 }
