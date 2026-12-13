@@ -1513,3 +1513,305 @@ app.errVoiceLanguage:
 app.errVoiceStyle:
   en: Choose Qwen or OpenAI-compatible.
   zh: 选 Qwen 或 OpenAI 兼容。
+
+# Follow-ups: what the assistant keeps an eye on (the activity page, the sidebar, a follow-up's page).
+
+app.justNow:
+  en: "just now"
+  zh: "刚刚"
+
+app.minutesAgo:
+  en: "%{n} minutes ago"
+  zh: "%{n} 分钟前"
+
+app.minutesAgoOne:
+  en: "1 minute ago"
+  zh: "1 分钟前"
+
+app.hoursAgo:
+  en: "%{n} hours ago"
+  zh: "%{n} 小时前"
+
+app.hoursAgoOne:
+  en: "1 hour ago"
+  zh: "1 小时前"
+
+app.daysAgo:
+  en: "%{n} days ago"
+  zh: "%{n} 天前"
+
+app.daysAgoOne:
+  en: "1 day ago"
+  zh: "1 天前"
+
+app.todayWord:
+  en: "today"
+  zh: "今天"
+
+app.tomorrowWord:
+  en: "tomorrow"
+  zh: "明天"
+
+app.yesterdayWord:
+  en: "yesterday"
+  zh: "昨天"
+
+app.dayAtTime:
+  en: "%{day} at %{time}"
+  zh: "%{day} %{time}"
+
+app.everyDay:
+  en: "Every day"
+  zh: "每天"
+
+app.everyDays:
+  en: "Every %{n} days"
+  zh: "每 %{n} 天"
+
+app.everyHours:
+  en: "Every %{n} hours"
+  zh: "每 %{n} 小时"
+
+app.endedOn:
+  en: "Ended %{day}"
+  zh: "%{day}结束"
+
+app.joinClauses:
+  en: "%{a}, %{b}"
+  zh: "%{a}，%{b}"
+
+app.lookedAgo:
+  en: "Checked %{ago}"
+  zh: "%{ago}看过"
+
+app.lastLookedAgo:
+  en: "last checked %{ago}"
+  zh: "%{ago}看过"
+
+app.notLookedYet:
+  en: "Not checked yet"
+  zh: "还没看过"
+
+app.firstLookAt:
+  en: "first look %{when}"
+  zh: "%{when} 第一次看"
+
+app.firstLookSoon:
+  en: "first look shortly"
+  zh: "马上就看"
+
+app.nextLookAt:
+  en: "again %{when}"
+  zh: "%{when} 再看"
+
+app.nextLookSoon:
+  en: "again shortly"
+  zh: "马上再看"
+
+app.scheduledGroup:
+  en: "On a schedule"
+  zh: "按时做的事"
+
+app.watchedGroup:
+  en: "Keeping an eye on"
+  zh: "盯着的事"
+
+app.nothingScheduled:
+  en: "Nothing on a schedule."
+  zh: "没有按时做的事。"
+
+app.followupsEmpty:
+  en: "Ask cutiepi, for example: keep an eye on Osaka flights and tell me when they drop below 2000"
+  zh: "跟 cutiepi 说一声，比如：盯着大阪机票，降到 2000 以下告诉我"
+
+app.endedGroup:
+  en: "%{n} ended"
+  zh: "已结束的 %{n} 件"
+
+app.endedGroupOne:
+  en: "1 ended"
+  zh: "已结束的 1 件"
+
+app.followupNothingSeen:
+  en: "Nothing seen yet"
+  zh: "还没看到什么"
+
+app.stateWatching:
+  en: "Watching"
+  zh: "正在盯着"
+
+app.stateChanged:
+  en: "Changed recently"
+  zh: "最近有变化"
+
+app.stateCannot:
+  en: "Cannot be checked"
+  zh: "没法检查"
+
+app.stateDone:
+  en: "Ended, condition met"
+  zh: "已结束，条件达成"
+
+app.stateCancelled:
+  en: "Ended"
+  zh: "已结束"
+
+app.stateChecking:
+  en: "Checking now"
+  zh: "正在检查"
+
+app.verdictUnchanged:
+  en: "No change"
+  zh: "没有变化"
+
+app.verdictChanged:
+  en: "Changed"
+  zh: "有变化"
+
+app.verdictDone:
+  en: "Condition met"
+  zh: "条件达成"
+
+app.verdictUnknown:
+  en: "Could not tell"
+  zh: "没看出来"
+
+app.reasonDue:
+  en: "When due"
+  zh: "到时间了"
+
+app.reasonIdle:
+  en: "While you were away"
+  zh: "你不在时"
+
+app.reasonNow:
+  en: "Asked for now"
+  zh: "有人让现在看"
+
+app.checkAtReason:
+  en: "%{time} · %{reason}"
+  zh: "%{time} · %{reason}"
+
+app.labelWithState:
+  en: "%{label}, %{state}"
+  zh: "%{label}，%{state}"
+
+app.followupCheckNow:
+  en: "Check now"
+  zh: "现在检查"
+
+app.followupEnd:
+  en: "Stop following"
+  zh: "结束跟进"
+
+app.followupAbout:
+  en: "About it"
+  zh: "这件事"
+
+app.followupGoal:
+  en: "What is watched"
+  zh: "在看什么"
+
+app.followupHow:
+  en: "How it is checked"
+  zh: "怎么看"
+
+app.followupEndWhen:
+  en: "When it ends"
+  zh: "什么时候结束"
+
+app.followupEvery:
+  en: "How often"
+  zh: "多久看一次"
+
+app.followupEndReason:
+  en: "How it ended"
+  zh: "怎么结束的"
+
+app.followupLastSeen:
+  en: "Last seen"
+  zh: "最近看到的"
+
+app.followupSeenAgo:
+  en: "Seen %{ago}"
+  zh: "%{ago}看到的"
+
+app.followupHistory:
+  en: "Recent checks"
+  zh: "最近几次检查"
+
+app.followupNoChecks:
+  en: "Not checked yet."
+  zh: "还没检查过。"
+
+app.followupOpenLink:
+  en: "Open %{url}"
+  zh: "打开 %{url}"
+
+app.followupCheckStarted:
+  en: "Checking now. This updates when it is done."
+  zh: "开始检查了，看完会更新在这里。"
+
+app.followupRefusedChecking:
+  en: "A check is already running. Try again when it has finished."
+  zh: "已经在检查了，等这次看完再试。"
+
+app.followupRefusedNotActive:
+  en: "This has ended, so it is not checked any more."
+  zh: "这件事已经结束了，不再检查。"
+
+app.followupRefusedNoModel:
+  en: "No model is set up, so nothing can be checked."
+  zh: "还没有设置模型，没法检查。"
+
+app.followupRefusedUnknown:
+  en: "This is gone. It may have been deleted."
+  zh: "找不到这件事了，可能已经删除。"
+
+app.followupRefusedOther:
+  en: "Did not start: %{reason}"
+  zh: "没有开始检查：%{reason}"
+
+app.followupEndTitle:
+  en: "Stop following \"%{name}\"?"
+  zh: "结束跟进「%{name}」？"
+
+app.followupEndBody:
+  en: "cutiepi stops checking it. Its record stays until you delete it."
+  zh: "cutiepi 不会再检查它。记录会留着，之后可以删除。"
+
+app.followupDeleteBody:
+  en: "It is removed with its checks."
+  zh: "它和它的检查记录都会删除。"
+
+app.followupEndedToast:
+  en: "Stopped following"
+  zh: "已结束跟进"
+
+app.followupDeletedToast:
+  en: "Deleted"
+  zh: "已删除"
+
+app.followupEndRefusedNotActive:
+  en: "This has ended already."
+  zh: "这件事已经结束了。"
+
+app.followupEndRefusedOther:
+  en: "Not ended: %{reason}"
+  zh: "没有结束：%{reason}"
+
+app.followupDeleteRefusedOther:
+  en: "Not deleted: %{reason}"
+  zh: "没有删除：%{reason}"
+
+app.followupNotFoundTitle:
+  en: "Not found"
+  zh: "找不到这件事"
+
+app.followupNotFoundBody:
+  en: "It may have been deleted."
+  zh: "它可能已经删除了。"
+
+app.followupTooOldTitle:
+  en: "This cutiepi is too old to have follow-ups"
+  zh: "这个 cutiepi 版本太旧，没有跟进"

@@ -12,7 +12,7 @@ import { createStore } from "../../data/store";
 import { type Page, Main } from "../../screens/Main";
 import type { SettingsKey } from "../../screens/settings/Settings";
 import { baseText } from "../../theme/tokens";
-import { createFakeDaemon } from "./fakeDaemon";
+import { createFakeDaemon, fromNow } from "./fakeDaemon";
 
 export function mountApp(
   options: {
@@ -20,6 +20,8 @@ export function mountApp(
     settings?: SettingsKey;
     /** Open this task's page at start. */
     task?: string;
+    /** Open this follow-up's page at start. */
+    followup?: string;
     setup?: (daemon: ReturnType<typeof createFakeDaemon>) => void;
     controls?: Record<string, (daemon: ReturnType<typeof createFakeDaemon>) => void>;
     /** Give the app the fake microphone (speech to text). */
@@ -64,6 +66,7 @@ export function mountApp(
             initialPage={options.page ?? "chat"}
             {...(options.settings ? { initialSettings: options.settings } : {})}
             {...(options.task ? { initialTask: options.task } : {})}
+            {...(options.followup ? { initialFollowup: options.followup } : {})}
             onSaveConnection={async (next) => {
               events.push(`save ${next.address}`);
               return { ok: true };
@@ -162,4 +165,34 @@ export const voiceControls: Record<string, (daemon: Daemon) => void> = {
   ),
   "refuse-off": (daemon) => delete daemon.state.refuseVoice,
   "heard-nothing": (daemon) => (daemon.state.transcript = ""),
+};
+
+/** What the follow-up tests make the daemon do. */
+export const followupControls: Record<string, (daemon: Daemon) => void> = {
+  // The assistant adds a follow-up in the conversation.
+  "fu-add": (daemon) =>
+    daemon.addFollowup({
+      id: "f9",
+      title: "东京酒店价格",
+      goal: "新宿站附近三晚的酒店价格。",
+      check: "https://example.com/hotels/shinjuku",
+      endWhen: "订好了。",
+      everyMinutes: 720,
+      nextDueAt: fromNow(720),
+      history: [],
+      unknownStreak: 0,
+      unknownReported: false,
+      status: "active",
+      createdAt: fromNow(0),
+      updatedAt: fromNow(0),
+    }),
+  // The check asked for now ends, and finds a change.
+  "fu-done": (daemon) =>
+    daemon.finishCheck("changed", "已到驿站，取件码 6-2-1031", { note: "快递到驿站了。", evidence: ["https://example.com/track/SF1234"] }),
+  // The follow-up is deleted in another client.
+  "fu-gone": (daemon) => daemon.dropFollowup("f2"),
+  ...Object.fromEntries(
+    ["checking", "not_active", "no_model", "unknown_followup", "brand_new_code"].map((code) => [`refuse-${code}`, (daemon: Daemon) => (daemon.state.refuseCheck = code)]),
+  ),
+  "refuse-off": (daemon) => delete daemon.state.refuseCheck,
 };

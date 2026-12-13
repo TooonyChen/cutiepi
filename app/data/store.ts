@@ -281,7 +281,8 @@ export function createStore(options: StoreOptions) {
   /** A refusal of a follow-up action, as the daemon gave it; a 404 without a code is an unknown item. */
   function followupRefusal(error: unknown): FollowupResult {
     if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
-      return { ok: false, code: error.code ?? (error.status === 404 ? "unknown_followup" : undefined), reason: error.message } as FollowupResult;
+      const code = error.code ?? (error.status === 404 ? "unknown_followup" : undefined);
+      return { ok: false, reason: error.message, ...(code ? { code } : {}) };
     }
     fail(error);
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };

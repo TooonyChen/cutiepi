@@ -13,7 +13,12 @@ import { Icon } from "./Icon";
 import type { GlyphName } from "./icons";
 
 export type SidebarNavItem = { key: string; label: string; glyph: GlyphName; count?: string };
-export type SidebarRow = { id: string; label: string };
+/**
+ * A row of the labelled group. `glyph` draws an icon before the label (in `glyphClass`, else
+ * the quiet ink), and `accessibilityLabel` names the row for screen readers when the icon says
+ * something the label does not; rows without them are drawn as before.
+ */
+export type SidebarRow = { id: string; label: string; glyph?: GlyphName; glyphClass?: string; accessibilityLabel?: string };
 export type SidebarWorkspace = { name: string; monogram: string; glyph?: GlyphName };
 /** An entry of the workspace menu; `separator` draws a rule above it. */
 export type SidebarMenuItem = { key: string; label: string; glyph: GlyphName; separator?: boolean };
@@ -321,11 +326,18 @@ export function SidebarNav(props: SidebarNavProps) {
                   {...rowGlide.row(item().id)}
                   onPress={() => props.onPick?.(item().id)}
                   selected={props.activeRow === item().id}
-                  accessibilityLabel={item().label}
+                  accessibilityLabel={item().accessibilityLabel ?? item().label}
                   class={`z-10 mx-2 h-8 w-[208px] flex-row items-center rounded-[8px] px-2 transition-all duration-150 active:scale-[0.98] ${
                     props.activeRow === item().id ? "bg-hover-2 group-hover/glide:bg-transparent" : ""
                   }`}
                 >
+                  <If when={item().glyph}>
+                    {(glyph) => (
+                      <View class={`mr-1.5 size-4 shrink-0 items-center justify-center ${item().glyphClass ?? "text-ink-3"}`}>
+                        <Icon glyph={glyph()} size={15} />
+                      </View>
+                    )}
+                  </If>
                   <Text
                     class={`min-w-0 flex-1 truncate text-[14px] font-medium ${
                       props.activeRow === item().id ? "text-ink" : "text-ink-2"

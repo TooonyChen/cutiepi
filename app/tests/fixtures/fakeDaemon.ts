@@ -3,18 +3,124 @@
 // reply for every message). `calls` records what the app asked for; a settings
 // change is recorded with its body, every secret in it replaced by "<typed>".
 // Tasks have their own conversations (GET and POST /tasks/:id/messages, follow_task
-// and the task events), as docs/api.md describes them.
+// and the task events), as docs/api.md describes them. Follow-ups have their routes
+// (list, one, check now, end, delete) and the followups_changed event.
 
 import type { HttpFetch } from "../../data/api";
 import { type Recorder, RecorderError } from "../../data/recorder";
 import type { OpenSocket, SocketHandlers } from "../../data/store";
-import type { BrowserState, ConversationSummary, ListedModel, Message, ModelView, SettingsView, StepEntry, TaskDetail, TaskEntry, TriggerView } from "../../data/types";
+import type {
+  BrowserState,
+  ConversationSummary,
+  FollowupCheck,
+  FollowupView,
+  ListedModel,
+  Message,
+  ModelView,
+  SettingsView,
+  StepEntry,
+  TaskDetail,
+  TaskEntry,
+  TriggerView,
+} from "../../data/types";
 
 export function iso(daysAgo: number, hour = 10, minute = 0, second = 0): string {
   const d = new Date();
   d.setDate(d.getDate() - daysAgo);
   d.setHours(hour, minute, second, 0);
   return d.toISOString();
+}
+
+/** A moment this many minutes from now (negative: ago). */
+export const fromNow = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+/** What a checker read on a page, with markup and links of every kind in it: shown as text, only http(s) offered. */
+export const MARKUP_EVIDENCE = [
+  '<b>最低 1980 元</b> <a href="javascript:alert(1)">立即预订</a>',
+  "javascript:alert(document.cookie)",
+  "https://example.com/fares/sha-kix?date=0302",
+  "[比价页](javascript:alert(2)) **加粗** <img src=x onerror=alert(3)>",
+];
+export const MARKUP_OBSERVATION = "<script>alert(1)</script>经济舱最低 1980 元";
+
+/** The follow-ups the fake daemon starts with: one in each state the app shows. */
+export function seedFollowups(): FollowupView[] {
+  const base = { goal: "", check: "", endWhen: "", unknownStreak: 0, unknownReported: false, createdAt: fromNow(-7 * 1440), updatedAt: fromNow(-120) };
+  const check = (minutesAgo: number, verdict: FollowupCheck["verdict"], observation: string, extra: Partial<FollowupCheck> = {}): FollowupCheck => ({
+    at: fromNow(-minutesAgo),
+    verdict,
+    observation,
+    reason: "due",
+    ...extra,
+  });
+  return [
+    {
+      ...base,
+      id: "f1",
+      title: "大阪机票 3 月 2 日",
+      goal: "3 月 2 日上海飞大阪的机票价格；降到 2000 元以下用户就订。",
+      check: "https://example.com/fares/sha-kix",
+      endWhen: "订好了，或者降到 2000 元以下。",
+      everyMinutes: 360,
+      nextDueAt: fromNow(180),
+      lastObservation: MARKUP_OBSERVATION,
+      lastObservedAt: fromNow(-180),
+      lastCheckedAt: fromNow(-180),
+      history: [
+        check(900, "unchanged", "经济舱最低 2380 元"),
+        check(540, "unchanged", "经济舱最低 2380 元", { reason: "idle" }),
+        check(180, "changed", MARKUP_OBSERVATION, { note: "大阪机票降到 1980 元了，比上次低 400 元。", evidence: [...MARKUP_EVIDENCE] }),
+      ],
+    },
+    {
+      ...base,
+      id: "f2",
+      title: "顺丰快递 SF1234",
+      goal: "用户的快递 SF1234，到了驿站就告诉用户。",
+      check: "在快递查询页查 SF1234 的物流状态。",
+      endWhen: "签收了，或者到了驿站。",
+      everyMinutes: 1440,
+      // "2 小时前看过，明天 08:00 再看"
+      nextDueAt: iso(-1, 8),
+      lastObservation: "已到上海转运中心",
+      lastObservedAt: fromNow(-120),
+      lastCheckedAt: fromNow(-120),
+      history: [check(120, "unchanged", "已到上海转运中心")],
+    },
+    {
+      ...base,
+      id: "f3",
+      title: "演唱会退票",
+      goal: "周六演唱会有没有退票放出来。",
+      check: "https://tickets.example.com/show/42",
+      endWhen: "买到票，或者演唱会开始。",
+      everyMinutes: 60,
+      nextDueAt: fromNow(30),
+      lastObservation: "没有余票",
+      lastObservedAt: fromNow(-300),
+      lastCheckedAt: fromNow(-30),
+      unknownStreak: 3,
+      unknownReported: true,
+      history: [check(300, "unchanged", "没有余票"), check(150, "unknown", "页面打不开"), check(90, "unknown", "页面打不开"), check(30, "unknown", "页面要登录才能看")],
+    },
+    {
+      ...base,
+      id: "f4",
+      title: "护照续办进度",
+      goal: "护照续办的进度。",
+      check: "出入境网站的办理进度页。",
+      endWhen: "可以去取了。",
+      everyMinutes: 1440,
+      nextDueAt: fromNow(-1440),
+      lastObservation: "已制证，可以领取",
+      lastObservedAt: fromNow(-3 * 1440),
+      lastCheckedAt: fromNow(-3 * 1440),
+      status: "done",
+      endedAt: fromNow(-3 * 1440),
+      endReason: "护照办好了，可以去取。",
+      history: [check(3 * 1440, "done", "已制证，可以领取", { note: "护照办好了，可以去取。", evidence: ["办理进度：已制证"] })],
+    },
+  ].map((item) => ({ status: "active" as const, ...item })) as FollowupView[];
 }
 
 export function createFakeDaemon() {
@@ -160,7 +266,23 @@ export function createFakeDaemon() {
     refuseVoice?: string;
     /** What the transcription says ("" for nothing heard). */
     transcript?: string;
+    /** A daemon from before follow-ups: 404 on their routes, and no follow-up events. */
+    noFollowups?: boolean;
+    /** A refusal code POST /followups/:id/check answers with (404 for unknown_followup, else 409). */
+    refuseCheck?: string;
   } = {};
+  let followups: FollowupView[] = seedFollowups();
+  /** The item a check asked for now is running on, until `finishCheck`. */
+  let checkingFollowup: string | null = null;
+  const pushFollowups = () => {
+    if (!state.noFollowups) push({ type: "followups_changed", followups });
+  };
+  const CHECK_REASONS: Record<string, string> = {
+    unknown_followup: "There is no such follow-up.",
+    not_active: "The follow-up has ended, so it is not checked any more.",
+    checking: "A check is running right now. Try again when it has finished.",
+    no_model: "No model is configured, so nothing can be checked.",
+  };
   /** What POST /settings/models/list answers for an endpoint; `failing` endpoints answer an error. */
   const endpointModels: ListedModel[] = [
     { id: "example-large", efforts: ["low", "medium", "high"], contextWindow: 200000, maxTokens: 32000 },
@@ -539,6 +661,35 @@ export function createFakeDaemon() {
       }
       return json(200, { outcome: "started" });
     }
+    if (path === "/followups" || path.startsWith("/followups/")) {
+      if (state.noFollowups) return json(404, { error: `no route ${path}` });
+      if (path === "/followups") return json(200, { followups });
+      const m = path.match(/^\/followups\/(\w+)(\/check|\/end)?$/);
+      const item = m ? followups.find((f) => f.id === m[1]) : undefined;
+      if (m?.[2] === "/check") {
+        const code = state.refuseCheck ?? (!item ? "unknown_followup" : item.status !== "active" ? "not_active" : checkingFollowup ? "checking" : undefined);
+        if (code) {
+          const refusal = { started: false, code, reason: CHECK_REASONS[code] ?? `The daemon refused it (${code}).` };
+          return code === "unknown_followup" ? json(404, { error: "there is no such follow-up", ...refusal }) : json(409, refusal);
+        }
+        checkingFollowup = item?.id ?? null;
+        return json(202, { started: true });
+      }
+      if (!item) return json(404, { error: "there is no such follow-up" });
+      if (m?.[2] === "/end") {
+        if (item.status !== "active") return json(409, { error: "the follow-up has already ended", code: "not_active", followup: item });
+        const at = new Date().toISOString();
+        Object.assign(item, { status: "cancelled", endedAt: at, endReason: "ended by the person", updatedAt: at });
+        setTimeout(pushFollowups, 0);
+        return json(200, { followup: item });
+      }
+      if (request.method === "DELETE") {
+        followups = followups.filter((f) => f.id !== item.id);
+        setTimeout(pushFollowups, 0);
+        return json(200, { removed: true });
+      }
+      return json(200, { followup: item });
+    }
     if (path === "/browser") return json(200, browser);
     if (path === "/browser/takeover" || path === "/browser/handback") {
       browser.control = path.endsWith("takeover") ? "user" : "assistant";
@@ -676,6 +827,42 @@ export function createFakeDaemon() {
     history,
     tasks,
     browser,
+    get followups() {
+      return followups;
+    },
+    /** The assistant added a follow-up in the conversation; the daemon tells the clients. */
+    addFollowup(item: FollowupView) {
+      followups = [...followups, item];
+      pushFollowups();
+    },
+    /** A daemon with no follow-ups yet. */
+    clearFollowups() {
+      followups = [];
+    },
+    /** Someone deleted a follow-up elsewhere (another client); the daemon tells the clients. */
+    dropFollowup(id: string) {
+      followups = followups.filter((f) => f.id !== id);
+      pushFollowups();
+    },
+    /** The check asked for now ends with this verdict, and the daemon records it as the runtime does. */
+    finishCheck(verdict: FollowupCheck["verdict"], observation: string, extra: Partial<FollowupCheck> = {}) {
+      const item = followups.find((f) => f.id === checkingFollowup);
+      checkingFollowup = null;
+      if (!item) return;
+      const at = new Date().toISOString();
+      item.history = [...item.history, { at, verdict, observation, reason: "now", ...extra }].slice(-10);
+      item.lastCheckedAt = at;
+      item.nextDueAt = new Date(Date.now() + item.everyMinutes * 60_000).toISOString();
+      item.updatedAt = at;
+      if (verdict === "unknown") item.unknownStreak++;
+      else {
+        item.unknownStreak = 0;
+        item.unknownReported = false;
+        item.lastObservation = observation;
+        item.lastObservedAt = at;
+      }
+      pushFollowups();
+    },
     fetchImpl,
     openSocket,
     taskEntries,

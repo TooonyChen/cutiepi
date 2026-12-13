@@ -1,10 +1,11 @@
-// The app once it is connected: the sidebar (对话, 活动, 记忆, the triggers
-// under 在留意, and the account row with its menu), the header with the status and
+// The app once it is connected: the sidebar (对话, 活动, 记忆, the triggers and the
+// follow-ups being watched under 在留意, and the account row with its menu), the header with the status and
 // the 更多 menu, the page shown in the main window, and the settings window. Questions are
 // shadcn-nsh AlertDialogs, the 更多 menu is its Menu, and what an action came to is a Toast
 // (the Toaster is mounted here, once). A task opened from the conversation or the activity
 // page takes the main window's place until its back control returns to where it was opened;
-// on the web the page's address names it (`#task=<id>`), so a reload comes back to it.
+// on the web the page's address names it (`#task=<id>`), so a reload comes back to it. A
+// follow-up opened from the activity page or the sidebar does the same (`#followup=<id>`).
 
 import { UrlScheme, cleanup, computed, keymap, platform, signal, windowSize } from "nsh";
 import { AppShell } from "../components/AppShell";
@@ -21,14 +22,17 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "../components/ui/menu"
 import { Toaster } from "../components/ui/toast";
 import type { Connection } from "../data/api";
 import type { PrefsStore } from "../data/prefs";
+import { activeFollowups } from "../data/followups";
 import { triggerLabel } from "../data/names";
-import { taskFromUrl, urlForTask } from "../data/route";
+import { followupFromUrl, taskFromUrl, urlForFollowup, urlForTask } from "../data/route";
 import type { Store } from "../data/store";
 import { s } from "../strings";
 import { AccountMenu, DisconnectConfirm, SETTINGS_KEYS } from "./AccountMenu";
 import { ActivityPage } from "./ActivityPage";
 import { ChatPage } from "./ChatPage";
 import type { ConnectResult } from "./ConnectForm";
+import { FollowupPage } from "./FollowupPage";
+import { stateLook, stateOf } from "./followups";
 import { MemoryPage } from "./MemoryPage";
 import { Settings, type SettingsKey } from "./settings/Settings";
 import { TaskPage } from "./TaskPage";
@@ -65,6 +69,8 @@ export function Main(props: {
   initialSettings?: SettingsKey;
   /** Open this task's page at start (tests); on the web the address can name one too. */
   initialTask?: string;
+  /** Open this follow-up's page at start (tests); on the web the address can name one too. */
+  initialFollowup?: string;
 }) {
   const store = props.store;
   const page = signal<Page>(props.initialPage ?? "chat");
@@ -72,11 +78,18 @@ export function Main(props: {
   const address = (): string | null => (platform.os === "web" ? UrlScheme.url() : null);
   /** The task whose page is open, in place of `page`. */
   const task = signal<string | null>(props.initialTask ?? taskFromUrl(address()) ?? null);
+  /** The follow-up whose page is open, in place of `page` (a task's page comes first). */
+  const followup = signal<string | null>(props.initialFollowup ?? followupFromUrl(address()) ?? null);
   const setAddress = (id: string | null, history: "push" | "replace") => {
     const url = address();
     if (url && taskFromUrl(url) !== (id ?? undefined)) UrlScheme.setUrl(urlForTask(url, id), { history });
   };
+  const setFollowupAddress = (id: string | null, history: "push" | "replace") => {
+    const url = address();
+    if (url && followupFromUrl(url) !== (id ?? undefined)) UrlScheme.setUrl(urlForFollowup(url, id), { history });
+  };
   const openTask = (id: string) => {
+    followup.set(null);
     task.set(id);
     drawer.set(false);
     setAddress(id, "push");
@@ -87,9 +100,23 @@ export function Main(props: {
     setAddress(null, "replace");
     if (page() === "activity") void store.refreshTasks();
   };
-  // The browser's back and forward, or an address typed: show the task it names, or none.
+  const openFollowup = (id: string) => {
+    task.set(null);
+    followup.set(id);
+    drawer.set(false);
+    setFollowupAddress(id, "push");
+  };
+  const closeFollowup = () => {
+    if (followup() === null) return;
+    followup.set(null);
+    setFollowupAddress(null, "replace");
+  };
+  // The browser's back and forward, or an address typed: show the task or follow-up it names, or none.
   if (platform.os === "web") {
-    const stop = UrlScheme.on("change", () => task.set(taskFromUrl(address()) ?? null));
+    const stop = UrlScheme.on("change", () => {
+      task.set(taskFromUrl(address()) ?? null);
+      followup.set(followupFromUrl(address()) ?? null);
+    });
     cleanup(stop);
   }
   const drawer = signal(false);
@@ -117,12 +144,40 @@ export function Main(props: {
 
   const go = (next: Page) => {
     closeTask();
+    closeFollowup();
     page.set(next);
     drawer.set(false);
     if (next === "activity") {
       void store.refreshTasks();
       void store.refreshTriggers();
+      void store.refreshFollowups();
     }
+  };
+
+  /** Follow-up rows of the sidebar are told apart from triggers by this prefix (a trigger's name could be "f1"). */
+  const FOLLOWUP_ROW = "followup:";
+  /**
+   * 在留意 in the sidebar: the triggers, then the follow-ups being watched. Where the daemon has
+   * follow-ups, a clock marks a trigger and a follow-up's state icon marks it (an eye while
+   * watched); a daemon without them gets the triggers as before, with no icons.
+   */
+  const watchedRows = () => {
+    const triggers = store.triggers();
+    if (store.followupsAvailable() !== true) return triggers.map((t) => ({ id: t.name, label: triggerLabel(t) }));
+    const now = Date.now();
+    return [
+      ...triggers.map((t) => ({ id: t.name, label: triggerLabel(t), glyph: "clock" as const, accessibilityLabel: s.labelWithState(triggerLabel(t), s.scheduledGroup) })),
+      ...activeFollowups(store.followups()).map((f) => {
+        const look = stateLook(stateOf(store, f, now));
+        return {
+          id: `${FOLLOWUP_ROW}${f.id}`,
+          label: f.title,
+          glyph: look.glyph,
+          glyphClass: `${look.tone}${look.spin ? " animate-spin" : ""}`,
+          accessibilityLabel: s.labelWithState(f.title, look.label),
+        };
+      }),
+    ];
   };
 
   const tidy = async () => {
@@ -143,8 +198,9 @@ export function Main(props: {
       ]}
       activeNav={page()}
       onNavigate={(key) => go(key as Page)}
-      groupRows={store.triggers().map((t) => ({ id: t.name, label: triggerLabel(t) }))}
-      onPick={() => go("activity")}
+      groupRows={watchedRows()}
+      activeRow={followup() !== null && task() === null ? `${FOLLOWUP_ROW}${followup()}` : null}
+      onPick={(id) => (id.startsWith(FOLLOWUP_ROW) ? openFollowup(id.slice(FOLLOWUP_ROW.length)) : go("activity"))}
       renderFooter={(collapsed) => (
         <AccountMenu
           name={displayName()}
@@ -191,12 +247,15 @@ export function Main(props: {
       <Each of={task() ? [task() as string] : []} key={(id: string) => id}>
         {(id) => <TaskPage store={store} id={id()} onBack={closeTask} onOpenSettings={(section) => openSettings(section)} />}
       </Each>
-      <If when={task() === null}>
+      <Each of={task() === null && followup() ? [followup() as string] : []} key={(id: string) => id}>
+        {(id) => <FollowupPage store={store} id={id()} onBack={closeFollowup} />}
+      </Each>
+      <If when={task() === null && followup() === null}>
         <If when={page() === "chat"}>
           <ChatPage store={store} onOpenSettings={(section) => openSettings(section)} onOpenTask={openTask} />
         </If>
         <If when={page() === "activity"}>
-          <ActivityPage store={store} onOpenTask={openTask} />
+          <ActivityPage store={store} onOpenTask={openTask} onOpenFollowup={openFollowup} />
         </If>
         <If when={page() === "memory"}>
           <MemoryPage store={store} />

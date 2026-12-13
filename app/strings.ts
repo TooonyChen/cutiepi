@@ -1023,6 +1023,185 @@ export const s = {
     }
   },
 
+  // Follow-ups.
+  get justNow() {
+    return t("app.justNow");
+  },
+  get todayWord() {
+    return t("app.todayWord");
+  },
+  get tomorrowWord() {
+    return t("app.tomorrowWord");
+  },
+  get yesterdayWord() {
+    return t("app.yesterdayWord");
+  },
+  get everyDay() {
+    return t("app.everyDay");
+  },
+  get notLookedYet() {
+    return t("app.notLookedYet");
+  },
+  get firstLookSoon() {
+    return t("app.firstLookSoon");
+  },
+  get nextLookSoon() {
+    return t("app.nextLookSoon");
+  },
+  get scheduledGroup() {
+    return t("app.scheduledGroup");
+  },
+  get watchedGroup() {
+    return t("app.watchedGroup");
+  },
+  get nothingScheduled() {
+    return t("app.nothingScheduled");
+  },
+  get followupsEmpty() {
+    return t("app.followupsEmpty");
+  },
+  get followupNothingSeen() {
+    return t("app.followupNothingSeen");
+  },
+  get stateWatching() {
+    return t("app.stateWatching");
+  },
+  get stateChanged() {
+    return t("app.stateChanged");
+  },
+  get stateCannot() {
+    return t("app.stateCannot");
+  },
+  get stateDone() {
+    return t("app.stateDone");
+  },
+  get stateCancelled() {
+    return t("app.stateCancelled");
+  },
+  get stateChecking() {
+    return t("app.stateChecking");
+  },
+  get verdictUnchanged() {
+    return t("app.verdictUnchanged");
+  },
+  get verdictChanged() {
+    return t("app.verdictChanged");
+  },
+  get verdictDone() {
+    return t("app.verdictDone");
+  },
+  get verdictUnknown() {
+    return t("app.verdictUnknown");
+  },
+  get reasonDue() {
+    return t("app.reasonDue");
+  },
+  get reasonIdle() {
+    return t("app.reasonIdle");
+  },
+  get reasonNow() {
+    return t("app.reasonNow");
+  },
+  get followupCheckNow() {
+    return t("app.followupCheckNow");
+  },
+  get followupEnd() {
+    return t("app.followupEnd");
+  },
+  get followupAbout() {
+    return t("app.followupAbout");
+  },
+  get followupGoal() {
+    return t("app.followupGoal");
+  },
+  get followupHow() {
+    return t("app.followupHow");
+  },
+  get followupEndWhen() {
+    return t("app.followupEndWhen");
+  },
+  get followupEvery() {
+    return t("app.followupEvery");
+  },
+  get followupEndReason() {
+    return t("app.followupEndReason");
+  },
+  get followupLastSeen() {
+    return t("app.followupLastSeen");
+  },
+  get followupHistory() {
+    return t("app.followupHistory");
+  },
+  get followupNoChecks() {
+    return t("app.followupNoChecks");
+  },
+  get followupCheckStarted() {
+    return t("app.followupCheckStarted");
+  },
+  get followupEndBody() {
+    return t("app.followupEndBody");
+  },
+  get followupDeleteBody() {
+    return t("app.followupDeleteBody");
+  },
+  get followupEndedToast() {
+    return t("app.followupEndedToast");
+  },
+  get followupDeletedToast() {
+    return t("app.followupDeletedToast");
+  },
+  get followupNotFoundTitle() {
+    return t("app.followupNotFoundTitle");
+  },
+  get followupNotFoundBody() {
+    return t("app.followupNotFoundBody");
+  },
+  get followupTooOldTitle() {
+    return t("app.followupTooOldTitle");
+  },
+  minutesAgo: (n: number) => (n === 1 ? t("app.minutesAgoOne") : t("app.minutesAgo", { n })),
+  hoursAgo: (n: number) => (n === 1 ? t("app.hoursAgoOne") : t("app.hoursAgo", { n })),
+  daysAgo: (n: number) => (n === 1 ? t("app.daysAgoOne") : t("app.daysAgo", { n })),
+  dayAtTime: (day: string, time: string) => t("app.dayAtTime", { day, time }),
+  everyDays: (n: number) => t("app.everyDays", { n }),
+  everyHours: (n: number) => t("app.everyHours", { n }),
+  endedOn: (day: string) => t("app.endedOn", { day }),
+  joinClauses: (a: string, b: string) => t("app.joinClauses", { a, b }),
+  lookedAgo: (ago: string) => t("app.lookedAgo", { ago }),
+  lastLookedAgo: (ago: string) => t("app.lastLookedAgo", { ago }),
+  firstLookAt: (when: string) => t("app.firstLookAt", { when }),
+  nextLookAt: (when: string) => t("app.nextLookAt", { when }),
+  endedGroupFor: (n: number) => (n === 1 ? t("app.endedGroupOne") : t("app.endedGroup", { n })),
+  checkAtReason: (time: string, reason: string) => t("app.checkAtReason", { time, reason }),
+  labelWithState: (label: string, state: string) => t("app.labelWithState", { label, state }),
+  followupSeenAgo: (ago: string) => t("app.followupSeenAgo", { ago }),
+  followupOpenLink: (url: string) => t("app.followupOpenLink", { url }),
+  followupEndTitle: (name: string) => t("app.followupEndTitle", { name }),
+  /** Why 现在检查 did not start, by the daemon's `code`; an unknown code keeps the daemon's reason. */
+  followupCheckRefusedFor: (code: string | undefined, reason: string): string => {
+    switch (code) {
+      case "checking":
+        return t("app.followupRefusedChecking");
+      case "not_active":
+        return t("app.followupRefusedNotActive");
+      case "no_model":
+        return t("app.followupRefusedNoModel");
+      case "unknown_followup":
+        return t("app.followupRefusedUnknown");
+      default:
+        return t("app.followupRefusedOther", { reason });
+    }
+  },
+  /** Why 结束跟进 did not go through. */
+  followupEndRefusedFor: (code: string | undefined, reason: string): string => {
+    if (code === "not_active") return t("app.followupEndRefusedNotActive");
+    if (code === "unknown_followup") return t("app.followupRefusedUnknown");
+    return t("app.followupEndRefusedOther", { reason });
+  },
+  /** Why 删除 did not go through. */
+  followupDeleteRefusedFor: (code: string | undefined, reason: string): string =>
+    code === "unknown_followup" ? t("app.followupRefusedUnknown") : t("app.followupDeleteRefusedOther", { reason }),
+
   // Built from more than one entry.
   monthDay: (m: number, d: number) => t("app.monthDay", { d, month: monthName(m) }),
   yearMonthDay: (y: number, m: number, d: number) => t("app.yearMonthDay", { y, d, month: monthName(m) }),

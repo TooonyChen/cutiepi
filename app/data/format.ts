@@ -72,3 +72,66 @@ export function scheduleInWords(kind: string, schedule: string | undefined): str
   if (min === "0" && hour === "*") return s.hourly;
   return schedule;
 }
+
+const hm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+
+/** How long ago something happened, in words: 刚刚, 5 分钟前, 2 小时前, 3 天前, then the date. */
+export function ago(at: string, now: number): string {
+  const seconds = Math.max(0, Math.round((now - Date.parse(at)) / 1000));
+  if (seconds < 60) return s.justNow;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return s.minutesAgo(minutes);
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return s.hoursAgo(hours);
+  const days = Math.round((startOfDay(now) - startOfDay(Date.parse(at))) / 86_400_000);
+  if (days <= 30) return s.daysAgo(Math.max(1, days));
+  return dayLabel(at, now);
+}
+
+/** A moment to come, in words: 今天 15:00, 明天 08:00, 12 月 20 日 08:00. */
+export function upcoming(at: string, now: number): string {
+  const t = Date.parse(at);
+  const d = new Date(t);
+  const days = Math.round((startOfDay(t) - startOfDay(now)) / 86_400_000);
+  const day =
+    days === 0
+      ? s.todayWord
+      : days === 1
+        ? s.tomorrowWord
+        : d.getFullYear() === new Date(now).getFullYear()
+          ? s.monthDay(d.getMonth() + 1, d.getDate())
+          : s.yearMonthDay(d.getFullYear(), d.getMonth() + 1, d.getDate());
+  return s.dayAtTime(day, hm(d));
+}
+
+/** How often a follow-up is checked: 每小时, 每 6 小时, 每天, 每 3 天, else in minutes. */
+export function everyInWords(minutes: number): string {
+  if (minutes % 1440 === 0) return minutes === 1440 ? s.everyDay : s.everyDays(minutes / 1440);
+  if (minutes % 60 === 0) return minutes === 60 ? s.hourly : s.everyHours(minutes / 60);
+  return s.everyMinutes(minutes);
+}
+
+/**
+ * When a follow-up was last looked at and when it is looked at next, in one line:
+ * "2 小时前看过，明天 08:00 再看", "还没看过，今天 15:00 第一次看", or for an ended one when it ended.
+ */
+export function followupWhen(
+  item: { status: string; lastCheckedAt?: string; nextDueAt: string; endedAt?: string; updatedAt: string },
+  now: number,
+): string {
+  if (item.status !== "active") {
+    const ended = s.endedOn(dayLabelLower(item.endedAt ?? item.updatedAt, now));
+    return item.lastCheckedAt ? s.joinClauses(ended, s.lastLookedAgo(ago(item.lastCheckedAt, now))) : ended;
+  }
+  const due = Date.parse(item.nextDueAt) > now;
+  if (!item.lastCheckedAt) return s.joinClauses(s.notLookedYet, due ? s.firstLookAt(upcoming(item.nextDueAt, now)) : s.firstLookSoon);
+  return s.joinClauses(s.lookedAgo(ago(item.lastCheckedAt, now)), due ? s.nextLookAt(upcoming(item.nextDueAt, now)) : s.nextLookSoon);
+}
+
+/** dayLabel, for the middle of a sentence (today, yesterday in English). */
+function dayLabelLower(at: string, now: number): string {
+  const days = Math.round((startOfDay(now) - startOfDay(Date.parse(at))) / 86_400_000);
+  if (days === 0) return s.todayWord;
+  if (days === 1) return s.yesterdayWord;
+  return dayLabel(at, now);
+}

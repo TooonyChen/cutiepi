@@ -9,6 +9,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   Bell,
+  BellRing,
   BookOpen,
   Calendar,
   ChartColumn,
@@ -17,14 +18,19 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  CircleAlert,
   CircleCheck,
+  CircleQuestionMark,
   CircleSlash2,
+  CircleStop,
   CircleX,
   Clock,
   Copy,
   CornerDownLeft,
   Cpu,
   Ellipsis,
+  Equal,
+  Eye,
   File,
   Globe,
   House,
@@ -57,6 +63,7 @@ import {
   TextAlignStart,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
   UserPlus,
   X,
 } from "lucide";
@@ -124,6 +131,15 @@ export const glyphs = {
   filter: ListFilter,
   table: PanelsTopLeft,
   lines: TextAlignStart,
+  // Follow-ups: one being watched, one that changed, one that cannot be checked, one ended by
+  // hand; a check that found no change or could not tell; deleting one.
+  watch: Eye,
+  changed: BellRing,
+  cannotCheck: CircleAlert,
+  ended: CircleStop,
+  unchanged: Equal,
+  unknown: CircleQuestionMark,
+  trash: Trash2,
 } satisfies Record<string, Glyph>;
 
 export type GlyphName = keyof typeof glyphs;
