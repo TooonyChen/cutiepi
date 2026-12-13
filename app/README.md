@@ -48,8 +48,8 @@ stays acceptable when nothing else works.
 | `strings.ts`, `locales/app.yml` | Every word the app shows, in Chinese and English: the text is in `locales/app.yml` (nsh/i18n's format) and `strings.ts` reads it with `t()`; screens only use `strings.ts` |
 | `locales/ui.yml` | shadcn-nsh's own words (close, more, ...), trimmed to Chinese and English |
 | `nsh-ui.json`, `lib/ui/`, `components/ui/`, `themes/` | shadcn-nsh 0.19.0, copied in (see `PORTING.md`) |
-| `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `daemonSettings.ts` (the daemon's own settings: models, search, Telegram, quiet hours), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations in words), `taskConversation.ts` (one task's own conversation while its page is open: entries by number, older pages, live entries and text over the socket, catching up after a reconnect, messages to the task), `taskThread.ts` (how a task's conversation reads: runs of steps folded, the open question, the step it is on), `route.ts` (the open task in the web page's address), `types.ts` |
-| `screens/` | `Main` (shell, sidebar, header status, 更多 menu, the questions, the Toaster), `AccountMenu` (the account row and its menu, `DisconnectConfirm`), `ChatPage`, `BrowserBlock`, `ActivityPage`, `TaskPage` (one task's own page), `toastRoom.ts` (a bottom composer moves up while a toast shows), `MemoryPage`, `ConnectForm`, `settings/` (the settings window, its sections, and `common.tsx`: the pieces they share) |
+| `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `daemonSettings.ts` (the daemon's own settings: models, search, Telegram, quiet hours), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations in words), `taskConversation.ts` (one task's own conversation while its page is open: entries by number, older pages, live entries and text over the socket, catching up after a reconnect, messages to the task), `taskThread.ts` (how a task's conversation reads: runs of steps folded, the open question, the step it is on), `route.ts` (the open task in the web page's address), `voice.ts` (speech to text: record, stop by hand or before the daemon's limits, transcribe, hand the text back), `recorder.ts` (what a recorder is, the format to record in, WAV from PCM), `webRecorder.ts` (the browser's microphone on the web target), `types.ts` |
+| `screens/` | `Main` (shell, sidebar, header status, 更多 menu, the questions, the Toaster), `AccountMenu` (the account row and its menu, `DisconnectConfirm`), `ChatPage`, `BrowserBlock`, `ActivityPage`, `TaskPage` (one task's own page), `toastRoom.ts` (a bottom composer moves up while a toast shows), `voice.tsx` (the microphone of a composer: the PromptBar's dictation button, the recording row, the text into the field), `MemoryPage`, `ConnectForm`, `settings/` (the settings window, its sections, and `common.tsx`: the pieces they share) |
 | `components/` | The kit: one component per file, plus `icons.ts` (the app's icon names, each a lucide icon) |
 | `package.json`, `bun.lock` | The app's one package, `lucide` at an exact version (the icon nodes); `bun install` in `app/` |
 | `theme/` | Design tokens, fonts, motion |
@@ -93,6 +93,7 @@ the fake model of `test/support/fake-llm.ts` scripted so the app has something t
 | anything | a short Markdown reply after a moment |
 | something with 任务 | the front session delegates; the background session writes a result and reports |
 | something with 提问 | the background session asks "要订带早餐的房间吗？" and waits; your next message answers it (or answer it on the task's page) |
+| (the microphone) | speech to text is set up with a scripted provider (`test/support/fake-asr.ts`, the Qwen style) that answers every recording with "明天下午三点开会，提醒我带电脑。"; the log names each recording's media type and size, nothing more |
 | something with 长任务 | the background session works slowly: a few words, then five shell steps of about three seconds each (the first prints markup, which the task's page shows as plain text), then it reports. A message written to it on its page starts five more steps (steering it); one written once it has finished reopens it the same way |
 | something with 浏览器 (with `--browser`) | the background session opens a local login page in the real browser, then asks "要现在登录 X 吗？", so the browser stays in its hands until you answer |
 | 整理上下文 (or `POST /session/new`) | the handoff writer answers with a title and two points with pointers, which the memory page shows and searches |
@@ -109,7 +110,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 133 headless tests
+nsh test .                                          # 153 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -150,6 +151,14 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   text, a cut output said so, a running step's command before its output), the status line's right chevron (and the
   old daemon's down one), the composer moving out of a toast's way on the task page and in the conversation, and the
   header counting running tasks once nothing waits. `tests/taskThread.test.tsx`: `data/taskThread.ts` and `data/route.ts` alone.
+- `tests/voice.test.tsx`: the microphone with a fake recorder (`fakeRecorder` in `tests/fixtures/fakeDaemon.ts`, which
+  also answers the voice routes): start, stop and cancel, the text put in the field after what is typed and never
+  sent, a microphone denied, missing or without a usable format, each refusal code, nothing heard, stopping by
+  itself before the time and the size limits, the button opening 设置 > 语音 when voice is not set up, no button on an
+  old daemon or without a microphone, the task page, English, a phone; 设置 > 语音 (loading, the key never shown, a
+  refused language under its field, a save with only what changed, 测试 with what is typed and an unreachable
+  address, the other service, an old daemon, English). `tests/recorder.test.tsx`: the format chosen, WAV, and how
+  dictated text joins what is typed.
 - `tests/app.test.tsx`: each screen on an in-memory daemon (`tests/fixtures/fakeDaemon.ts`): the conversation, task
   lines and the question card and their order, the composer without a model control, the browser block and its
   full-window dialog (Escape closes it), the activity page's actions (立即运行's result as a toast), memory (the raw
@@ -204,8 +213,19 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
 - **记忆**: a search over earlier conversations (debounced; it takes seconds and says so; a clear button empties it),
   长期笔记, 以前的摘要, each an empty state while there is nothing. A result or a summary opens the raw messages
   behind it in a card with a close button.
-- **Composer**: the field and the send button on one row. The daemon has no attachments, dictation or model
+- **Composer**: the field, the microphone and the send button on one row. The daemon has no attachments or model
   choice, so the app shows none of them.
+- **Microphone** (in the conversation and on a task's page; speech to text only): pressed, it records, the button
+  shows a level meter and a row above the composer says 正在录音 with the time and has 取消; pressed again, it stops,
+  the row says 正在转成文字, and the text goes into the field after what is typed, with the focus in the field. Nothing
+  is sent: the person reads it and sends it. It stops by itself a second before the daemon's `voice.maxSeconds` and
+  near `voice.maxBytes`, and says so. It records Opus in WebM (or Ogg) where the browser's recorder makes it, else
+  16 kHz mono WAV built from PCM, never mp4, and only formats `voice.accepts` lists. A denied microphone, no
+  microphone, a browser that records no usable format and each refusal `code` of the daemon have the app's words
+  (an unknown code keeps the daemon's reason). The recording is held in memory only, never stored or logged. While
+  speech to text is not set up on the daemon, the button (设置语音输入) opens 设置 > 语音, so the person finds where
+  to set it up; on a daemon without speech to text, or a platform where the app cannot reach a microphone (every
+  target but the web), there is no button.
 - **Header**: "cutiepi", a status (the first that applies: 已断开，正在重连 / 还没有模型 / 你在操作浏览器 / N 件事在等你 /
   N 个任务在进行 / 正在用浏览器 / 正在回复 / 空闲) and 更多 (整理上下文 after a confirmation, 设置). When the daemon refuses
   整理上下文, the app says why in its own words, by the refusal's `code`.
@@ -220,6 +240,12 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   断开连接), and the daemon's own settings below. Escape closes it. What a save or a test came to (已保存, the time a
   test took, why it failed) shows as a toast in the window's corner for a few seconds; a value refused by its field
   stays under that field, which turns red.
+  - **语音**: speech to text: 服务方式 (Qwen, or an OpenAI-compatible transcription server), 地址 (for Qwen with a hint
+    that it holds the workspace id and the region, and that keys differ per region), API 密钥 (write-only, as for the
+    models), 模型名 (qwen3-asr-flash for Qwen unless set) and 语言 (a code, or empty for the model to tell), 测试 (the
+    daemon sends a short tone with what is typed; nothing is saved) and 保存, and a muted line saying that recordings
+    go to this address. A refused value is shown under its own field; a daemon without speech to text gets one plain
+    line.
   - **模型**: the main model and the background model, each with 地址, API 密钥, 模型名, 思考强度, 上下文窗口 and 输出上限,
     测试连接 (one small request with what is typed, nothing saved; the time it took, or why it failed) and 保存.
     获取模型, under the model name, lists the endpoint's models with the endpoint and key in the form (so it works before
@@ -290,8 +316,8 @@ use `self-center` in rows).
 
 ### Conversation
 
-**PromptBar** `variant?` (`rounded` `pill`), `tall?`, `hideAttach?`, `hideDictation?`, `focusKey?` (a change focuses the field; with both hidden and no `models`, the bar is bare: the field and the send button on one row), `labels?` (`placeholder`, `listening`, `sourcesHint`,
-`commandsHint`, `noMatches`, `connect`, `connected`), `value?` + `onChange?(text)` (own), `onSend?(text)`,
+**PromptBar** `variant?` (`rounded` `pill`), `tall?`, `hideAttach?`, `hideDictation?`, `focusKey?` (a change focuses the field; with `hideAttach` and no `models`, the bar is bare: the field, the microphone unless `hideDictation`, and the send button on one row), `labels?` (`placeholder`, `listening`, `sourcesHint`,
+`commandsHint`, `noMatches`, `connect`, `connected`, `dictate`, `stopDictating`), `value?` + `onChange?(text)` (own), `onSend?(text)`,
 `attachments?` + `onRemoveAttachment?(i)`, `onAttach?()`, `sources?: PromptSource[]` (`@` menu: `key name desc glyph?
 icon? attach? connect? connected?`), `commands?: PromptCommand[]` (`/` menu), `onConnect?(key)`, `models?:
 PromptModel[]` (`key name tag celebrate?`) + `model?` + `onModelChange?(key)`, `listening?` + `onDictationToggle?()`.

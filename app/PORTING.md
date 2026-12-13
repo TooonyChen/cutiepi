@@ -99,7 +99,8 @@ coloured badge with letters), the loader grid and the task spinner (animations),
 
 | Component | Change | Why |
 |---|---|---|
-| prompt-bar | `hideAttach`, `hideDictation` (their grid cells stay), `focusKey`. With both hidden and no models the bar is bare: one row with the field and the send button, no empty cells, and a one-line field in `tall`. The rainbow shader only mounts when a model can celebrate. The app uses the bare bar: the daemon has no attachments, dictation or model choice. | The API has nothing behind them. The idle shader logged WebGL warnings on the web. |
+| prompt-bar | `hideAttach`, `hideDictation` (their grid cells stay), `focusKey`. With both hidden and no models the bar is bare: one row with the field and the send button, no empty cells, and a one-line field in `tall`. The rainbow shader only mounts when a model can celebrate. The app uses the bare bar: the daemon has no attachments or model choice. | The API has nothing behind them. The idle shader logged WebGL warnings on the web. |
+| prompt-bar (2) | The bare bar (plus hidden, no models) keeps the dictation button unless `hideDictation`: field, microphone and send in one row. `labels.dictate` and `labels.stopDictating` name the button for screen readers (they were English text in the port); the button has the test id `prompt-mic`. | Speech to text: the app's microphone is the port's own dictation button, in the one-row composer, named in the app's language. |
 | recommendation-card | `keepAction`: the primary action keeps its label ("回复" focuses the composer instead of accepting). | The question card. |
 | task-rows | A `scheduled` status (a clock), `detailText`, buttons in an open row (`actions`, `onAction`), `pillLabel`, `noRetry`. | The activity page. |
 | context-cards | `wide`, and keys that let two chunks share a title. | The memory page. |
@@ -220,6 +221,16 @@ How it sits on our look, without changing the existing screens:
 - `app.shows("text:...")` also matches an input's placeholder and its value; `app.texts()` lists neither.
 - A Toast stays while the pointer rests on it (sonner's pause): on a phone the toast sits over the composer, so in
   Playwright the pointer is moved away before a screenshot.
+- NSH 0.9.0 has no microphone API: nothing in its core, `nsh/base`, `nsh/web` or its type declarations records audio
+  (only `Sound` and `AudioPlayer` play it). On the web target the app runs in a same-origin `about:blank` frame of the
+  page (the runtime's `browser/runtime.js`), where the browser's `getUserMedia`, `MediaRecorder` and `AudioContext`
+  are reachable as globals, untyped; `data/webRecorder.ts` declares the few members it uses. A same-origin frame
+  without an `allow` attribute keeps the microphone, whose default allowlist is `self`. Native targets have no capture
+  the app can reach, so there the microphone is not shown.
+- In Chromium the recording is `audio/webm;codecs=opus` (seen at the daemon as `audio/webm`, about 8 KB for 2.5 s).
+- The daemon's page headers do not block the microphone: its Content-Security-Policy has no directive for it and it
+  sends no Permissions-Policy. Its `script-src 'self'` would refuse an AudioWorklet module made from a blob, so the
+  WAV fallback records with a ScriptProcessorNode instead.
 - shadcn-nsh 0.19.0's `Toaster` takes no props: it always sits at the bottom (right on a window 700pt or wider,
   centre below), in an `Overlay` fixed to the root view. Moving it would mean editing the copied file, so a bottom
   composer moves up while a toast shows instead (`screens/toastRoom.ts`, from `onToastEvent`).
