@@ -67,6 +67,13 @@ export interface Config {
 	allowedOrigins: string[];
 	/** Present when background sessions get a browser. */
 	browser?: BrowserConfig;
+	/** The front session's web tools. Absent: the defaults, and no search. */
+	web?: {
+		/** The text of one fetched page is cut at this many characters. */
+		fetchMaxChars: number;
+		/** A Brave Search API key. Without one the front session has no web_search. */
+		braveApiKey?: string;
+	};
 	/** The web build of the app, served at the daemon's address. Absent when no app is served. */
 	appDir?: string;
 	limits: {
@@ -244,6 +251,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 		allowedOrigins: allowedOrigins(env),
 		...telegram(env),
 		...browser(env),
+		web: {
+			fetchMaxChars: integer(env, "CUTIEPI_WEB_FETCH_MAX_CHARS", 20_000, 1000),
+			...optional("braveApiKey", text(env, "BRAVE_SEARCH_API_KEY")),
+		},
 		...(appDir ? { appDir: resolve(appDir) } : {}),
 		rotation: {
 			atTokens: integer(env, "CUTIEPI_ROTATE_AT_TOKENS", Math.round(contextWindow * 0.6)),
