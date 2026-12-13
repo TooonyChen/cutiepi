@@ -886,6 +886,8 @@ export const s = {
     switch (code) {
       case "unknown_task":
         return t("app.taskRefusedUnknown");
+      case "parent_not_running":
+        return t("app.taskRefusedParentNotRunning");
       case "task_not_live":
         return t("app.taskRefusedNotLive");
       case "task_busy":
@@ -1326,6 +1328,9 @@ export const s = {
   get advanced() {
     return t("app.advanced");
   },
+  get limitsGroup() {
+    return t("app.limitsGroup");
+  },
   get followBody() {
     return t("app.followBody");
   },
@@ -1399,4 +1404,65 @@ export const s = {
         return t("app.tidyRefusedOther");
     }
   },
+  get subtasksOne() {
+    return t("app.subtasksOne");
+  },
+  subtasksMany: (n: string | number) => t("app.subtasksMany", { n }),
+  get subtasksHeading() {
+    return t("app.subtasksHeading");
+  },
+  get subtasksFold() {
+    return t("app.subtasksFold");
+  },
+  get subtasksUnfold() {
+    return t("app.subtasksUnfold");
+  },
+  subtaskStopFor: (label: string | number) => t("app.subtaskStopFor", { label }),
+  subtaskStopTitle: (label: string | number) => t("app.subtaskStopTitle", { label }),
+  get subtaskStopBody() {
+    return t("app.subtaskStopBody");
+  },
+  taskStopBodyWithSubtasks: (n: string | number) => t("app.taskStopBodyWithSubtasks", { n }),
+  tokensWithSubtasks: (n: string | number) => t("app.tokensWithSubtasks", { n }),
+  tokensOwn: (n: string | number) => t("app.tokensOwn", { n }),
+  subtaskStarted: (label: string | number) => t("app.subtaskStarted", { label }),
+  subtaskAsks: (label: string | number) => t("app.subtaskAsks", { label }),
+  subtaskDone: (label: string | number) => t("app.subtaskDone", { label }),
+  subtaskFailed: (label: string | number) => t("app.subtaskFailed", { label }),
+  subtaskWasStopped: (label: string | number) => t("app.subtaskWasStopped", { label }),
+  subtaskStoppedLine: (label: string | number, reason: string | number) => t("app.subtaskStoppedLine", { label, reason }),
+  get taskStatusStopped() {
+    return t("app.taskStatusStopped");
+  },
+  get waitingForSubtasksOne() {
+    return t("app.waitingForSubtasksOne");
+  },
+  waitingForSubtasks: (n: string | number) => t("app.waitingForSubtasks", { n }),
+  get subtaskWaitingAnswer() {
+    return t("app.subtaskWaitingAnswer");
+  },
+  get parentEndedTitle() {
+    return t("app.parentEndedTitle");
+  },
+  get parentEndedBody() {
+    return t("app.parentEndedBody");
+  },
+  get openParent() {
+    return t("app.openParent");
+  },
+  openParentFor: (label: string | number) => t("app.openParentFor", { label }),
+  get openTaskAction() {
+    return t("app.openTaskAction");
+  },
+  get taskResultStopped() {
+    return t("app.taskResultStopped");
+  },
+  get taskRefusedParentNotRunning() {
+    return t("app.taskRefusedParentNotRunning");
+  },
+  labelWithCount: (label: string | number, count: string | number) => t("app.labelWithCount", { label, count }),
+  subtasksFor: (n: number): string => (n === 1 ? t("app.subtasksOne") : t("app.subtasksMany", { n })),
+  waitingForSubtasksFor: (n: number): string => (n === 1 ? t("app.waitingForSubtasksOne") : t("app.waitingForSubtasks", { n })),
+  /** A token count with thousands marked: 48,200. */
+  tokenCount: (n: number): string => n.toLocaleString("en-US"),
 };

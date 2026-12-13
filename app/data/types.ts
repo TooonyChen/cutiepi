@@ -23,6 +23,23 @@ export interface TaskView {
   waiting: boolean;
   /** How often the person reopened it after it had finished; absent when never. */
   reopened?: number;
+  /** A subtask: the id of the task that started it. Absent on every other task and from a daemon from before subtasks. */
+  parent?: string;
+  /** The subtasks this task started, oldest first. Absent when it started none. */
+  subtasks?: SubtaskView[];
+  /** Its own tokens plus every subtask's; present when it started subtasks. */
+  tokensWithSubtasks?: number;
+  /** A failed subtask its parent stopped at the person's request. */
+  stoppedByParent?: boolean;
+}
+
+/** A subtask as its parent lists it (`subtasks`). The brief is cut at 200 characters. */
+export interface SubtaskView {
+  id: string;
+  status: "running" | "done" | "failed";
+  brief: string;
+  waiting: boolean;
+  stoppedByParent?: boolean;
 }
 
 export interface TaskQuestion {
@@ -69,10 +86,18 @@ export type TaskEntry =
   | { n: number; at: string; kind: "person"; text: string; truncated?: boolean }
   | { n: number; at: string; kind: "question"; questionId?: string; text: string }
   | { n: number; at: string; kind: "answer"; questionId?: string; text: string; answeredBy: "requester" | "person" | "nobody" }
-  | { n: number; at: string; kind: "result"; status: "done" | "failed"; summary?: string; failure?: string }
+  | { n: number; at: string; kind: "result"; status: "done" | "failed"; summary?: string; failure?: string; stoppedByParent?: boolean }
   | { n: number; at: string; kind: "reopened" }
   | { n: number; at: string; kind: "notice"; text: string }
-  | { n: number; at: string; kind: "peer"; text: string; truncated?: boolean };
+  | { n: number; at: string; kind: "peer"; text: string; truncated?: boolean }
+  /** The task started a subtask (`taskId`, its brief in `text`). */
+  | { n: number; at: string; kind: "subtask_started"; taskId: string; text: string; truncated?: boolean }
+  /** A subtask asked this task something and waits. */
+  | { n: number; at: string; kind: "subtask_question"; taskId: string; questionId?: string; text: string; truncated?: boolean }
+  /** The task stopped a subtask at the person's request; `text` is its short reason. */
+  | { n: number; at: string; kind: "subtask_stopped"; taskId: string; text: string }
+  /** A subtask's result reached this task. */
+  | { n: number; at: string; kind: "subtask_result"; taskId: string; status: "done" | "failed"; text: string; truncated?: boolean };
 
 export type StepEntry = Extract<TaskEntry, { kind: "step" }>;
 

@@ -7,6 +7,9 @@
 // state as an icon, when they were looked at and the last thing seen; a row opens the item's
 // page), with the ended ones folded at the end. A daemon without follow-ups shows 在留意 as
 // before: the triggers alone, with no headings.
+// Subtasks get no rows of their own: a parent's row carries a small marker (the count and their
+// state icons, TaskRows' `renderMarker`), and pressing it unfolds it to its subtasks indented
+// (shadcn-nsh Items, each opening its page) with 打开 for the parent's own page.
 // A section's count is Beautiful UI's ValuePill; what 立即运行 came to is a shadcn-nsh Toast;
 // deleting asks with shadcn-nsh's AlertDialog.
 
@@ -32,6 +35,7 @@ import type { Store } from "../data/store";
 import type { TaskDetail, TaskView, TriggerView } from "../data/types";
 import { s } from "../strings";
 import { FollowupRows, Quiet } from "./followups";
+import { SubtaskList, SubtaskMarker } from "./subtasks";
 
 const PAGE = 20;
 const num = (id: string) => Number(id.replace(/^\D+/, "")) || undefined;
@@ -48,8 +52,13 @@ function details(task: TaskView, detail: TaskDetail | undefined): TaskRow["detai
   return lines;
 }
 
-function taskRow(task: TaskView, detail: TaskDetail | undefined, triggers: readonly TriggerView[]): TaskRow {
+/** A parent task: one that started subtasks. */
+const isParent = (task: TaskView | undefined) => (task?.subtasks?.length ?? 0) > 0;
+
+function taskRow(task: TaskView, detail: TaskDetail | undefined, triggers: readonly TriggerView[], pages: boolean): TaskRow {
   const finished = task.status !== "running";
+  // A parent's row unfolds to its subtasks, so its own page is a button in it.
+  const open = pages && isParent(task) ? [{ key: "open", label: s.openTaskAction }] : [];
   return {
     key: task.id,
     label: taskLabel(task, triggers, 28),
@@ -63,8 +72,8 @@ function taskRow(task: TaskView, detail: TaskDetail | undefined, triggers: reado
     pillLabel: task.status === "done" ? s.completed : task.status === "failed" ? s.failed : undefined,
     step: num(task.id),
     detailText: task.brief,
-    details: details(task, detail),
-    actions: finished ? [] : [{ key: "stop", label: s.stop, destructive: true }],
+    details: isParent(task) && pages ? [] : details(task, detail),
+    actions: [...open, ...(finished ? [] : [{ key: "stop", label: s.stop, destructive: true }])],
   };
 }
 
@@ -123,15 +132,33 @@ export function ActivityPage(props: { store: Store; onOpenTask?: (id: string) =>
   const triggerRows = () => (
     <TaskRows variant="list" class="max-w-none" rows={store.triggers().map(triggerRow)} onAction={(name, a) => void onTrigger(name, a)} />
   );
-  /** A task's row opens its page, unless the daemon has no task pages. */
+  const pages = () => store.taskPages() !== false;
+  /** A task's row opens its page, unless the daemon has no task pages; a parent's row unfolds instead. */
   const openTask = (id: string) => {
-    if (store.taskPages() !== false) props.onOpenTask?.(id);
+    if (pages() && !isParent(store.tasks().find((t) => t.id === id))) props.onOpenTask?.(id);
+  };
+  const onTaskAction = (id: string, action: string) => {
+    if (action === "open") props.onOpenTask?.(id);
+    else void store.cancelTask(id);
+  };
+  const marker = (row: TaskRow) => {
+    const task = store.tasks().find((t) => t.id === row.key);
+    return task && isParent(task) ? <SubtaskMarker task={task} testID={`subtask-marker-${task.id}`} /> : undefined;
+  };
+  const content = (row: TaskRow) => {
+    const task = store.tasks().find((t) => t.id === row.key);
+    return task && isParent(task) && pages() ? (
+      <View class="-ml-1 flex-col" testID={`subtask-list-${task.id}`}>
+        <SubtaskList store={store} task={task} onOpen={(id) => props.onOpenTask?.(id)} />
+      </View>
+    ) : undefined;
   };
   const shown = signal(PAGE);
-  const running = () => store.tasks().filter((t) => t.status === "running");
+  // Subtasks belong to their parent's row.
+  const running = () => store.topTasks().filter((t) => t.status === "running");
   const finished = () =>
     store
-      .tasks()
+      .topTasks()
       .filter((t) => t.status !== "running")
       .sort((a, b) => Date.parse(b.finishedAt ?? b.updatedAt) - Date.parse(a.finishedAt ?? a.updatedAt));
 
@@ -158,10 +185,12 @@ export function ActivityPage(props: { store: Store; onOpenTask?: (id: string) =>
           <TaskRows
             variant="list"
             class="max-w-none"
-            rows={running().map((t) => taskRow(t, store.details()[t.id], store.triggers()))}
+            rows={running().map((t) => taskRow(t, store.details()[t.id], store.triggers(), pages()))}
             onSelect={openTask}
             onToggleRow={(key, open) => open && void store.loadTask(key)}
-            onAction={(key) => void store.cancelTask(key)}
+            onAction={onTaskAction}
+            renderMarker={marker}
+            renderContent={content}
             noRetry
           />
         </Section>
@@ -210,9 +239,12 @@ export function ActivityPage(props: { store: Store; onOpenTask?: (id: string) =>
               class="max-w-none"
               rows={finished()
                 .slice(0, shown())
-                .map((t) => taskRow(t, store.details()[t.id], store.triggers()))}
+                .map((t) => taskRow(t, store.details()[t.id], store.triggers(), pages()))}
               onSelect={openTask}
               onToggleRow={(key, open) => open && void store.loadTask(key)}
+              onAction={onTaskAction}
+              renderMarker={marker}
+              renderContent={content}
               noRetry
             />
             {finished().length > shown() ? (

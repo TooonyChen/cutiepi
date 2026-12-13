@@ -5,8 +5,11 @@
 // model's list is the endpoint's (fetched the first time it opens), searchable, with 手动填写 for a
 // name it does not list; background tasks and follow-up checks also offer to follow the purpose
 // before them (跟前台对话一样, 跟后台任务一样), and a value they follow is shown muted with the
-// followed value, as `inherited` says. A purpose may use another endpoint (用另一个接口) and has
-// its context window and output limit under 高级. Below, 接口: the main endpoint and key (typed,
+// followed value, as `inherited` says. Each purpose has one 高级 disclosure: for background tasks
+// and checks it holds another endpoint (用另一个接口: own address, key, connection test, own web
+// search switch, 改回同一个接口) above the context window and output limit, and opens by itself
+// while `inherited` says the endpoint or key is the purpose's own; the conversation's holds the
+// two limits only. Below, 接口: the main endpoint and key (typed,
 // saved with 保存; the key is write-only), 获取模型, 测试连接, and the endpoint's own web search
 // with 测试搜索. The history search model keeps its row. A daemon without a field shows nothing
 // of what it lacks: no third row without `checker`, no effort without efforts, no switch without
@@ -479,7 +482,7 @@ function Limits(props: { which: ModelSlot; models: ModelsState; compact?: boolea
 
 /**
  * One purpose: its name and what runs on it, and two pickers, the model and the thinking effort,
- * which save at once. Under them, 手动填写 when chosen, and the toggles for another endpoint and 高级.
+ * which save at once. Under them, 手动填写 when chosen, and the one 高级 toggle.
  */
 function Purpose(props: { which: ModelSlot; models: ModelsState; settings: DaemonSettings; knowsEfforts: boolean; storesEfforts: boolean; compact?: boolean }) {
   const m = props.models;
@@ -487,8 +490,12 @@ function Purpose(props: { which: ModelSlot; models: ModelsState; settings: Daemo
   const name = purposeName(which);
   const manual = signal(false);
   const typedName = signal("");
-  const showEndpoint = signal(m.ownEndpoint(which));
-  const showLimits = signal(false);
+  // 高级 holds another endpoint too (background tasks and checks), so it opens by itself while
+  // the purpose has an endpoint or key of its own.
+  const showAdvanced = signal(m.ownEndpoint(which));
+  effect(() => {
+    if (m.ownEndpoint(which)) untracked(() => showAdvanced.set(true));
+  });
   const askFollow = signal(false);
   const model = () => m.inEffect(which);
   const follows = () => which !== "main" && m.slot(which) === null;
@@ -621,24 +628,13 @@ function Purpose(props: { which: ModelSlot; models: ModelsState; settings: Daemo
             {(text) => <FieldError testID={`model-${which}-list-error`} errors={[{ message: text() }]} />}
           </If>
           <View class={`flex-row flex-wrap gap-1 ${props.compact ? "self-start" : "justify-end"}`}>
-            <If when={which !== "main"}>
-              <Button
-                variant="quiet"
-                size="xs"
-                label={s.otherEndpoint}
-                expanded={showEndpoint()}
-                trailing={<Icon glyph="chevronDown" size={13} rotate={showEndpoint() ? 180 : 0} />}
-                onPress={() => showEndpoint.set(!showEndpoint())}
-                testID={`model-${which}-endpoint-toggle`}
-              />
-            </If>
             <Button
               variant="quiet"
               size="xs"
               label={s.advanced}
-              expanded={showLimits()}
-              trailing={<Icon glyph="chevronDown" size={13} rotate={showLimits() ? 180 : 0} />}
-              onPress={() => showLimits.set(!showLimits())}
+              expanded={showAdvanced()}
+              trailing={<Icon glyph="chevronDown" size={13} rotate={showAdvanced() ? 180 : 0} />}
+              onPress={() => showAdvanced.set(!showAdvanced())}
               testID={`model-${which}-advanced-toggle`}
             />
           </View>
@@ -670,13 +666,13 @@ function Purpose(props: { which: ModelSlot; models: ModelsState; settings: Daemo
           </View>
         </Row>
       </If>
-      <If when={showEndpoint() && which !== "main"}>
-        <View class="border-l border-line pl-4">
-          <OwnEndpoint which={which} models={m} settings={props.settings} compact={props.compact} />
-        </View>
-      </If>
-      <If when={showLimits()}>
-        <View class="border-l border-line pl-4">
+      <If when={showAdvanced()}>
+        <View class="border-l border-line pl-4" testID={`model-${which}-advanced`}>
+          <If when={which !== "main"}>
+            <Group title={s.otherEndpoint} />
+            <OwnEndpoint which={which} models={m} settings={props.settings} compact={props.compact} />
+            <Group title={s.limitsGroup} />
+          </If>
           <Limits which={which} models={m} compact={props.compact} />
         </View>
       </If>

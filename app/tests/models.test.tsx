@@ -1,7 +1,7 @@
 // 设置 > 模型 around three purposes (前台对话, 后台任务, 跟进检查) on the in-memory daemon: each
 // purpose's model and thinking effort, chosen in a picker and saved at once; following the purpose
 // before it, shown muted, and back to following (asking first when it holds settings of its own);
-// a name typed by hand; another endpoint for one purpose; 高级's limits; the endpoint area (address,
+// a name typed by hand; one 高级 per purpose (another endpoint for one purpose above its limits); the endpoint area (address,
 // write-only key, 获取模型, 测试连接); daemons from before the checker, `inherited`, efforts and
 // model lists; English; a phone.
 
@@ -216,12 +216,24 @@ test("endpoint: the saved address, the key never; 获取模型 and 测试连接 
   expect(app.texts().join("\n")).not.toContain("must be an http");
 });
 
-test("another endpoint: one purpose's own address and key, shown open when it has them, and back to the same one", async () => {
+test("another endpoint: inside 高级, one 高级 per purpose, shown open when the endpoint is its own, and back to the same one", async () => {
   const app = await open("./fixtures/AppModels.fixture.tsx", wide);
-  await app.waitFor("id:model-background-endpoint-toggle");
+  await app.waitFor("id:model-background-advanced-toggle");
+  // One disclosure per purpose: no separate 用另一个接口 toggle.
+  expect(app.shows("id:model-background-endpoint-toggle")).toBe(false);
+  expect(app.count("text:高级")).toBe(3);
   expect(app.shows("id:model-background-baseUrl")).toBe(false);
-  await app.press("id:model-background-endpoint-toggle");
+  await app.press("id:model-background-advanced-toggle");
   await app.waitFor("id:model-background-baseUrl");
+  // The endpoint comes first, above the limits.
+  expect(app.texts()).toContain("用另一个接口");
+  const endpointY = app.layout("id:model-background-baseUrl")?.y ?? 0;
+  const limitsY = app.layout("id:model-background-contextWindow")?.y ?? 0;
+  expect(endpointY > 0 && limitsY > endpointY).toBe(true);
+  // The conversation's 高级 holds the two limits only.
+  await app.press("id:model-main-advanced-toggle");
+  await app.waitFor("id:model-main-contextWindow");
+  expect(app.shows("id:model-main-endpoint")).toBe(false);
   await app.type("id:model-background-baseUrl", "https://strong.example.test/v1");
   await app.type("id:model-background-apiKey", "made-up-key-0004");
   await app.press("id:model-background-endpoint-save");
@@ -235,9 +247,11 @@ test("another endpoint: one purpose's own address and key, shown open when it ha
   await app.waitFor("id:model-background-webSearch");
   await app.press("id:model-background-endpoint-reset");
   await app.waitUntil(() => calls(app).includes('{"models":{"background":{"baseUrl":null,"apiKey":null}}}'));
-  // Checks on another endpoint already: shown open, with its address.
+  // Checks on another endpoint already: 高级 shown open by itself, with its address.
   const own = await open("./fixtures/AppModelsOwnEndpoint.fixture.tsx", wide);
   await own.waitFor("id:model-checker-baseUrl");
+  expect(own.shows("id:model-checker-contextWindow")).toBe(true);
+  expect(own.shows("id:model-background-baseUrl")).toBe(false);
   await own.waitUntil(() => own.value("id:model-checker-baseUrl") === "https://cheap.example.test/v1");
   expect(own.value("id:model-checker-apiKey")).toBe("");
   expect(tree(own)).not.toContain("made-up-checker-key");
@@ -306,9 +320,12 @@ test("old daemons: without the checker two rows; without `inherited` a slot is i
 test("English: the purposes, the pickers and the endpoint", async () => {
   const app = await open("./fixtures/AppModels.fixture.tsx", { ...wide, storage: english });
   await app.waitFor("text:Conversation");
-  for (const text of ["Background tasks", "Follow-up checks", "Endpoint", "Test connection", "Fetch models", "Advanced", "Use a different endpoint", "example-large · Same as Conversation", "Default · Same as Conversation"]) {
+  for (const text of ["Background tasks", "Follow-up checks", "Endpoint", "Test connection", "Fetch models", "Advanced", "example-large · Same as Conversation", "Default · Same as Conversation"]) {
     expect(app.texts()).toContain(text);
   }
+  await app.press("id:model-background-advanced-toggle");
+  await app.waitFor("text:Use a different endpoint");
+  expect(app.texts()).toContain("Context and output limits");
   await openPicker(app, "model-checker-pick", "Type a name…");
   expect(app.texts()).toContain("Same as Background tasks");
 });

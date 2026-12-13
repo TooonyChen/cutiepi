@@ -51,7 +51,8 @@ export function statusText(store: Store): string {
   const waiting = store.waitingTasks().length;
   if (waiting > 0) return s.statusWaiting(waiting);
   // Then work going on in the background, then the assistant's own.
-  const running = store.tasks().filter((t) => t.status === "running" && !t.waiting).length;
+  // Subtasks are part of their parent's work: the parent counts once.
+  const running = store.topTasks().filter((t) => t.status === "running" && !t.waiting).length;
   if (running > 0) return s.statusRunningFor(running);
   if (control === "assistant") return s.statusAssistantBrowser;
   if (store.replying()) return s.statusReplying;
@@ -88,11 +89,12 @@ export function Main(props: {
     const url = address();
     if (url && followupFromUrl(url) !== (id ?? undefined)) UrlScheme.setUrl(urlForFollowup(url, id), { history });
   };
-  const openTask = (id: string) => {
+  /** Opens a task's page; `replace` takes the place of the page shown (a subtask's way back to its parent). */
+  const openTask = (id: string, replace = false) => {
     followup.set(null);
     task.set(id);
     drawer.set(false);
-    setAddress(id, "push");
+    setAddress(id, replace ? "replace" : "push");
   };
   const closeTask = () => {
     if (task() === null) return;
@@ -245,17 +247,17 @@ export function Main(props: {
       ]}
     >
       <Each of={task() ? [task() as string] : []} key={(id: string) => id}>
-        {(id) => <TaskPage store={store} id={id()} onBack={closeTask} onOpenSettings={(section) => openSettings(section)} />}
+        {(id) => <TaskPage store={store} id={id()} onBack={closeTask} onOpenTask={openTask} onOpenSettings={(section) => openSettings(section)} />}
       </Each>
       <Each of={task() === null && followup() ? [followup() as string] : []} key={(id: string) => id}>
         {(id) => <FollowupPage store={store} id={id()} onBack={closeFollowup} />}
       </Each>
       <If when={task() === null && followup() === null}>
         <If when={page() === "chat"}>
-          <ChatPage store={store} onOpenSettings={(section) => openSettings(section)} onOpenTask={openTask} />
+          <ChatPage store={store} onOpenSettings={(section) => openSettings(section)} onOpenTask={(id) => openTask(id)} />
         </If>
         <If when={page() === "activity"}>
-          <ActivityPage store={store} onOpenTask={openTask} onOpenFollowup={openFollowup} />
+          <ActivityPage store={store} onOpenTask={(id) => openTask(id)} onOpenFollowup={openFollowup} />
         </If>
         <If when={page() === "memory"}>
           <MemoryPage store={store} />

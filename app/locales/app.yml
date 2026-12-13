@@ -2026,6 +2026,10 @@ app.advanced:
   en: "Advanced"
   zh: "高级"
 
+app.limitsGroup:
+  en: "Context and output limits"
+  zh: "上下文和输出上限"
+
 app.followAgain:
   en: "Back to: %{same}"
   zh: "改回%{same}"
@@ -2045,3 +2049,119 @@ app.followConfirm:
 app.inheritedNote:
   en: "Now %{same}."
   zh: "现在%{same}。"
+
+app.subtasksOne:
+  en: "1 subtask"
+  zh: "1 个子任务"
+
+app.subtasksMany:
+  en: "%{n} subtasks"
+  zh: "%{n} 个子任务"
+
+app.subtasksHeading:
+  en: "Subtasks"
+  zh: "子任务"
+
+app.subtasksFold:
+  en: "Fold"
+  zh: "收起"
+
+app.subtasksUnfold:
+  en: "Show"
+  zh: "展开"
+
+app.subtaskStopFor:
+  en: "Stop the subtask: %{label}"
+  zh: "停止子任务：%{label}"
+
+app.subtaskStopTitle:
+  en: "Stop the subtask “%{label}”?"
+  zh: "停止子任务「%{label}」？"
+
+app.subtaskStopBody:
+  en: "It stops where it is now. Its parent task gets the result that it stopped, and carries on."
+  zh: "它会停在现在这一步。父任务会收到它停下的结果，然后接着做。"
+
+app.taskStopBodyWithSubtasks:
+  en: "It stops where it is now, and so do its %{n} running subtasks. What has already been done stays done."
+  zh: "它会停在现在这一步，还在做的 %{n} 个子任务也会一起停下。已经做了的不会撤回。"
+
+app.tokensWithSubtasks:
+  en: "%{n} tokens in all, with subtasks"
+  zh: "共 %{n} tokens（含子任务）"
+
+app.tokensOwn:
+  en: "%{n} tokens"
+  zh: "%{n} tokens"
+
+app.subtaskStarted:
+  en: "Started a subtask: %{label}"
+  zh: "开了子任务：%{label}"
+
+app.subtaskAsks:
+  en: "Subtask “%{label}” asks:"
+  zh: "子任务「%{label}」在问："
+
+app.subtaskDone:
+  en: "Subtask “%{label}” is done"
+  zh: "子任务「%{label}」做完了"
+
+app.subtaskFailed:
+  en: "Subtask “%{label}” failed"
+  zh: "子任务「%{label}」没做成"
+
+app.subtaskWasStopped:
+  en: "Subtask “%{label}” was stopped"
+  zh: "子任务「%{label}」停下了"
+
+app.subtaskStoppedLine:
+  en: "Stopped the subtask “%{label}” at your request: %{reason}"
+  zh: "按你的话停下了子任务「%{label}」：%{reason}"
+
+app.taskStatusStopped:
+  en: "Stopped"
+  zh: "停下了"
+
+app.waitingForSubtasksOne:
+  en: "Waiting for the subtask's result"
+  zh: "等子任务的结果"
+
+app.waitingForSubtasks:
+  en: "Waiting for %{n} subtasks' results"
+  zh: "等 %{n} 个子任务的结果"
+
+app.subtaskWaitingAnswer:
+  en: "Waiting for an answer"
+  zh: "在等回答"
+
+app.parentEndedTitle:
+  en: "Its parent task has finished"
+  zh: "父任务已经结束"
+
+app.parentEndedBody:
+  en: "This subtask cannot go on by itself any more. Write to the parent task instead: it can continue the subtask."
+  zh: "这个子任务不能再单独继续了。要接着做，请写给父任务，它可以让子任务继续。"
+
+app.openParent:
+  en: "Open the parent task"
+  zh: "打开父任务"
+
+app.openParentFor:
+  en: "Open the parent task: %{label}"
+  zh: "打开父任务：%{label}"
+
+app.openTaskAction:
+  en: "Open"
+  zh: "打开"
+
+app.taskResultStopped:
+  en: "Stopped by its parent task, at your request"
+  zh: "按你的话被父任务停下了"
+
+app.taskRefusedParentNotRunning:
+  en: "Its parent task has finished, so this subtask cannot go on by itself. Write to the parent task."
+  zh: "父任务已经结束，这个子任务不能单独继续。请写给父任务。"
+
+app.labelWithCount:
+  en: "%{label} · %{count}"
+  zh: "%{label} · %{count}"

@@ -8,8 +8,16 @@
 // while the task waits on a question, the question card (Beautiful UI's RecommendationCard)
 // sits above it and the composer takes the focus. What a message came to is a Toast.
 // Tool output is shown as plain text, never as markup.
+// A parent task (one that started subtasks) shows them in a strip under the header (Beautiful UI
+// Buttons as chips with their state icons; a stop control on hover or focus that asks first),
+// folded to one line on a phone, and its total tokens with them in a muted line; in its
+// conversation each subtask it started, each question and result of one, is a shadcn-nsh Item
+// that opens the subtask's page, and a subtask it stopped a quiet line. A subtask's page names
+// its parent in the header ("parent › subtask"; the parent's label and back open the parent);
+// when the daemon refuses a message because the parent has finished, the composer gives way to
+// a shadcn-nsh Alert that says to write to the parent, with a way to open it.
 
-import { Text, View, cleanup, effect, signal } from "nsh";
+import { Text, View, cleanup, effect, signal, windowSize } from "nsh";
 import { Button } from "../components/Button";
 import { AssistantMarkdown, AssistantMessage, AssistantText, Conversation, DateSeparator, NoticeRow, Turn, UserMessage } from "../components/Conversation";
 import { Icon } from "../components/Icon";
@@ -26,7 +34,10 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
 } from "../components/ui/alert-dialog";
+import { Alert, ALERT_ICON, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "../components/ui/item";
+import { Pressable } from "../components/ui/pressable";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "../components/ui/code-block";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { toast } from "../components/ui/toast";
@@ -34,10 +45,24 @@ import { dayLabel, duration, shortTime } from "../data/format";
 import { taskLabel } from "../data/names";
 import type { Store } from "../data/store";
 import type { PendingTaskMessage, TaskSendResult } from "../data/taskConversation";
-import { type TaskBlock, type TaskItem, arrangeTask, currentStep, inputKind, openQuestion, taskWorking, toolKind, toolName } from "../data/taskThread";
-import type { StepEntry, TaskView } from "../data/types";
+import {
+  type TaskBlock,
+  type TaskItem,
+  arrangeTask,
+  currentStep,
+  firstLine,
+  inputKind,
+  openQuestion,
+  subtaskBriefs,
+  taskWorking,
+  toolKind,
+  toolName,
+} from "../data/taskThread";
+import type { StepEntry, SubtaskView, TaskView } from "../data/types";
 import { s } from "../strings";
+import { type Look, LookIcon } from "./followups";
 import type { SettingsKey } from "./settings/Settings";
+import { SubtaskIcons, listedTask, runningSubtasks, subtaskLabel, subtaskLook } from "./subtasks";
 import { toastRoom } from "./toastRoom";
 import { composerVoice } from "./voice";
 
@@ -48,12 +73,13 @@ function newer(a: TaskView | null | undefined, b: TaskView | null | undefined): 
   return Date.parse(b.updatedAt) >= Date.parse(a.updatedAt) ? b : a;
 }
 
-/** The task's status as an icon (a turning loader while it works), with its words for screen readers. */
+/**
+ * The task's status as an icon (a turning loader while it works), with its words for screen
+ * readers; a subtask its parent stopped at the person's request shows a stopped icon.
+ */
 function statusOf(task: TaskView): { text: string; glyph: GlyphName; tone: string; spin: boolean } {
-  if (task.status === "done") return { text: s.taskStatusDone, glyph: "check", tone: "text-green", spin: false };
-  if (task.status === "failed") return { text: s.taskStatusFailed, glyph: "x", tone: "text-red", spin: false };
-  if (task.waiting) return { text: s.taskStatusWaiting, glyph: "clock", tone: "text-orange", spin: false };
-  return { text: s.taskStatusRunning, glyph: "loader", tone: "text-accent-ink", spin: true };
+  const look = subtaskLook(task);
+  return { text: look.label, glyph: look.glyph, tone: look.tone, spin: look.spin };
 }
 
 /** Steps as ToolChips rows: the tool, its status as the row's icon, the one-line summary as the chip, the output as plain lines. */
@@ -157,14 +183,14 @@ export function Steps(props: { item: Extract<TaskItem, { kind: "steps" }> }) {
 }
 
 function Result(props: { item: Extract<TaskItem, { kind: "result" }> }) {
+  const look = () => subtaskLook({ status: props.item.status, waiting: false, ...(props.item.stoppedByParent ? { stoppedByParent: true } : {}) });
+  const title = () => (props.item.status === "done" ? s.taskResultDone : props.item.stoppedByParent ? s.taskResultStopped : s.taskResultFailed);
   return (
     <Card class="max-w-[620px]" testID="task-result">
       <CardHeader>
         <View class="flex-row items-center gap-2">
-          <View class={props.item.status === "done" ? "text-green" : "text-red"}>
-            <Icon glyph={props.item.status === "done" ? "check" : "x"} size={16} />
-          </View>
-          <CardTitle>{props.item.status === "done" ? s.taskResultDone : s.taskResultFailed}</CardTitle>
+          <LookIcon look={look()} />
+          <CardTitle>{title()}</CardTitle>
         </View>
       </CardHeader>
       <If when={props.item.summary ?? props.item.failure}>
@@ -176,8 +202,107 @@ function Result(props: { item: Extract<TaskItem, { kind: "result" }> }) {
   );
 }
 
+/** What the subtask rows of a parent's conversation need: the labels, the states, the tokens, the way to a page. */
+interface SubtaskContext {
+  /** A subtask's brief by id. */
+  brief(id: string): string;
+  /** The subtask as its parent lists it, for its state. */
+  view(id: string): SubtaskView | undefined;
+  tokens(id: string): number | undefined;
+  open(id: string): void;
+}
+
+/**
+ * A subtask in the parent's conversation, as a row like a step's: its state icon, what happened
+ * ("开了子任务：label", a question with the waiting colour, a result with its first line), the
+ * tokens when known, and a chevron; pressed, it opens the subtask's page.
+ */
+function SubtaskRow(props: {
+  ctx: SubtaskContext;
+  taskId: string;
+  testID: string;
+  look: Look;
+  title: string;
+  description?: string;
+  tokens?: number;
+  waiting?: boolean;
+}) {
+  return (
+    <Pressable onPress={() => props.ctx.open(props.taskId)} accessibilityLabel={`${props.title} ${props.look.label}`} testID={props.testID} class="max-w-[620px]">
+      <Item variant="outline" size="sm" selectable={false} class={props.waiting ? "border-orange" : ""}>
+        <ItemMedia>
+          <LookIcon look={props.look} />
+        </ItemMedia>
+        <ItemContent>
+          <ItemTitle>{props.title}</ItemTitle>
+          <If when={props.description}>
+            <ItemDescription class="select-text">{props.description ?? ""}</ItemDescription>
+          </If>
+        </ItemContent>
+        <ItemActions>
+          <If when={props.tokens !== undefined}>
+            <Text class="text-[12px] tabular-nums text-ink-3">{s.tokensOwn(s.tokenCount(props.tokens ?? 0))}</Text>
+          </If>
+          <View class="text-ink-3">
+            <Icon glyph="chevronRight" size={15} />
+          </View>
+        </ItemActions>
+      </Item>
+    </Pressable>
+  );
+}
+
+function SubtaskItem(props: { item: Extract<TaskItem, { kind: "subtaskStarted" | "subtaskQuestion" | "subtaskResult" | "subtaskStopped" }>; ctx: SubtaskContext }) {
+  const id = props.item.taskId;
+  const label = () => subtaskLabel(props.ctx.brief(id) || (props.item.kind === "subtaskStarted" ? props.item.text : id), 40);
+  const state = (): Pick<SubtaskView, "status" | "waiting" | "stoppedByParent"> => props.ctx.view(id) ?? { status: "running", waiting: false };
+  switch (props.item.kind) {
+    case "subtaskStarted":
+      return (
+        <SubtaskRow
+          ctx={props.ctx}
+          taskId={id}
+          testID={`subtask-started-${id}`}
+          look={subtaskLook(state())}
+          title={s.subtaskStarted(label())}
+          {...(props.ctx.tokens(id) !== undefined ? { tokens: props.ctx.tokens(id) } : {})}
+        />
+      );
+    case "subtaskQuestion": {
+      const waiting = () => state().status === "running" && state().waiting;
+      return (
+        <SubtaskRow
+          ctx={props.ctx}
+          taskId={id}
+          testID={`subtask-question-${props.item.key}`}
+          look={waiting() ? subtaskLook({ status: "running", waiting: true }) : { glyph: "unknown", tone: "text-ink-3", label: s.questionLabel, spin: false }}
+          title={s.subtaskAsks(label())}
+          description={props.item.text}
+          waiting={waiting()}
+        />
+      );
+    }
+    case "subtaskResult": {
+      const stopped = () => props.item.kind === "subtaskResult" && props.item.status === "failed" && state().stoppedByParent === true;
+      const status = props.item.status;
+      return (
+        <SubtaskRow
+          ctx={props.ctx}
+          taskId={id}
+          testID={`subtask-result-${props.item.key}`}
+          look={subtaskLook({ status, waiting: false, ...(stopped() ? { stoppedByParent: true } : {}) })}
+          title={status === "done" ? s.subtaskDone(label()) : stopped() ? s.subtaskWasStopped(label()) : s.subtaskFailed(label())}
+          description={firstLine(props.item.text)}
+        />
+      );
+    }
+    case "subtaskStopped":
+      return <NoticeRow text={s.subtaskStoppedLine(label(), props.item.text)} narrow />;
+  }
+}
+
 /** One piece of the session's side; its kind never changes for its key. */
-function ItemView(props: { item: TaskItem }) {
+function ItemView(props: { item: TaskItem; ctx: SubtaskContext }) {
   const item = props.item;
   switch (item.kind) {
     case "brief":
@@ -200,10 +325,15 @@ function ItemView(props: { item: TaskItem }) {
       return <NoticeRow text={(props.item as typeof item).text} narrow />;
     case "peer":
       return <AssistantText lead>{s.labelled(s.taskPeer, (props.item as typeof item).text)}</AssistantText>;
+    case "subtaskStarted":
+    case "subtaskQuestion":
+    case "subtaskResult":
+    case "subtaskStopped":
+      return <SubtaskItem item={props.item as typeof item} ctx={props.ctx} />;
   }
 }
 
-function BlockView(props: { block: TaskBlock; now: number }) {
+function BlockView(props: { block: TaskBlock; now: number; ctx: SubtaskContext }) {
   const block = props.block;
   switch (block.kind) {
     case "day":
@@ -227,7 +357,7 @@ function BlockView(props: { block: TaskBlock; now: number }) {
       return (
         <AssistantMessage>
           <Each of={(props.block as typeof block).items} key={(i: TaskItem) => i.key}>
-            {(i) => <ItemView item={i()} />}
+            {(i) => <ItemView item={i()} ctx={props.ctx} />}
           </Each>
         </AssistantMessage>
       );
@@ -244,7 +374,95 @@ export function outcomeText(result: TaskSendResult): string {
   return result.tooOld ? s.taskRefusedTooOld : s.taskRefusedFor(result.code, result.reason);
 }
 
-export function TaskPage(props: { store: Store; id: string; onBack: () => void; onOpenSettings?: (section: SettingsKey) => void }) {
+/**
+ * A parent's subtasks under the header: its count and each one as a chip (its state icon and
+ * label; pressed, its page), with a stop control on hover or focus (always on a phone) that asks
+ * first. Folded, one line: the count and the state icons.
+ */
+function SubtaskStrip(props: { task: TaskView; compact: boolean; onOpen: (id: string) => void; onStop: (sub: SubtaskView) => void }) {
+  const subs = () => props.task.subtasks ?? [];
+  const open = signal(!props.compact);
+  return (
+    <View class="shrink-0 flex-row flex-wrap items-center gap-1.5 border-b border-line px-2.5 py-1.5 sm:px-4" testID="subtask-strip">
+      <If
+        when={open()}
+        else={
+          <View class="min-w-0 flex-1 flex-row">
+            <Button
+              variant="quiet"
+              size="xs"
+              label={s.subtasksFor(subs().length)}
+              leading={<Icon glyph="subtasks" size={14} />}
+              trailing={
+                <View class="flex-row items-center gap-2 text-ink-3">
+                  <SubtaskIcons subtasks={subs()} size={14} />
+                  <Icon glyph="chevronDown" size={13} />
+                </View>
+              }
+              expanded={false}
+              onPress={() => open.set(true)}
+              testID="subtask-strip-toggle"
+            />
+          </View>
+        }
+      >
+        <View class="flex-row items-center gap-1.5 px-1 text-ink-3">
+          <Icon glyph="subtasks" size={14} />
+          <Text class="text-[12px] text-ink-2">{s.subtasksFor(subs().length)}</Text>
+        </View>
+        <Each of={subs()} key={(sub: SubtaskView) => sub.id}>
+          {(sub) => {
+            const look = () => subtaskLook(sub());
+            const label = () => subtaskLabel(sub().brief, 24);
+            return (
+              <View class="group flex-row items-center rounded-full border border-line" testID={`subtask-chip-${sub().id}`}>
+                <Button
+                  variant="quiet"
+                  size="xs"
+                  label={label()}
+                  leading={<LookIcon look={look()} size={13} />}
+                  accessibilityLabel={s.labelWithState(label(), look().label)}
+                  onPress={() => props.onOpen(sub().id)}
+                  testID={`subtask-open-${sub().id}`}
+                />
+                <If when={sub().status === "running"}>
+                  <Button
+                    variant="quiet"
+                    size="xs"
+                    class={`-ml-1 size-6 px-0 text-ink-3 ${props.compact ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
+                    leading={<Icon glyph="x" size={12} />}
+                    accessibilityLabel={s.subtaskStopFor(label())}
+                    onPress={() => props.onStop(sub())}
+                    testID={`subtask-stop-${sub().id}`}
+                  />
+                </If>
+              </View>
+            );
+          }}
+        </Each>
+        <View class="min-w-0 flex-1" />
+        <Button
+          variant="quiet"
+          size="xs"
+          label={s.subtasksFold}
+          trailing={<Icon glyph="chevronUp" size={13} />}
+          expanded
+          onPress={() => open.set(false)}
+          testID="subtask-strip-toggle"
+        />
+      </If>
+    </View>
+  );
+}
+
+export function TaskPage(props: {
+  store: Store;
+  id: string;
+  onBack: () => void;
+  /** Opens another task's page (a subtask, or a subtask's parent); `replace` puts it in this page's place in the history. */
+  onOpenTask?: (id: string, replace?: boolean) => void;
+  onOpenSettings?: (section: SettingsKey) => void;
+}) {
   const store = props.store;
   const conversation = store.openTask(props.id);
   cleanup(() => conversation.close());
@@ -254,6 +472,11 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void; 
   const draft = signal("");
   const focusKey = signal(0);
   const askStop = signal(false);
+  /** The subtask the question before stopping one is about. */
+  const stoppingSub = signal<SubtaskView | null>(null);
+  /** The daemon refused a message because this subtask's parent has finished (`parent_not_running`). */
+  const parentEnded = signal(false);
+  const compact = () => windowSize().width < 720;
   // The microphone, as in the conversation: the text goes into the field, nothing is sent.
   const voice = composerVoice({
     store,
@@ -271,12 +494,49 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void; 
     return current ? taskLabel(current, store.triggers()) : props.id;
   };
   const running = () => task()?.status === "running";
+  /** The parent of a subtask, as the list or its detail shows it; asked for once when neither has it. */
+  const parentId = () => task()?.parent;
+  const parentTask = (): TaskView | undefined => {
+    const id = parentId();
+    if (!id) return undefined;
+    return store.tasks().find((t) => t.id === id) ?? store.details()[id];
+  };
+  let parentAsked = false;
+  effect(() => {
+    const id = parentId();
+    if (id && !parentTask() && !parentAsked) {
+      parentAsked = true;
+      void store.loadTask(id);
+    }
+  });
+  const parentLabel = () => {
+    const parent = parentTask();
+    return parent ? taskLabel(parent, store.triggers()) : (parentId() ?? "");
+  };
+  // A parent that runs again (reopened) can take this subtask's messages again.
+  effect(() => {
+    if (parentTask()?.status === "running") parentEnded.set(false);
+  });
+  const openParent = () => {
+    const id = parentId();
+    if (id) props.onOpenTask?.(id, true);
+  };
+  const back = () => (parentId() && props.onOpenTask ? openParent() : props.onBack());
+  const subtasks = () => task()?.subtasks ?? [];
+  const subtaskContext: SubtaskContext = {
+    brief: (id) => subtaskBriefs(conversation.entries(), task())[id] ?? "",
+    view: (id) => subtasks().find((sub) => sub.id === id),
+    tokens: (id) => listedTask(store, id)?.tokens,
+    open: (id) => props.onOpenTask?.(id),
+  };
   const blocks = () => arrangeTask(conversation.entries());
   const question = () => {
     const q = openQuestion(conversation.entries(), task());
     return q && q.n !== answered() ? q : undefined;
   };
   const working = () => taskWorking(task()) && conversation.streaming() === null;
+  /** A parent that is not running a tool and has subtasks at work is waiting for them. */
+  const waitingFor = () => runningSubtasks(task()).length;
   /** The tool the task is running now, if any; without one it is thinking. */
   const runningTool = () => {
     const step = currentStep(conversation.entries());
@@ -314,6 +574,7 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void; 
       return;
     }
     if (!draft()) draft.set(text);
+    if (!result.ok && result.code === "parent_not_running") parentEnded.set(true);
     toast.error(outcomeText(result), { id: "task-message", testID: "task-refusal" });
   };
 
@@ -353,9 +614,23 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void; 
           size="xs"
           label={s.taskBack}
           leading={<Icon glyph="chevronLeft" size={15} />}
-          onPress={props.onBack}
+          onPress={back}
           testID="task-back"
         />
+        <If when={parentId()}>
+          <View class="min-w-0 shrink flex-row items-center gap-1 text-ink-3" testID="task-parent">
+            <Button
+              variant="quiet"
+              size="xs"
+              class="min-w-0 shrink text-ink-2"
+              label={parentLabel()}
+              accessibilityLabel={s.openParentFor(parentLabel())}
+              onPress={openParent}
+              testID="task-parent-open"
+            />
+            <Icon glyph="chevronRight" size={13} />
+          </View>
+        </If>
         <Text class="min-w-0 shrink truncate text-[13.5px] font-semibold text-ink" testID="task-title">
           {label()}
         </Text>
@@ -381,11 +656,28 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void; 
             <Text class="text-[12px] tabular-nums text-ink-3">{String(task()?.reopened ?? 0)}</Text>
           </View>
         </If>
+        <If when={!compact() && task() && (task()?.subtasks?.length || task()?.parent)}>
+          <Text class="shrink-0 text-[12px] tabular-nums text-ink-3" testID="task-tokens">
+            {task()?.tokensWithSubtasks !== undefined
+              ? s.tokensWithSubtasks(s.tokenCount(task()?.tokensWithSubtasks ?? 0))
+              : s.tokensOwn(s.tokenCount(task()?.tokens ?? 0))}
+          </Text>
+        </If>
         <View class="min-w-0 flex-1" />
         <If when={running()}>
           <Button variant="secondary" size="xs" label={s.stop} leading={<Icon glyph="stop" size={12} />} onPress={() => askStop.set(true)} testID="task-stop" />
         </If>
       </View>
+      <If when={task()?.subtasks?.length ? task() : null}>
+        {(parent) => (
+          <SubtaskStrip
+            task={parent()}
+            compact={compact()}
+            onOpen={(id) => props.onOpenTask?.(id)}
+            onStop={(sub) => stoppingSub.set(sub)}
+          />
+        )}
+      </If>
       <If when={conversation.state() === "ready"}>
         <Conversation
           onReachTop={() => void conversation.loadOlder()}
@@ -404,6 +696,21 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void; 
                   </View>
                 )}
               </If>
+              <If when={parentEnded() && parentId()}>
+                <Alert testID="task-parent-ended">
+                  <View class="text-ink-3">
+                    <Icon glyph="subtasks" size={ALERT_ICON} />
+                  </View>
+                  <AlertTitle>{s.parentEndedTitle}</AlertTitle>
+                  <AlertDescription>
+                    <Text>{s.parentEndedBody}</Text>
+                    <View class="flex-row pt-1.5">
+                      <Button variant="primary" size="sm" label={s.openParent} onPress={openParent} testID="task-parent-ended-open" />
+                    </View>
+                  </AlertDescription>
+                </Alert>
+              </If>
+              <If when={!(parentEnded() && parentId())}>
               {voice.status()}
               <PromptBar
                 tall
@@ -417,6 +724,7 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void; 
                 onChange={(text) => draft.set(text)}
                 onSend={(text) => void send(text)}
               />
+              </If>
             </View>
           }
         >
@@ -428,7 +736,7 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void; 
             </View>
           </Turn>
           <Each of={blocks()} key={(b: TaskBlock) => b.key}>
-            {(block) => <BlockView block={block()} now={now()} />}
+            {(block) => <BlockView block={block()} now={now()} ctx={subtaskContext} />}
           </Each>
           <Each of={conversation.pending()} key={(p: PendingTaskMessage) => p.key}>
             {(p) => <UserMessage text={p().text} pending />}
@@ -444,9 +752,18 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void; 
                 <If
                   when={runningTool()}
                   else={
-                    <View role="progressbar" accessibilityLabel={s.taskNowThinking} class="self-start" testID="task-thinking">
-                      <LoaderGrid />
-                    </View>
+                    <If
+                      when={waitingFor() > 0}
+                      else={
+                        <View role="progressbar" accessibilityLabel={s.taskNowThinking} class="self-start" testID="task-thinking">
+                          <LoaderGrid />
+                        </View>
+                      }
+                    >
+                      <View testID="task-waiting-subtasks">
+                        <LoadingState label={s.waitingForSubtasksFor(waitingFor())} elapsed={elapsed()} />
+                      </View>
+                    </If>
                   }
                 >
                   {(tool) => <LoadingState label={tool()} elapsed={elapsed()} />}
@@ -496,7 +813,27 @@ export function TaskPage(props: { store: Store; id: string; onBack: () => void; 
       >
         <AlertDialogContent>
           <AlertDialogTitle>{s.taskStopTitle}</AlertDialogTitle>
-          <AlertDialogDescription>{s.taskStopBody}</AlertDialogDescription>
+          <AlertDialogDescription>
+            {runningSubtasks(task()).length > 0 ? s.taskStopBodyWithSubtasks(runningSubtasks(task()).length) : s.taskStopBody}
+          </AlertDialogDescription>
+          <AlertDialogCancel>{s.cancel}</AlertDialogCancel>
+          <AlertDialogAction id="stop" role="destructive">
+            {s.stop}
+          </AlertDialogAction>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog
+        open={stoppingSub() !== null}
+        onOpenChange={(open, details) => !open && details.reason !== "select" && stoppingSub.set(null)}
+        onAction={({ action }) => {
+          const sub = stoppingSub();
+          stoppingSub.set(null);
+          if (action === "stop" && sub) void store.cancelTask(sub.id);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogTitle>{s.subtaskStopTitle(subtaskLabel(stoppingSub()?.brief ?? "", 40))}</AlertDialogTitle>
+          <AlertDialogDescription>{s.subtaskStopBody}</AlertDialogDescription>
           <AlertDialogCancel>{s.cancel}</AlertDialogCancel>
           <AlertDialogAction id="stop" role="destructive">
             {s.stop}

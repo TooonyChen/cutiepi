@@ -4,7 +4,10 @@
 // change is recorded with its body, every secret in it replaced by "<typed>".
 // Tasks have their own conversations (GET and POST /tasks/:id/messages, follow_task
 // and the task events), as docs/api.md describes them. Follow-ups have their routes
-// (list, one, check now, end, delete) and the followups_changed event.
+// (list, one, check now, end, delete) and the followups_changed event. A parent task may have
+// subtasks (`addParentTask`): views carry `parent`, `subtasks` and `tokensWithSubtasks`, a
+// parent's conversation the subtask entries, and a finished subtask whose parent has ended
+// refuses messages with `parent_not_running`.
 
 import type { HttpFetch } from "../../data/api";
 import { type Recorder, RecorderError } from "../../data/recorder";
@@ -445,9 +448,16 @@ export function createFakeDaemon() {
   let nextId = history.length + 1;
 
   const push = (event: unknown) => socket?.onMessage(JSON.stringify(event));
+  /** A task as the list and the events show it: a parent lists its subtasks and their tokens with its own. */
   const view = (t: TaskDetail) => {
     const { summary: _s, questions: _q, ...rest } = t;
-    return rest;
+    const subs = tasks.filter((x) => x.parent === t.id);
+    if (subs.length === 0) return rest;
+    return {
+      ...rest,
+      subtasks: subs.map((x) => ({ id: x.id, status: x.status, brief: x.brief, waiting: x.waiting, ...(x.stoppedByParent ? { stoppedByParent: true } : {}) })),
+      tokensWithSubtasks: t.tokens + subs.reduce((sum, x) => sum + x.tokens, 0),
+    };
   };
   /** Adds or replaces an entry by its n, and tells the followers. */
   const putEntry = (taskId: string, entry: TaskEntry) => {
@@ -462,6 +472,9 @@ export function createFakeDaemon() {
   const touch = (t: TaskDetail) => {
     t.updatedAt = new Date().toISOString();
     push({ type: "task", task: view(t) });
+    // When a subtask changes, its parent's view follows at once (docs/api.md).
+    const parent = t.parent ? tasks.find((x) => x.id === t.parent) : undefined;
+    if (parent) push({ type: "task", task: view(parent) });
   };
   const TALK_REASONS: Record<string, string> = {
     unknown_task: "There is no such task.",
@@ -482,6 +495,10 @@ export function createFakeDaemon() {
       return [404, { error: "there is no such task", delivered: false, code: "unknown_task", reason: TALK_REASONS.unknown_task }];
     }
     if (state.refuseTask) return [409, { delivered: false, code: state.refuseTask, reason: TALK_REASONS[state.refuseTask] ?? `The daemon refused it (${state.refuseTask}).` }];
+    const parent = t.parent ? tasks.find((x) => x.id === t.parent) : undefined;
+    if (t.status !== "running" && parent && parent.status !== "running") {
+      return [409, { delivered: false, code: "parent_not_running", reason: "The task's parent task has finished, so it cannot be reopened on its own. Write to the parent task instead." }];
+    }
     const at = new Date().toISOString();
     if (t.status === "running" && t.waiting) {
       const q = t.questions.find((x) => x.answer === undefined);
@@ -819,11 +836,20 @@ export function createFakeDaemon() {
       const t = tasks.find((x) => x.id === task[1]);
       if (!t) return json(404, { error: "no such task" });
       if (task[2]) {
+        const at = new Date().toISOString();
         t.status = "failed";
         t.waiting = false;
         t.failure = "cancelled by the user";
-        t.finishedAt = new Date().toISOString();
-        setTimeout(() => push({ type: "task", task: view(t) }), 0);
+        t.finishedAt = at;
+        // No subtask outlives its parent.
+        const stopped = tasks.filter((x) => x.parent === t.id && x.status === "running");
+        for (const sub of stopped) Object.assign(sub, { status: "failed", waiting: false, failure: `stopped with its parent task ${t.id}, which failed: cancelled by the user`, finishedAt: at });
+        // A subtask cancelled alone: its parent gets the failed result like any other.
+        if (t.parent) putEntry(t.parent, { n: nextN(t.parent), at, kind: "subtask_result", taskId: t.id, status: "failed", text: "The task failed: cancelled by the user." });
+        setTimeout(() => {
+          for (const sub of stopped) push({ type: "task", task: view(sub) });
+          touch(t);
+        }, 0);
         return json(200, { cancelled: true });
       }
       return json(200, { task: t });
@@ -1131,6 +1157,95 @@ export function createFakeDaemon() {
         list.push(step(list.length + 1, at(i), "bash", `curl -s https://example.com/hotel/${i}`, `hotel ${i}: 7${String(i).padStart(2, "0")} 元`, i === 70 ? "running" : "ok"));
       }
       taskEntries.t4 = list;
+    },
+    /**
+     * A parent task that split its work into three subtasks, as in the approved mockups: two at
+     * work and one waiting on a question to its parent; the parent waits for them.
+     */
+    addParentTask() {
+      const start = Date.now() - 4 * 60_000;
+      const at = (s: number) => new Date(start + s * 1000).toISOString();
+      const parentBrief = "整理 2025 年的发票和合同：把工作目录里 2025 年的发票加总，并找出 1 月要续约的合同。";
+      const subs = [
+        { id: "t6", brief: "发票：1 到 6 月：把 invoices/2025 里 1 到 6 月的发票加总，按月列出小计。", tokens: 12400 },
+        { id: "t7", brief: "发票：7 到 12 月：把 invoices/2025 里 7 到 12 月的发票加总，按月列出小计，把读不出来的文件单独列出。", tokens: 9800 },
+        { id: "t8", brief: "合同续约：列出 contracts/ 里 1 月续约的合同。", tokens: 6100 },
+      ];
+      tasks.push({ id: "t5", status: "running", brief: parentBrief, tokens: 3120, createdAt: at(0), updatedAt: at(100), waiting: false, questions: [] });
+      for (const sub of subs) {
+        tasks.push({
+          id: sub.id,
+          parent: "t5",
+          status: "running",
+          brief: sub.brief,
+          tokens: sub.tokens,
+          createdAt: at(40),
+          updatedAt: at(90),
+          waiting: sub.id === "t8",
+          questions: sub.id === "t8" ? [{ id: "q8", text: "自动续约的合同算不算“1 月要续约”？", askedAt: at(90) }] : [],
+        });
+      }
+      taskEntries.t5 = [
+        { n: 1, at: at(0), kind: "brief", text: parentBrief },
+        step(2, at(10), "bash", "ls invoices/2025 | wc -l", "240"),
+        step(3, at(20), "bash", "ls contracts | wc -l", "18"),
+        { n: 4, at: at(30), kind: "assistant", text: "发票有 240 张，合同有 18 份，两部分互不相干。我把它拆成三块同时做。" },
+        { n: 5, at: at(40), kind: "subtask_started", taskId: "t6", text: subs[0]?.brief ?? "" },
+        { n: 6, at: at(41), kind: "subtask_started", taskId: "t7", text: subs[1]?.brief ?? "" },
+        { n: 7, at: at(42), kind: "subtask_started", taskId: "t8", text: subs[2]?.brief ?? "" },
+        { n: 8, at: at(90), kind: "subtask_question", taskId: "t8", questionId: "q8", text: "自动续约的合同算不算“1 月要续约”？ <b>不是标签</b>" },
+      ];
+      taskEntries.t6 = [
+        { n: 1, at: at(40), kind: "brief", text: subs[0]?.brief ?? "" },
+        step(2, at(50), "bash", "ls invoices/2025/0[1-6]*", "120 files"),
+        step(3, at(60), "bash", "python3 sum.py --months 1-6", "", "running"),
+      ];
+      taskEntries.t7 = [
+        { n: 1, at: at(41), kind: "brief", text: subs[1]?.brief ?? "" },
+        step(2, at(51), "bash", "ls invoices/2025/0[7-9]* invoices/2025/1*", "120 files"),
+        step(3, at(55), "bash", "python3 sum.py --months 7-12", "", "running"),
+        { n: 4, at: at(70), kind: "person", text: "只算含税金额，别算运费" },
+        { n: 5, at: at(75), kind: "assistant", text: "收到。含税金额单独加总，运费不计入。" },
+      ];
+      taskEntries.t8 = [
+        { n: 1, at: at(42), kind: "brief", text: subs[2]?.brief ?? "" },
+        step(2, at(60), "grep", "1 月 contracts/", "7 matches"),
+        { n: 3, at: at(90), kind: "question", questionId: "q8", text: "自动续约的合同算不算“1 月要续约”？" },
+      ];
+    },
+    /** A subtask reports to its parent: the parent's conversation shows the result, its first line in the row. */
+    finishSubtask(id: string, summary: string) {
+      const t = tasks.find((x) => x.id === id);
+      if (!t?.parent) return;
+      const at = new Date().toISOString();
+      Object.assign(t, { status: "done", waiting: false, finishedAt: at, summary });
+      putEntry(id, { n: nextN(id), at, kind: "result", status: "done", summary });
+      putEntry(t.parent, { n: nextN(t.parent), at, kind: "subtask_result", taskId: id, status: "done", text: summary });
+      touch(t);
+    },
+    /** The parent stops a subtask at the person's request (stop_subtask). */
+    stopSubtask(id: string, reason: string) {
+      const t = tasks.find((x) => x.id === id);
+      if (!t?.parent) return;
+      const at = new Date().toISOString();
+      const failure = `killed: stopped by its parent task ${t.parent} at the person's request: ${reason}`;
+      Object.assign(t, { status: "failed", waiting: false, finishedAt: at, failure, stoppedByParent: true });
+      putEntry(id, { n: nextN(id), at, kind: "result", status: "failed", failure, stoppedByParent: true });
+      putEntry(t.parent, { n: nextN(t.parent), at, kind: "subtask_stopped", taskId: id, text: reason });
+      putEntry(t.parent, { n: nextN(t.parent), at, kind: "subtask_result", taskId: id, status: "failed", text: `The task failed: ${failure}.` });
+      touch(t);
+    },
+    /** The parent reports and finishes; its subtasks have finished (or are stopped with it). */
+    finishParent(id: string) {
+      const t = tasks.find((x) => x.id === id);
+      if (!t) return;
+      const at = new Date().toISOString();
+      for (const sub of tasks.filter((x) => x.parent === id && x.status === "running")) {
+        Object.assign(sub, { status: "failed", waiting: false, finishedAt: at, failure: `stopped with its parent task ${id}, which failed: done` });
+      }
+      Object.assign(t, { status: "done", waiting: false, finishedAt: at, summary: "都整理好了。" });
+      putEntry(id, { n: nextN(id), at, kind: "result", status: "done", summary: "都整理好了。" });
+      touch(t);
     },
     setBrowser(control: BrowserState["control"], task?: string) {
       browser.control = control;

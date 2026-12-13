@@ -69,9 +69,10 @@ function taskIcon(task: TaskView): { glyph: GlyphName; tone: string; text: strin
   return { glyph: "loader", tone: "text-ink-2", text: s.taskStatusRunning, spin: true };
 }
 
-/** The line says which task; its icon says how it stands. */
+/** The line says which task (and how many subtasks a parent started); its icon says how it stands. */
 function taskTitle(task: TaskView, triggers: readonly TriggerView[]): string {
-  return taskLabel(task, triggers);
+  const n = task.subtasks?.length ?? 0;
+  return n > 0 ? s.labelWithCount(taskLabel(task, triggers), s.subtasksFor(n)) : taskLabel(task, triggers);
 }
 
 function traceRows(task: TaskView, detail: TaskDetail | undefined): TraceRow[] {

@@ -14,9 +14,17 @@ export type TaskItem =
   | { kind: "steps"; key: string; steps: StepEntry[] }
   | { kind: "question"; key: string; text: string }
   | { kind: "answer"; key: string; text: string; by: "requester" | "nobody" }
-  | { kind: "result"; key: string; status: "done" | "failed"; summary?: string; failure?: string }
+  | { kind: "result"; key: string; status: "done" | "failed"; summary?: string; failure?: string; stoppedByParent?: boolean }
   | { kind: "notice"; key: string; text: string }
-  | { kind: "peer"; key: string; text: string };
+  | { kind: "peer"; key: string; text: string }
+  /** The task started a subtask: a row that opens the subtask's page. */
+  | { kind: "subtaskStarted"; key: string; taskId: string; text: string }
+  /** A subtask's question to this task. */
+  | { kind: "subtaskQuestion"; key: string; taskId: string; text: string }
+  /** A subtask's result reached this task. */
+  | { kind: "subtaskResult"; key: string; taskId: string; status: "done" | "failed"; text: string }
+  /** The task stopped a subtask at the person's request, with its reason. */
+  | { kind: "subtaskStopped"; key: string; taskId: string; text: string };
 
 export type TaskBlock =
   | { kind: "day"; key: string; at: string }
@@ -25,6 +33,17 @@ export type TaskBlock =
   /** The task was reopened by the person's message. */
   | { kind: "reopened"; key: string; at: string }
   | { kind: "group"; key: string; items: TaskItem[] };
+
+/** The briefs of a parent's subtasks by id: from its `subtasks`, else from the entries that started them. */
+export function subtaskBriefs(entries: readonly TaskEntry[], task: TaskView | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const entry of entries) if (entry.kind === "subtask_started") out[entry.taskId] = entry.text;
+  for (const sub of task?.subtasks ?? []) out[sub.id] = sub.brief;
+  return out;
+}
+
+/** The first line of a text, for a subtask's result shown in one row. */
+export const firstLine = (text: string): string => text.split("\n").map((line) => line.trim()).find((line) => line !== "") ?? "";
 
 /** The task's session is at work: not finished, not waiting for an answer. */
 export const taskWorking = (task: TaskView | null | undefined): boolean => !!task && task.status === "running" && !task.waiting;
@@ -102,7 +121,20 @@ export function arrangeTask(entries: readonly TaskEntry[]): TaskBlock[] {
           status: entry.status,
           ...(entry.summary !== undefined ? { summary: entry.summary } : {}),
           ...(entry.failure !== undefined ? { failure: entry.failure } : {}),
+          ...(entry.stoppedByParent ? { stoppedByParent: true } : {}),
         });
+        break;
+      case "subtask_started":
+        item({ kind: "subtaskStarted", key: `ss${entry.n}`, taskId: entry.taskId, text: entry.text });
+        break;
+      case "subtask_question":
+        item({ kind: "subtaskQuestion", key: `sq${entry.n}`, taskId: entry.taskId, text: entry.text });
+        break;
+      case "subtask_result":
+        item({ kind: "subtaskResult", key: `sr${entry.n}`, taskId: entry.taskId, status: entry.status, text: entry.text });
+        break;
+      case "subtask_stopped":
+        item({ kind: "subtaskStopped", key: `sx${entry.n}`, taskId: entry.taskId, text: entry.text });
         break;
       case "notice":
         item({ kind: "notice", key: `n${entry.n}`, text: entry.text });

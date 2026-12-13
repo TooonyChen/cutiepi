@@ -66,6 +66,18 @@ import {
   ThumbsUp,
   Trash2,
   UserPlus,
+  FileCode,
+  FolderOpen,
+  Hand,
+  KeyRound,
+  LogIn,
+  Plug,
+  ScrollText,
+  ShieldCheck,
+  Split,
+  TriangleAlert,
+  Unplug,
+  Wrench,
   X,
 } from "lucide";
 import type { IconNode } from "../lib/ui/icons";
@@ -143,6 +155,23 @@ export const glyphs = {
   trash: Trash2,
   // Settings > Models: a purpose's thinking effort (its model is `model`).
   effort: Gauge,
+  // A parent task's subtasks.
+  subtasks: Split,
+  // Settings > Connectors: a connector, one that is off, one that needs signing in, its tools,
+  // a tool marked read-only, one that waits for the person's words, signing in, a local
+  // program's warning.
+  connector: Plug,
+  connectorOff: Unplug,
+  signInNeeded: KeyRound,
+  tools: Wrench,
+  readOnly: ShieldCheck,
+  outward: Hand,
+  signIn: LogIn,
+  warning: TriangleAlert,
+  // Settings > Skills: a skill, its folder, a skill with scripts.
+  skill: ScrollText,
+  folder: FolderOpen,
+  script: FileCode,
 } satisfies Record<string, Glyph>;
 
 export type GlyphName = keyof typeof glyphs;

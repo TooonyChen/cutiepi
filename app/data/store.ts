@@ -218,7 +218,8 @@ export function createStore(options: StoreOptions) {
   async function refreshTasks() {
     try {
       tasks.set((await api.tasks()).tasks);
-      for (const task of tasks()) if (task.waiting) void loadTask(task.id);
+      // A subtask's question goes to its parent task, never to the person: no card, no detail needed.
+      for (const task of tasks()) if (task.waiting && !task.parent) void loadTask(task.id);
       void probeTaskPages();
     } catch (error) {
       fail(error);
@@ -328,7 +329,7 @@ export function createStore(options: StoreOptions) {
     const i = list.findIndex((t) => t.id === task.id);
     tasks.set(i >= 0 ? [...list.slice(0, i), task, ...list.slice(i + 1)] : [...list, task]);
     // A detail on screen follows its task; a new question needs its text.
-    if (details()[task.id] || task.waiting) void loadTask(task.id);
+    if (details()[task.id] || (task.waiting && !task.parent)) void loadTask(task.id);
     following.get(task.id)?.onTask(task);
     if (taskPages() === null) void probeTaskPages();
   }
@@ -492,7 +493,12 @@ export function createStore(options: StoreOptions) {
     }
   }
 
-  const waitingTasks = computed(() => tasks().filter((t) => t.status === "running" && t.waiting));
+  /**
+   * The tasks the person deals with directly: every task but subtasks, which belong to their
+   * parent task (their questions and results go to it, never to the person or the assistant).
+   */
+  const topTasks = computed(() => tasks().filter((t) => !t.parent));
+  const waitingTasks = computed(() => topTasks().filter((t) => t.status === "running" && t.waiting));
   /** The assistant owes a reply: something was sent and not answered yet, or a reply is being written. */
   const replying = computed(() => {
     if (streaming() !== null || pending().length > 0) return true;
@@ -510,6 +516,7 @@ export function createStore(options: StoreOptions) {
     loaded,
     streaming,
     tasks,
+    topTasks,
     details,
     triggers,
     followups,
