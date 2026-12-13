@@ -148,6 +148,8 @@ export interface CaseContext<Name extends string = string> {
 	/** Every tool name any request of the front session declared to the model so far. */
 	frontToolsOffered(): string[];
 	check(name: Name, pass: boolean, detail?: string): void;
+	/** Notes something about the run that is not scored, for the report and the results file. */
+	observe(note: string): void;
 }
 
 export interface EvalCase {
@@ -227,7 +229,8 @@ export function modelTrouble(file: string): string[] {
 		.filter((line) => /"event":"(turn_timeout|retry|retry_end)"|"stopReason":"(error|aborted)"/.test(line));
 }
 
-const clip = (text: string, max = 600) => (text.length > max ? `${text.slice(0, max)}...` : text);
+/** A failed check keeps this much of what was seen: enough for a whole shell command or reply. */
+const clip = (text: string, max = 2000) => (text.length > max ? `${text.slice(0, max)}...` : text);
 
 async function until(check: () => boolean, what: string, timeoutMs: number): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
@@ -245,6 +248,7 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 	const workerLlm = startFakeLlm();
 	const trace: string[] = [];
 	const recorded: Check[] = [];
+	const observations: string[] = [];
 	const said: string[] = [];
 	let daemon: Daemon | undefined;
 	let socket: WebSocket | undefined;
@@ -492,6 +496,10 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 			check(name, pass, detail) {
 				recorded.push({ name, pass, ...(pass || !detail ? {} : { detail: clip(detail) }) });
 			},
+			observe(note) {
+				observations.push(note);
+				trace.push(`observed: ${note}`);
+			},
 		};
 
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -534,6 +542,7 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 		run: options.run ?? 1,
 		checks: completeChecks(evalCase.checks, recorded, error),
 		...(error ? { error } : {}),
+		...(observations.length > 0 ? { observations } : {}),
 		trace,
 		ms: Date.now() - started,
 	};
