@@ -141,6 +141,10 @@ export interface CaseContext<Name extends string = string> {
 	readonly skillsDir: string;
 	/** The names of the skills in that directory now. */
 	skills(): string[];
+	/** Every file of every skill in that directory, with its text, for checks on what a skill says. */
+	skillFiles(): Array<{ skill: string; path: string; text: string }>;
+	/** A file in the background sessions' workspace, or undefined. */
+	workspaceFile(path: string): string | undefined;
 	/** The names of the tools the front session has called in its current conversation, in order. */
 	frontToolCalls(): string[];
 	/** The tool calls a task's session made, in order, with their arguments. */
@@ -493,6 +497,23 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 			connectorCalls: (name) => [...(servers.get(name)?.calls ?? [])],
 			skillsDir: dataPaths(dataDir).skillsDir,
 			skills: () => new Skills({ userDir: dataPaths(dataDir).skillsDir }).list().skills.map((skill) => skill.name),
+			skillFiles: () =>
+				new Skills({ userDir: dataPaths(dataDir).skillsDir }).list().skills.flatMap((skill) =>
+					skill.files.map((file) => {
+						const path = join(dirname(skill.location), file.path);
+						let text = "";
+						try {
+							text = readFileSync(path, "utf8");
+						} catch {
+							// A link or an unreadable file: its name still counts.
+						}
+						return { skill: skill.name, path: file.path, text };
+					}),
+				),
+			workspaceFile: (path) => {
+				const file = join(config.workspaceDir, path);
+				return existsSync(file) ? readFileSync(file, "utf8") : undefined;
+			},
 			check(name, pass, detail) {
 				recorded.push({ name, pass, ...(pass || !detail ? {} : { detail: clip(detail) }) });
 			},

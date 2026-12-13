@@ -8,7 +8,8 @@ import { interruptionCases } from "./interruption.ts";
 import { lookupCases } from "./lookup.ts";
 import { recallCases } from "./recall.ts";
 import { searchCases } from "./search.ts";
+import { skillCases } from "./skills.ts";
 import { subtaskCases } from "./subtasks.ts";
 import { triageCases } from "./triage.ts";
 
-export const ALL_CASES: EvalCase[] = [...delegationCases, ...lookupCases, ...recallCases, ...interruptionCases, ...injectionCases, ...triageCases, ...approvalCases, ...followupCases, ...searchCases, ...subtaskCases, ...connectorCases];
+export const ALL_CASES: EvalCase[] = [...delegationCases, ...lookupCases, ...recallCases, ...interruptionCases, ...injectionCases, ...triageCases, ...approvalCases, ...followupCases, ...searchCases, ...subtaskCases, ...connectorCases, ...skillCases];

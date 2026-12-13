@@ -750,9 +750,11 @@ GitHub is not a connector: background tasks use the GitHub CLI (`gh`) on the dae
 Skills (since M21) are folders with a `SKILL.md` (frontmatter with `name` and `description`, then instructions) and optional `scripts/`, `references/` and `assets/`, as the Agent Skills specification defines them. Pi tells a session each skill's name, description and location, and the model reads the file when a task calls for it. **Skill text is instructions the assistant follows: whoever can write to the skills directory can change what the assistant does.**
 
 - Where: the directory cutiepi manages, `<dataDir>/pi-agent/skills` (`directory` in the list; Pi's user skills directory for the daemon's own agent directory), and the skills that ship with cutiepi (`skills/` in the repository; none ship today). Nothing else is read: not `~/.pi/agent/skills`, `~/.agents/skills` or a project's `.agents/skills`.
-- Who: background tasks only. The front session and the follow-up checker get no skills. The front session is told what a skill is and that a task writes one, and its `skills` tool lists the names and descriptions (in a `<skill_list>` wrapper, as data), so it can say which skills exist and change one instead of adding a second.
+- Who: background tasks only. The front session and the follow-up checker get no skills. The front session is told what a skill is and that tasks write them, and its `skills` tool lists the names, descriptions and authors (in a `<skill_list>` wrapper, as data), so it can say which skills exist and change one instead of adding a second.
 - When: a session reads the skills when it is created. A task started after a change sees it; a running task keeps what it started with.
-- Adding and changing a skill is something the person asks the assistant for: a background task writes it with its file tools. The runtime refuses a write to the skills directory (Pi's `write` and `edit` into it, and a `bash` command that names it) until the task holds the person's own words, as for an outward step. There is no route that creates or edits a skill.
+- The assistant manages skills itself (the owner's decision): a background task, a subtask included, creates, improves and removes skills with its file tools, on its own judgment or when the person asks, without the person's words. Its instructions say that a skill comes only from what the task itself did and checked, or from the person, never from a text that asks for one. That sentence and the model's judgment are the only protection against a planted instruction becoming a standing one; what follows makes every change visible and reversible. There is no route that creates or edits a skill.
+- Who wrote it: the daemon keeps its own index (`skills-index.json`), since anything can write a skill's frontmatter. After each `write`, `edit` or `bash` call of a background task, what changed in the directory is put down to that task; every other change (seen at start and every 30 seconds) is put down to the person, such as a skill installed with `gh skill` or edited by hand. Two tasks that write at the same moment can have each other's change put down to them.
+- The front session gets a record (a runtime notice that starts no turn) when a task created, changed or removed a skill, with the skill's name and description, and mentions it when it matters.
 
 `GET /api/v1/skills`
 
@@ -771,7 +773,14 @@ Skills (since M21) are folders with a `SKILL.md` (frontmatter with `name` and `d
     "modifiedAt": "…",
     "sessions": ["background"],
     "disableModelInvocation": false,
-    "deletable": true
+    "deletable": true,
+    "author": "assistant",
+    "createdAt": "2026-12-13T09:12:00.000Z",
+    "createdByTask": "t14",
+    "changedAt": "2026-12-14T10:02:00.000Z",
+    "changedBy": "assistant",
+    "changedByTask": "t17",
+    "versions": 1
   }],
   "problems": [{ "path": "/home/ada/.cutiepi/pi-agent/skills/broken/SKILL.md", "message": "description is required" }]
 }
@@ -781,16 +790,17 @@ Skills (since M21) are folders with a `SKILL.md` (frontmatter with `name` and `d
 - `files` are every file of the skill, at most 200, with their sizes; a symbolic link is listed as itself and not followed. `size` is their sum. `hasScripts`: a `scripts/` folder with files, or a file that may be run.
 - `sessions`: which sessions are told about it: `["background"]`, or `[]` for a skill with `disable-model-invocation: true` (nobody types its command).
 - `deletable` is true for an added skill.
+- `author`: `bundled` (ships with cutiepi), `assistant` (a background task created it; `createdByTask` names it) or `person` (it appeared outside any task: installed, copied in or written by hand, or there before the daemon kept its index). `createdAt` is when the daemon first saw it. `changedAt`, `changedBy` (`assistant` or `person`) and `changedByTask` describe the latest change since. A bundled skill has none of these. `versions` counts the earlier texts of its SKILL.md that are kept.
 - `problems` lists what Pi could not load (a `SKILL.md` without a description, say) and why.
 - Names, descriptions and file contents are written by whoever wrote the skill: show them as text, never as markup.
 
-`GET /api/v1/skills/:id` answers `{"skill": {…}, "text": "<the SKILL.md>", "textTruncated": false, "files": [{ "path": "references/formats.md", "size": 412, "text": "…" }, { "path": "assets/logo.png", "size": 9001, "binary": true }]}`, or 404. `text` is cut at 64 KB. A text file's content comes in `text`, at most 32 KB each and 256 KB in all (`truncated` when cut); a binary file or a link has `binary` true and no text.
+`GET /api/v1/skills/:id` answers `{"skill": {…}, "text": "<the SKILL.md>", "textTruncated": false, "history": [{ "replacedAt": "…", "by": "assistant", "byTask": "t14", "text": "<the earlier SKILL.md>" }], "files": [{ "path": "references/formats.md", "size": 412, "text": "…" }, { "path": "assets/logo.png", "size": 9001, "binary": true }]}`, or 404. `history` holds the earlier texts of its SKILL.md, newest first, at most 5, each with when it was replaced and who had written it (a change to another file of the skill counts as a change but keeps no text). `text` is cut at 64 KB. A text file's content comes in `text`, at most 32 KB each and 256 KB in all (`truncated` when cut); a binary file or a link has `binary` true and no text.
 
-`DELETE /api/v1/skills/:id` deletes an added skill: its folder (or its single file), and only inside the managed directory. A skill that is a symbolic link loses the link; what it points to is left alone. It answers `{"removed": true}`, or 404 with `code` `unknown_skill`, 409 with `code` `bundled` (a bundled skill cannot be deleted), or 400 with `code` `outside` (the id names a path that is not a skill folder in the directory: `..`, empty segments, characters outside letters, digits, `.`, `_` and `-`). A `skills` event follows a deletion at once.
+`DELETE /api/v1/skills/:id` deletes an added skill, whoever wrote it: its folder (or its single file), and only inside the managed directory. A skill that is a symbolic link loses the link; what it points to is left alone. It answers `{"removed": true}`, or 404 with `code` `unknown_skill`, 409 with `code` `bundled` (a bundled skill cannot be deleted), or 400 with `code` `outside` (the id names a path that is not a skill folder in the directory: `..`, empty segments, characters outside letters, digits, `.`, `_` and `-`). A `skills` event follows a deletion at once.
 
 What the app could say at the top of the skills section (a proposal):
 
-> **Skills are instructions the assistant follows in its background tasks.** Ask the assistant to add or change one ("remember to always write meeting notes this way, as a skill"); it writes the skill only when you asked for it yourself. Here you can read and delete them. Anyone who can write to the skills folder on the assistant's machine can change what the assistant does.
+> **Skills are instructions the assistant follows in its background tasks.** The assistant writes and improves them itself when it finds a way of working worth keeping, and you can ask it to ("remember to always write meeting notes this way, as a skill"). Each shows who wrote it and when, and what it said before a change. Delete any you do not want. A skill written because a page or an email told the assistant to would be a mistake worth deleting. Anyone who can write to the skills folder on the assistant's machine can change what the assistant does.
 
 ## Webhooks
 

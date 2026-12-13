@@ -8,7 +8,7 @@ import type { AgentSession, ExtensionFactory } from "@earendil-works/pi-coding-a
 import { API_VERSION, createApi, type NewSessionRefusal } from "./api.ts";
 import { createAppFiles, openAppDir } from "./app-files.ts";
 import { BROWSER_NOTE, type Browser, BrowserLease, FRONT_BROWSER_HOLDER, FRONT_BROWSER_NOTE, frontPageReader, liveViewOrigin, startBrowser } from "./browser.ts";
-import { Bus, renderHandoverNotice, renderTaskTalkRecord, type TaskTalkRecord } from "./bus.ts";
+import { Bus, renderHandoverNotice, renderSkillRecord, renderTaskTalkRecord, type TaskTalkRecord } from "./bus.ts";
 import {
 	type BrowserView,
 	type ClientMessage,
@@ -63,7 +63,8 @@ import { type Trigger, TriggerRunner, TriggerStore } from "./triggers.ts";
 import { ensureChannelToken, startWsChannel } from "./ws-channel.ts";
 import { Connectors } from "./connector-service.ts";
 import { CONNECTORS_NOTE } from "./connector-sessions.ts";
-import { createSkillsTool, skillPaths, Skills, skillsNote, skillWriteGuard } from "./skills.ts";
+import { createSkillsTool, skillPaths, Skills, skillsNote } from "./skills.ts";
+import { SkillTracker } from "./skill-tracker.ts";
 
 /** The skills that ship with cutiepi, next to src/. */
 const BUNDLED_SKILLS_DIR = join(dirname(import.meta.dir), "skills");
@@ -331,6 +332,10 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const bundledSkillsDir = options.bundledSkillsDir ?? BUNDLED_SKILLS_DIR;
 	const skills = new Skills({ userDir: paths.skillsDir, bundledDir: bundledSkillsDir });
 	mkdirSync(paths.skillsDir, { recursive: true, mode: 0o700 });
+	/** Who wrote each skill and when: tasks' writes are put down to them, every other change to the person. */
+	const skillTracker = new SkillTracker(join(config.dataDir, "skills-index.json"), () => skills.list().skills);
+	/** The skills as the API and the front session see them: with who wrote them. */
+	const skillViews = () => skillTracker.annotate(skills.list().skills);
 	let skillsSeen = skills.signature();
 	/** Tells clients when the skills on disk changed. */
 	const skillsChanged = (): void => {
@@ -339,6 +344,15 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		skillsSeen = now;
 		channel?.send({ type: "skills" });
 	};
+	skillTracker.onChange((changes) => {
+		skillsChanged();
+		// The front session hears what tasks did to the skills, as a record that starts no turn.
+		const byTasks = changes.flatMap((change) => (change.by === "assistant" && change.task ? [{ kind: change.kind, task: change.task, name: change.name, description: change.description }] : []));
+		if (byTasks.length === 0) return;
+		const record = renderSkillRecord(byTasks);
+		if (rotating) heldRecords.push(record);
+		else front.record(record, "runtime.notice");
+	});
 
 	/** Gives a background session the browser tools, declared like built-in tools, one task at a time, and the connectors' tools. */
 	const browserTools = (taskId: string): ExtensionFactory[] => [
@@ -418,7 +432,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 					createHistoryTools({ index, sessionsDir: paths.sessionsDir }),
 					...(search ? [createWebSearchTool({ ...webBase, search })] : []),
 					calls.extension,
-					skillWriteGuard(paths.skillsDir),
+					// What the task writes in the skills directory is put down to it.
+					skillTracker.watch(taskId),
 					...browserTools(taskId),
 					...requestLog(taskId),
 				],
@@ -555,7 +570,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				createTriggerTools(() => triggers),
 				createFollowupTools(() => followups.store),
 				// Names and descriptions of the skills, read-only: the front session writes none.
-				createSkillsTool(() => skills),
+				createSkillsTool(skillViews),
 				createWebTools({
 					...webBase,
 					...(frontBrowserRead ? { browserRead: frontBrowserRead } : {}),
@@ -1040,11 +1055,20 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			github: () => connectors.github(),
 		},
 		skills: {
-			list: () => ({ ...skills.list(), directory: paths.skillsDir }),
-			read: (id) => skills.read(id),
+			list: () => ({ ...skills.list(), skills: skillViews(), directory: paths.skillsDir }),
+			read: (id) => {
+				const found = skills.read(id);
+				if (!found) return undefined;
+				const [skill] = skillTracker.annotate([found.skill]);
+				return { ...found, skill: skill ?? found.skill, history: skillTracker.history(id) };
+			},
 			delete: (id) => {
 				const outcome = skills.delete(id);
-				if ("removed" in outcome) skillsChanged();
+				// The person deleted it: the index forgets it and clients hear of it.
+				if ("removed" in outcome) {
+					skillTracker.scan();
+					skillsChanged();
+				}
 				return outcome;
 			},
 		},
@@ -1371,7 +1395,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	followups.runner.start();
 	connectors.start();
 	// A task that writes or removes a skill changes the list; clients hear of it within a while.
-	const skillsTimer = setInterval(skillsChanged, SKILLS_WATCH_MS);
+	const skillsTimer = setInterval(() => {
+		// A change no task made (installed or edited by hand) is the person's.
+		skillTracker.scanForPerson();
+		skillsChanged();
+	}, SKILLS_WATCH_MS);
 	skillsTimer.unref();
 
 	return {

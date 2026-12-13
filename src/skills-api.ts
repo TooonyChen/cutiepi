@@ -1,12 +1,14 @@
 // The skill routes of the HTTP API: list, read and delete, as the owner decided. There is no
-// route that creates or edits a skill: the person asks the assistant for that. No Pi imports here.
+// route that creates or edits a skill: the assistant manages skills itself, and the person can ask
+// it to. No Pi imports here.
 
 import type { Hono } from "hono";
+import type { SkillVersion } from "./skill-tracker.ts";
 import type { SkillFile, SkillProblem, SkillView } from "./skills.ts";
 
 export interface SkillsApiDeps {
 	list(): { skills: SkillView[]; problems: SkillProblem[]; directory: string };
-	read(id: string): { skill: SkillView; text: string; textTruncated: boolean; files: Array<SkillFile & { text?: string; truncated?: boolean; binary?: boolean }> } | undefined;
+	read(id: string): { skill: SkillView; text: string; textTruncated: boolean; files: Array<SkillFile & { text?: string; truncated?: boolean; binary?: boolean }>; history: SkillVersion[] } | undefined;
 	delete(id: string): { removed: true } | { refused: "unknown_skill" | "bundled" | "outside" };
 }
 

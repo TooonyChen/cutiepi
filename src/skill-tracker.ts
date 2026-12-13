@@ -1,0 +1,200 @@
+// Who wrote each skill, and when. The assistant manages skills itself (a background task writes
+// them with its file tools), so nothing asks the person any more; this makes what it wrote visible
+// and reversible. The frontmatter cannot say who wrote a skill, as anything can write it, so the
+// daemon keeps its own index, <dataDir>/skills-index.json:
+//
+// - After every `write`, `edit` or `bash` call of a background task, the skills directory is
+//   compared with the index; what is new, changed or gone is put down to that task.
+// - Every other change (seen at the daemon's start and when it looks every 30 seconds while no
+//   task's write is running) is put down to the person: a skill installed with `gh skill`, copied
+//   in, or edited by hand.
+// - The last SKILL.md text is kept, and when it changes the previous text goes to the skill's
+//   history, at most HISTORY_MAX versions, so the person can see what a task changed.
+//
+// Two tasks that write at the same moment can have each other's change put down to them; the
+// attribution is the daemon's best knowledge, not a proof. No Pi imports here but the event types.
+
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import type { SkillView } from "./skills.ts";
+
+export const HISTORY_MAX = 5;
+const TEXT_MAX = 64 * 1024;
+/** The tools that can write files. */
+const WRITERS = new Set(["write", "edit", "bash"]);
+
+export interface SkillVersion {
+	/** When this version was replaced. */
+	replacedAt: string;
+	/** Who had written it. */
+	by: "assistant" | "person";
+	byTask?: string;
+	text: string;
+}
+
+interface Entry {
+	author: "assistant" | "person";
+	createdAt: string;
+	createdByTask?: string;
+	changedAt?: string;
+	changedBy?: "assistant" | "person";
+	changedByTask?: string;
+	fingerprint: string;
+	text: string;
+	history: SkillVersion[];
+}
+
+export interface SkillChange {
+	kind: "created" | "changed" | "removed";
+	id: string;
+	name: string;
+	description: string;
+	by: "assistant" | "person";
+	task?: string;
+}
+
+const fingerprint = (skill: SkillView) => `${skill.modifiedAt}|${skill.size}|${skill.files.map((file) => `${file.path}:${file.size}`).join(",")}`;
+
+function readText(path: string): string {
+	try {
+		return readFileSync(path, "utf8").slice(0, TEXT_MAX);
+	} catch {
+		return "";
+	}
+}
+
+export class SkillTracker {
+	private entries: Record<string, Entry>;
+	private names = new Map<string, { name: string; description: string }>();
+	/** Write calls of background tasks that are running now. */
+	private inFlight = 0;
+	private readonly listeners = new Set<(changes: SkillChange[]) => void>();
+
+	constructor(
+		private readonly file: string,
+		private readonly list: () => SkillView[],
+		private readonly now: () => Date = () => new Date(),
+	) {
+		this.entries = this.read();
+		// What is there at the start and not in the index was put there outside the assistant.
+		this.scan({ initial: !existsSync(file) });
+	}
+
+	private read(): Record<string, Entry> {
+		if (!existsSync(this.file)) return {};
+		try {
+			const parsed = JSON.parse(readFileSync(this.file, "utf8")) as { skills?: Record<string, Entry> };
+			return parsed.skills && typeof parsed.skills === "object" ? parsed.skills : {};
+		} catch {
+			return {};
+		}
+	}
+
+	private write(): void {
+		const temp = `${this.file}.${process.pid}.tmp`;
+		writeFileSync(temp, `${JSON.stringify({ skills: this.entries }, null, "\t")}\n`, { mode: 0o600 });
+		chmodSync(temp, 0o600);
+		renameSync(temp, this.file);
+	}
+
+	/**
+	 * Compares the directory with the index. Changes are put down to `task` when given (the
+	 * assistant), else to the person. Returns them, and tells the listeners.
+	 */
+	scan(by: { task?: string; initial?: boolean } = {}): SkillChange[] {
+		const at = this.now().toISOString();
+		const who: "assistant" | "person" = by.task ? "assistant" : "person";
+		const current = this.list().filter((skill) => skill.source === "added");
+		const changes: SkillChange[] = [];
+		const seen = new Set<string>();
+		for (const skill of current) {
+			seen.add(skill.id);
+			this.names.set(skill.id, { name: skill.name, description: skill.description });
+			const print = fingerprint(skill);
+			const entry = this.entries[skill.id];
+			if (!entry) {
+				this.entries[skill.id] = {
+					author: who,
+					createdAt: by.initial ? skill.modifiedAt : at,
+					...(by.task ? { createdByTask: by.task } : {}),
+					fingerprint: print,
+					text: readText(skill.location),
+					history: [],
+				};
+				if (!by.initial) changes.push({ kind: "created", id: skill.id, name: skill.name, description: skill.description, by: who, ...(by.task ? { task: by.task } : {}) });
+				continue;
+			}
+			if (entry.fingerprint === print) continue;
+			const text = readText(skill.location);
+			if (text !== entry.text) {
+				const previousBy = entry.changedBy ?? entry.author;
+				const previousTask = entry.changedBy ? entry.changedByTask : entry.createdByTask;
+				entry.history = [{ replacedAt: at, by: previousBy, ...(previousTask ? { byTask: previousTask } : {}), text: entry.text }, ...entry.history].slice(0, HISTORY_MAX);
+				entry.text = text;
+			}
+			entry.fingerprint = print;
+			entry.changedAt = at;
+			entry.changedBy = who;
+			if (by.task) entry.changedByTask = by.task;
+			else delete entry.changedByTask;
+			changes.push({ kind: "changed", id: skill.id, name: skill.name, description: skill.description, by: who, ...(by.task ? { task: by.task } : {}) });
+		}
+		for (const id of Object.keys(this.entries)) {
+			if (seen.has(id)) continue;
+			const known = this.names.get(id) ?? { name: id.replace(/^added:/, ""), description: "" };
+			delete this.entries[id];
+			changes.push({ kind: "removed", id, name: known.name, description: known.description, by: who, ...(by.task ? { task: by.task } : {}) });
+		}
+		if (changes.length > 0 || by.initial) this.write();
+		if (changes.length > 0) for (const listener of this.listeners) listener(changes);
+		return changes;
+	}
+
+	/** The person's look, unless a task's write is running: then that task's own look follows. */
+	scanForPerson(): SkillChange[] {
+		return this.inFlight > 0 ? [] : this.scan();
+	}
+
+	/** The skills with who wrote them, when, and how many earlier versions are kept. */
+	annotate(views: SkillView[]): SkillView[] {
+		return views.map((view) => {
+			const entry = view.source === "added" ? this.entries[view.id] : undefined;
+			if (!entry) return view;
+			return {
+				...view,
+				author: entry.author,
+				createdAt: entry.createdAt,
+				...(entry.createdByTask ? { createdByTask: entry.createdByTask } : {}),
+				...(entry.changedAt ? { changedAt: entry.changedAt } : {}),
+				...(entry.changedBy ? { changedBy: entry.changedBy } : {}),
+				...(entry.changedByTask ? { changedByTask: entry.changedByTask } : {}),
+				versions: entry.history.length,
+			};
+		});
+	}
+
+	/** Earlier versions of a skill's SKILL.md, newest first. */
+	history(id: string): SkillVersion[] {
+		return (this.entries[id]?.history ?? []).map((version) => ({ ...version }));
+	}
+
+	onChange(listener: (changes: SkillChange[]) => void): () => void {
+		this.listeners.add(listener);
+		return () => this.listeners.delete(listener);
+	}
+
+	/** Watches a background task's writes: after each, what changed in the skills is put down to it. */
+	watch(taskId: string): ExtensionFactory {
+		return (pi) => {
+			pi.on("tool_call", async (event) => {
+				if (WRITERS.has(event.toolName)) this.inFlight++;
+				return undefined;
+			});
+			pi.on("tool_execution_end", async (event) => {
+				if (!WRITERS.has(event.toolName)) return;
+				this.inFlight = Math.max(0, this.inFlight - 1);
+				this.scan({ task: taskId });
+			});
+		};
+	}
+}
