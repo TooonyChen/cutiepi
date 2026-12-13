@@ -4,6 +4,7 @@
 import type {
   BrowserState,
   ConversationSummary,
+  FollowupView,
   Message,
   ModelCheckFields,
   ModelListResult,
@@ -132,6 +133,13 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
     triggers: () => call<{ triggers: TriggerView[] }>("GET", "/triggers"),
     fireTrigger: (name: string) => call<{ outcome: string }>("POST", `/triggers/${encodeURIComponent(name)}/fire`),
     deleteTrigger: (name: string) => call<{ removed: boolean }>("DELETE", `/triggers/${encodeURIComponent(name)}`),
+    /** What the assistant keeps an eye on. A daemon from before follow-ups answers 404. */
+    followups: () => call<{ followups: FollowupView[] }>("GET", "/followups"),
+    /** Checks one now: 202 `{started: true}`, or an ApiError with the daemon's `code` (409, or 404 for unknown_followup). */
+    checkFollowup: (id: string) => call<{ started: boolean }>("POST", `/followups/${encodeURIComponent(id)}/check`),
+    /** Ends an active one as cancelled; 409 `not_active` when it has ended already. */
+    endFollowup: (id: string) => call<{ followup: FollowupView }>("POST", `/followups/${encodeURIComponent(id)}/end`, {}),
+    deleteFollowup: (id: string) => call<{ removed: boolean }>("DELETE", `/followups/${encodeURIComponent(id)}`),
     notes: () => call<Notes>("GET", "/notes"),
     conversations: () => call<{ conversations: ConversationSummary[] }>("GET", "/memory/conversations"),
     search: (query: string, limit = 12) => call<{ results: SearchHit[] }>("GET", `/memory/search${q({ q: query, limit })}`),

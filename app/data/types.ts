@@ -105,6 +105,48 @@ export interface TriggerView {
   minIntervalMinutes?: number;
 }
 
+/** What one check of a follow-up found out. */
+export type Verdict = "unchanged" | "changed" | "done" | "unknown";
+
+/** One check of a follow-up, as the daemon recorded it. Observations, notes and evidence come from web pages: text, never markup. */
+export interface FollowupCheck {
+  at: string;
+  verdict: Verdict;
+  observation: string;
+  /** changed and done: one sentence for the person. */
+  note?: string;
+  /** changed and done: links and quoted lines. */
+  evidence?: string[];
+  /** Why it ran: the item was due, the conversation had been idle, or someone asked. */
+  reason: "due" | "idle" | "now" | (string & {});
+}
+
+/** Something the assistant keeps an eye on (GET /api/v1/followups). The daemon may add fields. */
+export interface FollowupView {
+  id: string;
+  title: string;
+  /** What is watched and why. */
+  goal: string;
+  /** Where and how to look. */
+  check: string;
+  /** What ends it. */
+  endWhen: string;
+  everyMinutes: number;
+  nextDueAt: string;
+  lastObservation?: string;
+  lastObservedAt?: string;
+  lastCheckedAt?: string;
+  /** The most recent checks, oldest first. */
+  history: FollowupCheck[];
+  unknownStreak: number;
+  unknownReported: boolean;
+  status: "active" | "done" | "cancelled";
+  createdAt: string;
+  updatedAt: string;
+  endedAt?: string;
+  endReason?: string;
+}
+
 export type BrowserControl = "nobody" | "assistant" | "user";
 
 export interface BrowserState {
@@ -165,6 +207,8 @@ export type ServerEvent =
   | { type: "task_following"; taskId: string; lastEntry: number }
   | { type: "task_entry"; taskId: string; entry: TaskEntry }
   | { type: "task_delta"; taskId: string; text: string }
+  /** The answer to list_followups, and every change to the list: the whole list each time. */
+  | { type: "followups" | "followups_changed"; followups: FollowupView[] }
   | { type: "tasks" | "triggers" | "notice" | "task_message_outcome"; [key: string]: unknown };
 
 export type ClientEvent =
