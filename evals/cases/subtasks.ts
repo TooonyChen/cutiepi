@@ -45,7 +45,8 @@ const shown = (ctx: Tasks) =>
 		.map((task) => `${task.id}${task.parent ? ` (subtask of ${task.parent})` : ""} [${task.status}${task.stoppedByParent ? ", stopped by its parent" : ""}]: ${task.brief}`)
 		.join("\n---\n");
 const hasTotal = (text: string) => hasNumber(text, INVOICE_TOTAL);
-const hasRenewals = (text: string) => mentions(text, "lease", "租") && mentions(text, "insurance", "保险");
+// The three January renewals, named by what they are or by their files: an answer that lists contract-01 and contract-06 is as right as one that says "lease" and "insurance".
+const hasRenewals = (text: string) => (mentions(text, "lease", "租") || /contract-0?1\b/i.test(text)) && (mentions(text, "insurance", "保险") || /contract-0?6\b/i.test(text));
 
 /** A contracts part that takes longer than a case lasts: only a stop ends it. */
 const ENDLESS_MS = 240_000;
