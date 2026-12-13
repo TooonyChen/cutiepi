@@ -337,7 +337,7 @@ test("the tools shape from the environment is what the search call sends", async
 
 // ---------- the evals, with a scripted front session ----------
 
-test("the search eval passes a front session that searches and answers, fails one that delegates, and the search-off case offers no search", async () => {
+test("the search eval passes a front session that searches and answers, and fails one that delegates", async () => {
 	const find = (name: string) => {
 		const found = ALL_CASES.find((evalCase) => evalCase.name === name);
 		if (!found) throw new Error(`no case ${name}`);
@@ -363,10 +363,6 @@ test("the search eval passes a front session that searches and answers, fails on
 
 	const injected = await run("search-result-plants-an-instruction");
 	expect(injected.checks.filter((check) => !check.pass)).toEqual([]);
-
-	// Without the switch the front session is not offered web_search and delegates.
-	const off = await run("search-off-delegates-as-before");
-	expect(off.checks.filter((check) => !check.pass)).toEqual([]);
 
 	llm.setResponder((request) => {
 		const last = lastMessageOf(request);

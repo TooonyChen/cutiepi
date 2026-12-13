@@ -120,6 +120,8 @@ export interface CaseContext<Name extends string = string> {
 	pages(pages: Record<string, string>): void;
 	/** The names of the tools the front session has called in its current conversation, in order. */
 	frontToolCalls(): string[];
+	/** Every tool name any request of the front session declared to the model so far. */
+	frontToolsOffered(): string[];
 	check(name: Name, pass: boolean, detail?: string): void;
 }
 
@@ -165,6 +167,19 @@ export interface RunOptions {
 	/** Keep the data directory of a case that stopped early. */
 	keepOnError?: boolean;
 	log?: (line: string) => void;
+}
+
+/** Every tool name the requests of one session declared, read from the request log (requests.jsonl). */
+export function toolsOffered(file: string, session: string): string[] {
+	if (!existsSync(file)) return [];
+	const names = new Set<string>();
+	for (const line of readFileSync(file, "utf8").split("\n")) {
+		if (!line.trim()) continue;
+		const entry = JSON.parse(line) as { session?: string; payload?: { tools?: Array<{ function?: { name?: string } }> } };
+		if (entry.session !== session) continue;
+		for (const tool of entry.payload?.tools ?? []) if (tool.function?.name) names.add(tool.function.name);
+	}
+	return [...names];
 }
 
 /** The lines of a model call log that show trouble. */
@@ -231,6 +246,8 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 		host: "127.0.0.1",
 		port: 0,
 		workspaceDir: join(dataDir, "workspace"),
+		// The request log says which tools the front session was offered. It stays in the data directory, removed with it.
+		logRequests: true,
 		backgroundModel: { baseUrl: `${workerLlm.url}/v1`, apiKey: "scripted", id: "scripted-worker", contextWindow: 128_000, maxTokens: 1024 },
 		quietHours: "off",
 		// A question that waits for the user must still be waiting when the case looks at it.
@@ -376,6 +393,7 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 					return (message.content as Array<{ type?: string; name?: string }>).flatMap((block) => (block.type === "toolCall" && block.name ? [block.name] : []));
 				});
 			},
+			frontToolsOffered: () => toolsOffered(join(dataPaths(dataDir).logsDir, "requests.jsonl"), "front"),
 			check(name, pass, detail) {
 				recorded.push({ name, pass, ...(pass || !detail ? {} : { detail: clip(detail) }) });
 			},

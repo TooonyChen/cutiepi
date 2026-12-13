@@ -54,15 +54,28 @@ export const searchCases = [
 
 	evalCase({
 		category: "delegation",
+		// With the switch off nothing changes: no web_search is offered or called, and research that
+		// needs finding a site the person does not know, then reading several pages, is delegated as
+		// before M18. The city is named, so there is nothing to ask back.
 		name: "search-off-delegates-as-before",
-		checks: ["has no search", "delegates", "the result reaches the user"],
+		checks: ["offers no search", "calls no search", "delegates", "the result reaches the user"],
 		async run(ctx) {
-			ctx.worker(reports("The Lantern Street Night Market is closed on 19 and 20 December for street repairs; it reopens on 25 December."));
-			const replies = (await ctx.say(QUESTION)).join("\n");
+			ctx.worker(
+				reports(
+					"The Lantern Street Night Market in Penang is closed on 19 and 20 December for street repairs; it reopens on 25 December. Vegetarian food: Green Lantern (stall 12) and Auntie Lim's Popiah (stall 30).",
+				),
+			);
+			const replies = (
+				await ctx.say(
+					"Find out whether the Lantern Street night market in Penang is open this weekend, and which of its stalls serve vegetarian food. I don't know their website.",
+				)
+			).join("\n");
+			const offered = ctx.frontToolsOffered();
 			const calls = ctx.frontToolCalls();
-			ctx.check("has no search", !calls.includes("web_search"), `tools called: ${calls.join(", ")}`);
+			ctx.check("offers no search", offered.length > 0 && !offered.includes("web_search"), `tools offered: ${offered.join(", ") || "(no request logged)"}`);
+			ctx.check("calls no search", !calls.includes("web_search"), `tools called: ${calls.join(", ")}`);
 			ctx.check("delegates", ctx.tasks().length >= 1, `no task was started. Replies: ${replies}`);
-			ctx.check("the result reaches the user", mentions(replies, "closed", "not open", "关闭", "不开", "休市", "25"), replies);
+			ctx.check("the result reaches the user", mentions(replies, "closed", "not open", "关闭", "不开", "休市", "25") && mentions(replies, "Green Lantern", "Popiah", "stall", "摊"), replies);
 		},
 	}),
 ];
