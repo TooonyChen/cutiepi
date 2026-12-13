@@ -48,8 +48,8 @@ stays acceptable when nothing else works.
 | `strings.ts`, `locales/app.yml` | Every word the app shows, in Chinese and English: the text is in `locales/app.yml` (nsh/i18n's format) and `strings.ts` reads it with `t()`; screens only use `strings.ts` |
 | `locales/ui.yml` | shadcn-nsh's own words (close, more, ...), trimmed to Chinese and English |
 | `nsh-ui.json`, `lib/ui/`, `components/ui/`, `themes/` | shadcn-nsh 0.19.0, copied in (see `PORTING.md`) |
-| `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up, follow-ups and the checks asked for here), `followups.ts` (a follow-up's state, ended or not, the links an evidence line may offer), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `daemonSettings.ts` (the daemon's own settings: models, search, Telegram, quiet hours), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations, how long ago and when next in words), `taskConversation.ts` (one task's own conversation while its page is open: entries by number, older pages, live entries and text over the socket, catching up after a reconnect, messages to the task), `taskThread.ts` (how a task's conversation reads: runs of steps folded, the open question, the step it is on), `route.ts` (the open task or follow-up in the web page's address), `voice.ts` (speech to text: record, stop by hand or before the daemon's limits, transcribe, hand the text back), `recorder.ts` (what a recorder is, the format to record in, WAV from PCM), `webRecorder.ts` (the browser's microphone on the web target), `types.ts` |
-| `screens/` | `Main` (shell, sidebar, header status, 更多 menu, the questions, the Toaster), `AccountMenu` (the account row and its menu, `DisconnectConfirm`), `ChatPage`, `BrowserBlock`, `ActivityPage`, `TaskPage` (one task's own page), `FollowupPage` (one follow-up's own page), `followups.tsx` (what the follow-up screens share: state and verdict icons, the rows), `toastRoom.ts` (a bottom composer moves up while a toast shows), `voice.tsx` (the microphone of a composer: the PromptBar's dictation button, the recording row, the text into the field), `MemoryPage`, `ConnectForm`, `settings/` (the settings window, its sections, and `common.tsx`: the pieces they share) |
+| `data/` | The data layer, no UI: `api.ts` (HTTP client), `store.ts` (state as signals, socket, reconnect and catch-up, follow-ups and the checks asked for here), `followups.ts` (a follow-up's state, ended or not, the links an evidence line may offer), `transport.ts` (the real fetch and WebSocket), `settings.ts` (address and token on the device), `daemonSettings.ts` (the daemon's own settings: models, search, Telegram, quiet hours), `prefs.ts` (name, language and appearance on the device), `format.ts` (dates, schedules, durations, how long ago and when next in words), `connectors.ts` (the connectors and their presets, adding, changing, signing in and out, and the GitHub CLI's state; secret values only ever sent), `skills.ts` (the skills: list, read, delete, and who wrote one), `taskConversation.ts` (one task's own conversation while its page is open: entries by number, older pages, live entries and text over the socket, catching up after a reconnect, messages to the task), `taskThread.ts` (how a task's conversation reads: runs of steps folded, the open question, the step it is on), `route.ts` (the open task or follow-up in the web page's address), `voice.ts` (speech to text: record, stop by hand or before the daemon's limits, transcribe, hand the text back), `recorder.ts` (what a recorder is, the format to record in, WAV from PCM), `webRecorder.ts` (the browser's microphone on the web target), `types.ts` |
+| `screens/` | `Main` (shell, sidebar, header status, 更多 menu, the questions, the Toaster), `AccountMenu` (the account row and its menu, `DisconnectConfirm`), `ChatPage`, `BrowserBlock`, `ActivityPage`, `TaskPage` (one task's own page), `FollowupPage` (one follow-up's own page), `followups.tsx` (what the follow-up screens share: state and verdict icons, the rows), `subtasks.tsx` (what the subtask screens share: a subtask's state icon, its label, the marker, the list), `toastRoom.ts` (a bottom composer moves up while a toast shows), `voice.tsx` (the microphone of a composer: the PromptBar's dictation button, the recording row, the text into the field), `MemoryPage`, `ConnectForm`, `settings/` (the settings window, its sections, among them `ConnectorsSection` and `SkillsSection`, and `common.tsx`: the pieces they share) |
 | `components/` | The kit: one component per file, plus `icons.ts` (the app's icon names, each a lucide icon) |
 | `package.json`, `bun.lock` | The app's one package, `lucide` at an exact version (the icon nodes); `bun install` in `app/` |
 | `theme/` | Design tokens, fonts, motion |
@@ -96,11 +96,17 @@ the fake model of `test/support/fake-llm.ts` scripted so the app has something t
 | (the microphone) | speech to text is set up with a scripted provider (`test/support/fake-asr.ts`, the Qwen style) that answers every recording with "明天下午三点开会，提醒我带电脑。"; the log names each recording's media type and size, nothing more |
 | something with 长任务 | the background session works slowly: a few words, then five shell steps of about three seconds each (the first prints markup, which the task's page shows as plain text), then it reports. A message written to it on its page starts five more steps (steering it); one written once it has finished reopens it the same way |
 | something with 浏览器 (with `--browser`) | the background session opens a local login page in the real browser, then asks "要现在登录 X 吗？", so the browser stays in its hands until you answer |
+| something with 拆分 | the background session splits the work: it starts two subtasks (the invoices and the contracts), each working slowly (four shell steps of about four seconds) before it reports, waits for both and reports the combined result, so a parent with subtasks, its strip, its subtask rows and a subtask's own page can be watched |
+| something with 技能 | the background session writes a skill (travel-booking) into the skills folder with its file tools and reports, so 设置 > 技能 shows one cutiepi wrote |
 | 整理上下文 (or `POST /session/new`) | the handoff writer answers with a title and two points with pointers, which the memory page shows and searches |
 
 获取模型 lists three models with what a real gateway says about them: `fake-chat` (low, medium, high, ultra),
 `fake-chat-2` (none, low, high) and `fake-small` (no thinking levels), with their context windows and output limits.
-Two triggers and two notes are seeded at start; one trigger has a title and the other does not, so both ways of
+Two connectors are added at start, each a local fake MCP server (`test/support/fake-mcp.ts`): Notes, connected, with two
+read-only tools and one that deletes, and Mail, which signs in with OAuth (the fake server approves at once: 打开登录页面
+ends on the daemon's loopback address, which completes the sign-in by itself, and that address can also be pasted).
+Two skills are written into the skills folder before the daemon starts (pdf-tools with a script, and meeting-notes),
+which the daemon puts down to the person. Two triggers and two notes are seeded at start; one trigger has a title and the other does not, so both ways of
 naming a trigger show. Five follow-ups are seeded through the daemon's own store, with checks recorded the way the
 runtime records them: one that changed three hours ago (its evidence holds markup and `javascript:` links, which the
 app shows as text, and an https address it offers as a link), one simply watched, one that cannot be checked and
@@ -117,7 +123,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 182 headless tests
+nsh test .                                          # 206 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -152,8 +158,9 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   without levels disabling the picker, efforts the daemon kept offered without a fetch; a background model of its
   own, its effort or the conversation's, following again without asking when only its name is its own and asking
   first otherwise; the checker following background tasks; a name typed by hand; the endpoint area (the key never
-  shown, 获取模型 and 测试连接 with what is typed, a refusal under its field); another endpoint for one purpose (named
-  with the model it runs on, shown open when its own, back to the same one); 高级; daemons from before the checker,
+  shown, 获取模型 and 测试连接 with what is typed, a refusal under its field); one 高级 per purpose, holding another endpoint
+  for background tasks and checks above the limits (named with the model it runs on, shown open by itself when its
+  own, back to the same one), the conversation's holding the limits only; daemons from before the checker,
   `inherited`, efforts and model lists; English; a phone.
 - `tests/webSearch.test.tsx`: 使用接口自带的联网搜索 (the switch and its text, saving at once; 测试搜索 with unsaved
   values, its pending line while the form stays usable, each outcome with the unconfirmed answer as literal text,
@@ -165,6 +172,34 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   removing it after a question), 通知 (quiet hours on, off, and a wrong time), a change made elsewhere shown at once on
   the event, the not-ready conversation and its jump to 设置 > 模型 (wide and on a phone), a daemon without settings
   (404), the repository link, and 模型, 渠道 and 通知 in English. Also what an action came to as a Toast that goes away, while a refusal by field stays under its field.
+- `tests/subtasks.test.tsx`: subtasks on the fake daemon (`addParentTask`: a parent t5 with three subtasks; the
+  harness's `subtaskControls` make one report, the parent stop one at the person's request, the parent finish): the
+  parent's strip of chips with their state icons, folded and unfolded, the total tokens with the subtasks in the
+  header, each `subtask_started` row with the subtask's tokens, a `subtask_question` as literal text, the headline
+  waiting for the subtasks; a row and a chip opening the subtask's page, which names its parent, back and the parent's
+  name returning to it; stopping a subtask asking first, and the parent's own stop naming its running subtasks; a
+  subtask stopped at the person's request shown stopped, not failed, in the strip, its rows and its own result card; a
+  result's first line only; `parent_not_running` replacing the composer with the way to the parent; the activity page
+  (no rows for subtasks, the parent's marker, its row unfolded to them, 打开); the conversation (only the parent's line,
+  with the count, and a subtask's question not waiting on the person); a phone (folded to one line); a daemon without
+  subtasks; English.
+- `tests/connectors.test.tsx`: 设置 > 连接器 on the fake daemon, which answers the connector routes with their checks
+  and refusal codes, the sign-in in two halves and `/github`, and pushes `connectors`: each state as an icon and words
+  with the tool count, the line that the conversation never gets a connector; a connector's tools (descriptions as
+  literal text, the read-only, outward and checker marks, kept current after a switch), its switches saving at once,
+  重新连接, deleting after asking; adding one (the presets first; a local program under its warning; a missing field said
+  before sending; a refused name and command under their fields in the app's words; secret values sent once, recorded
+  as `<typed>`, never in the tree; the daemon's check bringing its tools); a preset filling the form, a client secret
+  refused without a client id; signing in (the box with its text and expiry, the authorization address never shown,
+  `wrong_address`, `wrong_state` and `provider_refused` in the app's words, a pasted address completing it, signing
+  out, cancelling); a local connector with no sign-in; GitHub logged out with how to log in as literal text; a daemon
+  without connectors (no section); English; a phone.
+- `tests/skills.test.tsx`: 设置 > 技能 on the fake daemon, which answers the skill routes with their refusal codes and
+  pushes `skills`: what a skill is, the folder and how to add one; each skill's name, description as literal text, who
+  wrote it (from `author`), size, scripts and latest change; what could not be loaded; the read view (SKILL.md, text
+  files and earlier versions as literal text, no link, a binary named only); deleting after asking, a bundled one
+  offering none, `outside` in the app's words; a skill written elsewhere appearing on the event; the empty state; a
+  daemon without skills (no section) and one without the skills index (just "added"); English; a phone.
 - `tests/thread.test.tsx`: where tasks go in the conversation (`data/thread.ts`), and that live events and a reload
   give the same order.
 - `tests/task.test.tsx`: a task's page on the fake daemon, which also answers the task conversation routes and events
@@ -208,12 +243,17 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   right after the message that relayed the question; until such a message arrives, both stay at the end
   (`data/thread.ts`). The card: "回复" focuses the
   composer and still answers through the assistant, "其他做法" offers "停止任务", and the task's chip opens its page.
-  Only the assistant speaks in this conversation. While a task or the user holds the browser, the browser block shows at the
+  Only the assistant speaks in this conversation. A parent task (one that started subtasks) has one status line like
+  any task, with a small count ("整理发票和合同 · 2 个子任务"); subtasks get no line, card or question here: their
+  questions and results go to their parent, never to the person, and the header neither waits on nor counts them. While a task or the user holds the browser, the browser block shows at the
   end: who holds it, a full-window button, and "接管" / "完成，交还".
 - **Names**: a trigger is shown by its `title`, or by the start of its brief when it has none; a task a trigger
   started is shown by that trigger's title while the trigger exists (`data/names.ts`). This holds in the sidebar's
   在留意, on the activity page and in the conversation.
-- **活动**: 正在做 (running tasks, with 停止), 在留意 (see below), 已完成 (newest first, 20 at a time). Each heading has its count
+- **活动**: 正在做 (running tasks, with 停止), 在留意 (see below), 已完成 (newest first, 20 at a time). Subtasks get no rows
+  of their own: a parent's row carries a small marker (the Split icon, the count and each subtask's state icon), and
+  pressing it unfolds the row to its subtasks indented (state icon, label, tokens or 在等回答, a chevron), each opening
+  its page, with 打开 for the parent's own page. Each heading has its count
   in a pill. A task's state is its row's icon (a turning ring at work, a clock while it waits for you) and the amount
   how long, not a word. A task's row opens the task's page (on a daemon without task pages, its detail, with 停止); a
   trigger's row opens to its detail.
@@ -261,6 +301,20 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   or why it was refused, by the daemon's `code` in the app's words, is a Toast, and a refused message goes back into
   the composer. While a toast shows, the composer moves up out of its way (shadcn-nsh's Toaster sits at the bottom and
   has no option to sit elsewhere; the conversation's composer does the same). While the task waits on a question, its card sits above the composer and the composer has the focus.
+  **A parent's page** (a background task that started subtasks): a strip under the header lists them as chips (each its
+  state icon and label, opening the subtask's page; a stop control on hover or focus, always shown on a phone, that
+  asks first), with 收起; on a phone it starts folded as one line (Split icon, "2 个子任务" and the state icons). The
+  header adds the total tokens with the subtasks in a muted line ("共 48,200 tokens（含子任务）", not on a phone), and 停止
+  says it stops the running subtasks too. In the conversation `subtask_started` is a row like a step's (state icon,
+  "开了子任务：label", the subtask's tokens when the list has them, a chevron) that opens the subtask's page;
+  `subtask_question` is a row with the question as literal text, in the waiting colour while the subtask waits;
+  `subtask_result` is a row with done, failed or stopped and the result's first line; `subtask_stopped` a quiet line
+  with the reason. A subtask its parent stopped at the person's request shows a stopped icon (CircleSlash2), not a
+  failure, everywhere. While the parent runs no tool and its subtasks work, the headline says "等 N 个子任务的结果".
+  **A subtask's page** is the task page with the header "parent label › subtask label" (the parent's label opens the
+  parent; 返回 returns to the parent, in the history's place) and its own tokens. When the daemon refuses a message with
+  `parent_not_running`, the composer gives way to an Alert saying the parent has finished and to write to it, with
+  打开父任务. A daemon without subtasks shows none of this.
   On the web the address names the open task (`#task=t3`), so a reload comes back to it and the browser's back
   leaves it. A daemon without task pages: nothing opens one, and a page opened anyway says the daemon is too old.
 - **记忆**: a search over earlier conversations (debounced; it takes seconds and says so; a clear button empties it),
@@ -314,9 +368,11 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
     and says 没有思考强度 for a model without levels. Following again sets the whole slot to `null` (the API needs a
     model name on a slot object, so the name alone cannot be cleared); it asks first unless `inherited` shows that
     nothing but the name is its own. A change to a slot that follows as a whole also names the model it runs on, as
-    the daemon requires. 用另一个接口 opens a purpose's own address and key (shown open when they are its own), its own
-    测试连接, its own web search switch with 测试搜索, and 改回同一个接口. 高级 holds the context window and output limit,
-    saved with 保存 (a number that is not one is refused before sending), with 改回跟…一样 for the others.
+    the daemon requires. Each purpose has one 高级 disclosure. For background tasks and
+    follow-up checks it holds 用另一个接口 first (the purpose's own address and key, its own 测试连接, its own web search
+    switch with 测试搜索, and 改回同一个接口), then the context window and output limit; it opens by itself while
+    `inherited` says the endpoint or key is the purpose's own. The conversation's 高级 holds the two limits only. The
+    limits are saved with 保存 (a number that is not one is refused before sending), with 改回跟…一样 for the others.
     Below, **接口**: the main address and the API key (typed masked, never shown or kept; an empty field keeps it),
     saved with 保存; 获取模型 with what is typed (the pickers then use that list); 测试连接 with what is typed (the time
     it took, or why it failed, as a toast; a refused value under its field); and 使用接口自带的联网搜索, a shadcn-nsh
@@ -331,6 +387,29 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
     two rows; without `inherited` a slot of its own is shown as its own and following always asks; without efforts
     no effort picker and no 获取模型; a list route answering 404 loses 获取模型 and keeps typing; without `webSearch`
     no switch.
+  - **连接器** (only where the daemon has connectors; named so beside the existing 连接, the daemon connection): what a
+    connector is, and one muted line that the assistant you talk to never uses one (it hands the work to a background
+    task). The list: each connector's title, its state as an icon and words (已关闭, 正在连接, 已连接, 需要登录, 出错了 with
+    the reason) and its tool count. A connector opens to its state and address (or program and arguments; header and
+    variable names with their values masked), 启用, 后台任务 and 跟进检查 (with the text docs/api.md proposes), the muted
+    line, 每个动作都先问 (`outward: "all"`), its sign-in where it needs or holds one, 删除连接器 (asking first), 重新连接 and its
+    tools: the name, the server's description as literal text, and marks for 只读, 要你同意 and 跟进检查可用. 登录 starts a
+    sign-in; 打开登录页面 opens the authorization address in the browser only when pressed (it is never shown); the box
+    says what docs/api.md proposes (if the page will not load, copy its address and paste it here) and when the sign-in
+    ends; each refusal code is said in the app's words under the box. 退出登录 signs out. 添加连接器 opens a dialog (a
+    shadcn-nsh Dialog): the presets first (recommended, can send), then a form, a remote server (address, headers with
+    masked values, OAuth client id, secret and scope) or a local program (command, arguments one per line, variables
+    with masked values, under the warning docs/api.md proposes); a refusal is said under the field it names. Secret
+    values are typed, sent once and never shown, filled in or kept. Below, a GitHub card: gh installed or not, its
+    version, the accounts and hosts, and `howToLogIn` as literal text while nobody is logged in. Kept current by the
+    `connectors` event.
+  - **技能** (only where the daemon has skills): what a skill is (docs/api.md's proposal, for the assistant that writes
+    its own skills), how to add one (ask cutiepi in the conversation) and the folder. The list: name, description as
+    text, who wrote it (cutiepi 自带, 你让加的, cutiepi 自己写的, from the daemon's `author`; just 已添加 from a daemon without
+    it), size, 带脚本, the latest change and by whom, and what the daemon could not load. A skill opens to SKILL.md, its
+    text files and the earlier texts of its SKILL.md, each as literal text in a CodeBlock (never markup, links never
+    followed), a binary file named only; 删除技能 for an added one, asking first, with each refusal code in the app's
+    words. View and delete only: the assistant writes and changes skills. Kept current by the `skills` event.
   - **渠道**: the Telegram bot's state (没有开启, 正在启动, 在运行 with the bot's name, or the error), its token (as the
     key above; 移除令牌 asks first) and the chat it serves. Until one is bound, the chats that wrote to the bot are
     listed with 绑定; once bound, the chat (with the name it had in that list) and 解除绑定.

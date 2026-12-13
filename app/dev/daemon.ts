@@ -23,6 +23,9 @@
 //   starts two subtasks (the invoices and the contracts), waits for both, then reports. Each
 //   subtask works slowly (four shell steps of about four seconds) before it reports, so the
 //   parent's strip, its subtask rows and a subtask's own page can be watched;
+// - a message containing 技能 is delegated to a background session that writes a skill
+//   (travel-booking) into the skills folder with its file tools and reports, so the skills
+//   section shows one the assistant wrote;
 // - with --browser, a message containing 浏览器 is delegated to a background
 //   session that opens a local page in the real browser and then asks a question,
 //   so the browser stays in its hands until the question is answered;
@@ -35,12 +38,17 @@
 //   so the item's turning icon shows; the record of the check keeps the step.
 // - with --due-soon, the delivery (顺丰快递) falls due 40 seconds after start and the runtime
 //   looks for due items every 5 seconds, so a check the daemon starts by itself can be watched.
-// Two triggers, a few notes and five follow-ups are seeded at start: one that changed (its
+// Two connectors are added at start, each a local fake MCP server (test/support/fake-mcp.ts):
+// "notes", connected, with a read-only tool and one that deletes; "mail", which signs in with
+// OAuth (the fake server approves at once, so its authorization page redirects to the daemon's
+// loopback address, which completes it; the address can also be pasted). Two skills are
+// written into the skills folder before the daemon starts (pdf-tools with a script, and
+// meeting-notes). Two triggers, a few notes and five follow-ups are seeded at start: one that changed (its
 // evidence has markup and a javascript: link, which the app shows as text), one simply watched,
 // one that cannot be checked and backs off, one that ended done and one ended by hand. Each has
 // checks in its history, and the latest ones keep a record of what the check did.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -53,6 +61,7 @@ import { FRONT_SYSTEM_PROMPT } from "../../src/front-prompt.ts";
 import { HANDOFF_WRITER_PROMPT } from "../../src/handoff.ts";
 import { type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf } from "../../test/support/fake-llm.ts";
 import { startFakeAsr } from "../../test/support/fake-asr.ts";
+import { startFakeMcp } from "../../test/support/fake-mcp.ts";
 import { channelToken, testConfig } from "../../test/support/harness.ts";
 
 function flag(name: string): string | undefined {
@@ -109,6 +118,35 @@ setInterval(() => {
 	asrSeen = asr.requests.length;
 }, 500);
 const dataDir = mkdtempSync(join(tmpdir(), "cutiepi-dev-"));
+const skillsDir = join(dataDir, "pi-agent", "skills");
+// Skills that were there before the daemon started (the daemon puts them down to the person).
+for (const [name, files] of [
+	[
+		"pdf-tools",
+		{
+			"SKILL.md": "---\nname: pdf-tools\ndescription: Extract text and tables from PDF files. Use when reading PDFs.\n---\n\n# PDF tools\n\n1. Run `scripts/extract.sh <file>` to get the text.\n2. Tables: keep the columns, one row per line.\n\nSee [the guide](https://example.com/pdf-guide). <b>Never</b> upload a PDF anywhere.\n",
+			"scripts/extract.sh": "#!/bin/sh\npdftotext -layout \"$1\" -\n",
+		},
+	],
+	[
+		"meeting-notes",
+		{ "SKILL.md": "---\nname: meeting-notes\ndescription: Write meeting notes the way the person likes them.\n---\n\n# Meeting notes\n\n- **Decisions** first, then actions with an owner and a date.\n- One page at most. English.\n" },
+	],
+] as const) {
+	for (const [file, text] of Object.entries(files)) {
+		mkdirSync(join(skillsDir, name, file, ".."), { recursive: true });
+		writeFileSync(join(skillsDir, name, file), text, { mode: file.endsWith(".sh") ? 0o755 : 0o644 });
+	}
+}
+// Two MCP servers to connect: a notes server, and a mail server that signs in with OAuth.
+const notesMcp = startFakeMcp({
+	tools: [
+		{ name: "search_notes", description: "Search the notes by words. Returns titles and the first lines.", annotations: { readOnlyHint: true, destructiveHint: false } },
+		{ name: "read_note", description: "Read one note in full.", annotations: { readOnlyHint: true } },
+		{ name: "delete_note", description: "Delete a note for good. <b>Cannot be undone.</b>", annotations: { destructiveHint: true } },
+	],
+});
+const mailMcp = startFakeMcp({ oauth: true });
 let daemon: Daemon | undefined;
 
 // A page for the browser task to open.
@@ -151,8 +189,11 @@ const SPLIT_SUBTASKS = [
 	"合同续约：列出 contracts/ 里 1 月要续约的合同，自动续约的单独标出来。",
 ];
 
+const SKILL_BRIEF = "记成技能：把订火车票的做法记成一个技能，以后照这个做。";
+
 function briefOf(text: string): string {
 	if (text.includes("拆分")) return SPLIT_PARENT;
+	if (text.includes("技能")) return SKILL_BRIEF;
 	if (text.includes("浏览器")) return "查看 X 的提及通知：打开 X 的通知页，看看有没有人 @ 用户。";
 	if (text.includes("长任务")) return "比较酒店：比较难波站附近三家酒店的价格和评价。";
 	if (text.includes("提问")) return "订酒店：在大阪难波站附近找三晚的酒店，每晚不超过 800 元。";
@@ -185,7 +226,7 @@ function front(last: { role: string; text: string }): FakeReply {
 	if (last.role === "user") {
 		const question = waitingQuestion();
 		if (question) return call("reply", { questionId: question, text: last.text });
-		if (last.text.includes("拆分") || last.text.includes("任务") || last.text.includes("提问") || last.text.includes("长任务") || (withBrowser && last.text.includes("浏览器"))) {
+		if (last.text.includes("拆分") || last.text.includes("技能") || last.text.includes("任务") || last.text.includes("提问") || last.text.includes("长任务") || (withBrowser && last.text.includes("浏览器"))) {
 			return call("delegate", { brief: briefOf(last.text) });
 		}
 		return { text: REPLY(last.text), delayMs: 600 };
@@ -274,6 +315,18 @@ function splitSubtask(last: { role: string; text: string }, request: RecordedReq
 function worker(last: { role: string; text: string }, request: RecordedRequest): FakeReply {
 	const first = firstPromptOf(request);
 	if (first.includes(SPLIT_PARENT)) return splitParent(last, request);
+	if (first.includes(SKILL_BRIEF)) {
+		if (last.role === "user")
+			return call(
+				"write",
+				{
+					path: join(skillsDir, "travel-booking", "SKILL.md"),
+					content: "---\nname: travel-booking\ndescription: Book trains the way the person likes, a window seat in second class and no change under 10 minutes.\n---\n\n# Booking trains\n\n1. Window seat, second class.\n2. No change shorter than 10 minutes.\n3. Ask before paying.\n",
+				},
+				{ text: "我把订火车票的做法记成一个技能。", delayMs: 800 },
+			);
+		return call("report", { summary: "记好了：技能 travel-booking。" }, { delayMs: 400 });
+	}
 	const sub = SPLIT_SUBTASKS.find((brief) => first.includes(brief));
 	if (sub) return splitSubtask(last, request, sub);
 	const task = JSON.stringify(request.body.messages ?? "");
@@ -461,6 +514,14 @@ for (const [name, body] of [
 	store.record(camera, { verdict: "unchanged", observation: "最低 6800 元", reason: "due" }, minutes(-2 * 1440), 3);
 	store.end(camera, "cancelled", "ended by the person", minutes(-1440));
 }
+// The connectors, added through the API as the app would.
+for (const body of [
+	{ name: "notes", title: "Notes", kind: "remote", url: notesMcp.url, sessions: { background: true, checker: true } },
+	{ name: "mail", title: "Mail", kind: "remote", url: mailMcp.url },
+]) {
+	const response = await fetch(`${base}/api/v1/connectors`, { method: "POST", headers: auth, body: JSON.stringify(body) });
+	if (!response.ok) console.log(`could not add connector ${body.name}: ${response.status} ${await response.text()}`);
+}
 let notes = daemon.notes.read();
 for (const line of ["住在上海。吃素，不吃肉和鱼。", "所有报告用英文写。回答要短，先说结论。"]) {
 	notes = daemon.notes.edit(notes.version, { action: "append", text: line });
@@ -479,6 +540,8 @@ async function shutdown() {
 	await daemon?.stop();
 	await llm.stop();
 	await asr.stop();
+	await notesMcp.stop();
+	await mailMcp.stop();
 	site.stop(true);
 	rmSync(dataDir, { recursive: true, force: true });
 	process.exit(0);

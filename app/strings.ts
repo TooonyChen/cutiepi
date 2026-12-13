@@ -1836,4 +1836,63 @@ export const s = {
   githubActive: (host: string | number, login: string | number) => t("app.githubActive", { host, login }),
   githubAccount: (host: string | number, login: string | number) => t("app.githubAccount", { host, login }),
   githubProblem: (problem: string | number) => t("app.githubProblem", { problem }),
+  connectorToolsFor: (n: number): string => (n === 1 ? t("app.connectorToolsOne") : t("app.connectorToolsMany", { n })),
+  /** Why the daemon refused a connector request, by its `code`, in the app's words. */
+  connectorRefusedFor: (code: string | undefined, reason: string, detail?: string): string => {
+    switch (code) {
+      case "wrong_address":
+        return t("app.connectorCodeWrongAddress");
+      case "wrong_state":
+        return t("app.connectorCodeWrongState");
+      case "no_flow":
+        return t("app.connectorCodeNoFlow");
+      case "provider_refused":
+        return t("app.connectorCodeProviderRefused", { detail: detail ?? reason });
+      case "failed":
+        return t("app.connectorCodeFailed", { detail: detail ?? reason });
+      case "no_oauth":
+        return t("app.connectorCodeNoOauth");
+      case "unknown_connector":
+        return t("app.connectorCodeUnknown");
+      default:
+        return t("app.connectorCodeOther", { reason });
+    }
+  },
+  get connectorErrName() {
+    return t("app.connectorErrName");
+  },
+  get connectorErrTitle() {
+    return t("app.connectorErrTitle");
+  },
+  get connectorErrUrl() {
+    return t("app.connectorErrUrl");
+  },
+  get connectorErrHeader() {
+    return t("app.connectorErrHeader");
+  },
+  get connectorErrClientSecret() {
+    return t("app.connectorErrClientSecret");
+  },
+  get connectorErrCommand() {
+    return t("app.connectorErrCommand");
+  },
+  get connectorErrArgs() {
+    return t("app.connectorErrArgs");
+  },
+  get connectorErrEnv() {
+    return t("app.connectorErrEnv");
+  },
+  /** A connector field the daemon refused (a dotted path), in the app's words; another keeps its reason. */
+  connectorFieldError: (field: string, reason: string): string => {
+    const head = field.split(".")[0];
+    if (field === "name") return t("app.connectorErrName");
+    if (field === "title") return t("app.connectorErrTitle");
+    if (field === "url") return t("app.connectorErrUrl");
+    if (head === "headers") return t("app.connectorErrHeader");
+    if (field === "oauth.clientSecret") return t("app.connectorErrClientSecret");
+    if (field === "command") return t("app.connectorErrCommand");
+    if (head === "args") return t("app.connectorErrArgs");
+    if (head === "env") return t("app.connectorErrEnv");
+    return t("app.connectorCodeOther", { reason });
+  },
 };

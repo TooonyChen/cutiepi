@@ -2737,3 +2737,35 @@ app.githubAccount:
 app.githubProblem:
   en: "gh did not answer: %{problem}"
   zh: "gh 没有回应：%{problem}"
+
+app.connectorErrName:
+  en: "Use lowercase letters and digits, words joined by single hyphens, starting with a letter, at most 32 characters; not “browser”, and not a name already in use."
+  zh: "要用小写字母和数字，词之间用一个连字符，以字母开头，最多 32 个字符；不能叫 browser，也不能和已有的重名。"
+
+app.connectorErrTitle:
+  en: "One line, at most 60 characters."
+  zh: "一行，最多 60 个字符。"
+
+app.connectorErrUrl:
+  en: "Use an https address (http only for localhost), without a user name, a password or a # part."
+  zh: "要填 https 地址（http 只能用于 localhost），不能带用户名、密码或 # 后面的部分。"
+
+app.connectorErrHeader:
+  en: "A header's value is one line of at most 8192 characters, and there are at most 20 headers."
+  zh: "请求头的值要是一行，最多 8192 个字符；最多 20 个请求头。"
+
+app.connectorErrClientSecret:
+  en: "A client secret needs a client ID."
+  zh: "填了客户端密钥，就要填客户端 ID。"
+
+app.connectorErrCommand:
+  en: "One program, not a shell line."
+  zh: "要填一个程序，不是一行 shell 命令。"
+
+app.connectorErrArgs:
+  en: "At most 64 arguments."
+  zh: "最多 64 个参数。"
+
+app.connectorErrEnv:
+  en: "A variable's name has only letters, digits and _, and there are at most 50."
+  zh: "变量名只能有字母、数字和下划线；最多 50 个。"
