@@ -115,7 +115,7 @@ keys are not needed. It type checks with `cd app/dev && ../../node_modules/.bin/
 ## Test
 
 ```sh
-nsh test .                                          # 170 headless tests
+nsh test .                                          # 176 headless tests
 nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # type check (TypeScript 7)
 ```
 
@@ -143,6 +143,12 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   断开连接 asking the same question as the menu, a no keeping the connection), the sections (the active one selected,
   Escape closing the window, Ctrl+, opening it again), and the window on a phone. The app tests pin the system language to Chinese (`locale: "zh-CN"`); `tests/format.test.tsx`
   also checks the English dates and schedules.
+- `tests/webSearch.test.tsx`: 设置 > 模型's 使用接口自带的联网搜索 on the fake daemon (which keeps `webSearch` per
+  model, gives the background model's in effect, and answers the search test by the model's name: a search, none, no
+  count, an endpoint that fails): the switch and its text, saved only by 保存 with the other fields; 测试搜索 with
+  unsaved values, its pending line while the form stays usable, each outcome (the unconfirmed answer as literal text,
+  first line only), a refused value under its field, nothing saved; the background model following the main model
+  and set on its own; a daemon without `webSearch`; English; a phone.
 - `tests/daemonSettings.test.tsx`: the daemon's settings on the fake daemon, which answers `GET` and `PATCH /settings`
   the model test and the model list with the daemon's checks and pushes the `settings` event: 模型 (the saved model
   shown and the key never, an empty key field sending no key, a new key sent once and gone from the tree, refusals shown
@@ -308,6 +314,15 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
     main one (跟主模型一样) or has its own (单独设置), which needs a model name; an empty endpoint or key there is the
     main model's. 历史搜索: zg's local models only, or the current one alone when the daemon lists none. A refused
     value is shown under its own field, in the app's words, by the `field` the daemon names.
+    使用接口自带的联网搜索 (`webSearch`, a shadcn-nsh Switch) says under it what it means (the queries go to the
+    endpoint's provider, each search adds tokens, often thousands) and the fallback in one line (the search API when
+    the endpoint's search is not available and one is configured); it is saved by 保存 with the model's other fields.
+    测试搜索 asks the endpoint's own search one question with what is typed, saving nothing: the button waits (it can
+    take half a minute) with a line saying so, while the rest of the form stays usable, then says under it 搜索了 (the
+    searches, tokens and seconds), 接口没有搜索, 没法确认它搜索了 with the answer's first line as literal text, or why it
+    failed; a refused value goes under its field. On the background model the switch shows the choice in effect,
+    which is the main model's unless it has its own (the daemon's view does not say which), with a line naming the
+    main model's choice and 改为跟主模型 to send `null`. A daemon without `webSearch` shows neither.
   - **渠道**: the Telegram bot's state (没有开启, 正在启动, 在运行 with the bot's name, or the error), its token (as the
     key above; 移除令牌 asks first) and the chat it serves. Until one is bound, the chats that wrote to the bot are
     listed with 绑定; once bound, the chat (with the name it had in that list) and 解除绑定.
