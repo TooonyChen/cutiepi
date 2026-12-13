@@ -147,6 +147,16 @@ export const appControls: Record<string, (daemon: Daemon) => void> = {
   },
 };
 
+/** What the subtask tests make the daemon do. */
+export const subtaskControls: Record<string, (daemon: Daemon) => void> = {
+  // The first subtask reports; its result's first line shows in the parent's row.
+  "sub-done": (daemon) => daemon.finishSubtask("t6", "上半年合计 1,204,300 元。\n明细在 result.md。"),
+  // The parent stops the second at the person's request.
+  "sub-stop": (daemon) => daemon.stopSubtask("t7", "你说下半年不用算了"),
+  // The parent finishes; talking to its finished subtask is refused then.
+  "parent-done": (daemon) => daemon.finishParent("t5"),
+};
+
 /** What the voice tests make the daemon and the microphone do. */
 export const voiceControls: Record<string, (daemon: Daemon) => void> = {
   ...Object.fromEntries(

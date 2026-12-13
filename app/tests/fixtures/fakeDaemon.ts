@@ -852,7 +852,7 @@ export function createFakeDaemon() {
         }, 0);
         return json(200, { cancelled: true });
       }
-      return json(200, { task: t });
+      return json(200, { task: { ...t, ...view(t) } });
     }
     if (path === "/triggers") return json(200, { triggers });
     const trig = path.match(/^\/triggers\/([\w-]+)(\/fire)?$/);
