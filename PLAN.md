@@ -123,6 +123,15 @@ Done when: the first prompt of a delegated task holds the notes and the person's
 
 Done when: a question one page answers is answered without a task; a request to build or change something is still delegated; a fetch of `127.0.0.1`, a private address or a redirect to one is refused; an oversized page is cut and its text cannot close the wrapper.
 
+## M13. web_fetch reads a page in the real browser
+
+- With the browser on, `web_fetch` opens a page in Camoufox when a plain request gets too little (401, 403, 429 or 503, almost no text, a notice that scripts are needed, no answer at all), at once for `x.com` and `twitter.com`, and at once with `browser: true`. Issue #8.
+- The daemon is a client of the browser tool server itself (`src/mcp-client.ts`): a new tab, the page, its visible text once it has stopped growing, the tab closed. Measured against Playwright MCP 0.0.78: a function passed to `browser_evaluate` must return within the 5 seconds an action may take.
+- The front session borrows the browser lease for one page (`frontPageReader` in `src/browser.ts`). A task that holds the browser, or the user during a takeover, is not waited for: `web_fetch` says who has it, and returns what the plain request got.
+- The address guard runs before the page is opened and on the address the browser ended up on. The text is wrapped and cut like any fetched page.
+
+Done when: a page that refuses a plain request is read through the browser and its text cannot close the wrapper; a page a plain request reads is not opened in the browser; a busy browser is reported and not waited for; the tab that was current before is current after.
+
 ## Later, not now
 
 - Relevance-based pruning of the front session's context (stub plus recall). Only worth doing once M3 shows the front window still fills too fast.
