@@ -105,6 +105,8 @@ The history is what the user saw. It is not emptied when the assistant's convers
 
 Since M9 a task in these answers may also carry `reopened`: how often it was reopened after it had finished, by the person or, since M10, by the assistant with its `message` tool (absent when never). A question in `GET /api/v1/tasks/:id` may carry `answeredBy`: `requester` (the session that delegated the task answered, normally the assistant on the person's behalf) or `person` (the person answered in the task's view). A question without it was answered by the requester.
 
+Since M15 a question the requester answered carries `withPersonMessage`: `true` when the daemon attached the person's latest message of the main conversation to the answer, because the assistant answered in a turn that message started, and `false` otherwise. Only the person's own words approve an outward step (merging, sending, paying, deleting, accepting terms), so a client can show "answered by the assistant, with your message". It is absent for the person's own answers and in records from before M15.
+
 Since M10 a running task may carry `progress`: `{"text": "Read 40 of 120 invoices.", "at": "…"}`, the latest line its session noted about where it stands, and when. It is one line, at most 200 characters. It is absent until the session notes something, and gone once the task has closed. A change of it comes as a `task` event like any other change; it does not wake the assistant. `/tasks` in a text channel shows it under the task.
 
 ### Task conversations
@@ -143,9 +145,9 @@ Each entry has `n`, `at` (when it was written) and `kind`:
 | `assistant` | `text` | What the session wrote. Only the person reads this, here |
 | `step` | `id`, `tool`, `summary`, `status`, `output`, `outputTruncated`, `outputChars`, `finishedAt` | One tool call. `summary` is one line, at most 160 characters, about what it was called with: the command, the file, the address, else its arguments as JSON. `status` is `running`, `ok`, `error`, or `interrupted` (it never finished and the session is no longer running). `output` is the first 2,000 characters of what the tool returned; when there was more, `outputTruncated` is true and `outputChars` gives the full length. `output` and `finishedAt` are absent while it runs |
 | `person` | `text` | What the person said to the task directly |
-| `requester` | `text` | What the session that gave the task (normally the assistant) wrote to it with its `message` tool: more to do, or a follow-up that reopened the task. Never the person's own words. Since M10 |
+| `requester` | `text`, `withPersonMessage` | What the session that gave the task (normally the assistant) wrote to it with its `message` tool: more to do, or a follow-up that reopened the task. Never the person's own words. `withPersonMessage` is `true` when the daemon attached the person's latest message of the main conversation to it (since M15; absent otherwise). Since M10 |
 | `question` | `questionId`, `text` | The session asked something and waits for the answer |
-| `answer` | `questionId`, `text`, `answeredBy` | The answer it got. `answeredBy` is `requester` (normally the assistant, on the person's behalf), `person`, or `nobody`: the question timed out or the task ended, and `text` says so |
+| `answer` | `questionId`, `text`, `answeredBy`, `withPersonMessage` | The answer it got. `answeredBy` is `requester` (normally the assistant, on the person's behalf), `person`, or `nobody`: the question timed out or the task ended, and `text` says so. `withPersonMessage` is `true` when the requester answered and the daemon attached the person's latest message to the answer (since M15; absent otherwise) |
 | `result` | `status`, `summary`, `failure` | The task closed: `done` or `failed`, with what it reported or why it failed |
 | `reopened` | `by` | The task had finished, and a message opened it again. `by` is `person` or `requester` (since M10; absent in older records, which were all the person) |
 | `notice` | `text` | Something the runtime told the session (a reminder to report, that the task was reopened), or a model request that failed |

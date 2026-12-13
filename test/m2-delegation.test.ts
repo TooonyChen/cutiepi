@@ -93,7 +93,8 @@ test("delegate, one clarifying question, report: the user hears only the front s
 		worker(last, request) {
 			// The worker also writes plain text. None of it may reach the user.
 			if (last.role === "user") return { text: "WORKER-PRIVATE-TEXT", ...call("ask", { question: "Which city?" }), delayMs: 150 };
-			if (last.role === "tool" && last.text === "Shanghai") {
+			// Answered in the person's turn, so the runtime attaches the person's message after the answer (M15).
+			if (last.role === "tool" && last.text.startsWith("<answer>\nShanghai\n</answer>\n<person_message>\nShanghai\n</person_message>")) {
 				return call("write", { path: resultPathIn(request), content: "# Weather\nFULL-RESULT-BODY: rain in Shanghai all day." });
 			}
 			if (last.role === "tool") return { text: "WORKER-PRIVATE-TEXT", ...call("report", { summary: "Rain in Shanghai tomorrow." }) };
