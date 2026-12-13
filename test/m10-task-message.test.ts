@@ -244,6 +244,10 @@ test("after a rotation the front session of now may write to a task whose reques
 	expect(d.frontSessionId).not.toBe(oldFront);
 	// The old front session is gone, so it cannot write any more; a stranger never could.
 	await expect(d.supervisor.message("s-stranger", "t1", "Check again.")).rejects.toThrow("was not delegated by you");
+	// The front session of now sees the tasks of the one before it, so it knows which id to write to. A stranger sees none.
+	expect(d.supervisor.describeTasks(d.frontSessionId)).toContain("t1 [done]");
+	expect(d.supervisor.describeTasks(d.frontSessionId)).toContain("t2 [done]");
+	expect(d.supervisor.describeTasks("s-stranger")).toBe("You have not delegated any tasks.");
 
 	await api("/messages", { json: { text: "MESSAGE t1: Check again." } });
 	await waitFor(() => d.ledger.get("t1")?.summary === "SECOND", "the reopened task to report");

@@ -58,6 +58,9 @@ interface PendingQuestion {
 	settle(outcome: { answer: string } | { error: Error }): void;
 }
 
+/** How many tasks of earlier front sessions the tasks tool lists for the front session of now. */
+const INHERITED_TASKS_SHOWN = 20;
+
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Who writes to a task: the person from its view, or its requester with the message tool. */
@@ -439,7 +442,18 @@ export class Supervisor implements PeerOps {
 	}
 
 	describeTasks(callerId: string): string {
-		const tasks = this.deps.ledger.requestedBy(callerId);
+		const { ledger, bus } = this.deps;
+		const own = ledger.requestedBy(callerId);
+		// The front session of now can write to tasks of the front sessions before it (see mayWrite),
+		// so it sees the latest of those too. Otherwise it could not follow up on work from before a rotation.
+		const inherited =
+			this.deps.fallbackRequester?.() === callerId
+				? ledger
+						.list()
+						.filter((task) => task.requester !== callerId && !bus.has(task.requester))
+						.slice(-INHERITED_TASKS_SHOWN)
+				: [];
+		const tasks = [...inherited, ...own];
 		if (tasks.length === 0) return "You have not delegated any tasks.";
 		return tasks
 			.map((task) => {
