@@ -206,6 +206,8 @@ function Result(props: { item: Extract<TaskItem, { kind: "result" }> }) {
 
 /** What the subtask rows of a parent's conversation need: the labels, the states, the tokens, the way to a page. */
 interface SubtaskContext {
+  /** A subtask receives requester messages from its parent, not from cutiepi directly. */
+  hasParent(): boolean;
   /** A subtask's brief by id. */
   brief(id: string): string;
   /** The subtask as its parent lists it, for its state. */
@@ -315,11 +317,19 @@ function ItemView(props: { item: TaskItem; ctx: SubtaskContext }) {
       return <Steps item={props.item as typeof item} />;
     case "question":
       return <AssistantText>{s.labelled(s.taskAsks, (props.item as typeof item).text)}</AssistantText>;
+    case "requester":
+      return (
+        <AssistantText lead>
+          {s.labelled(s.taskRequesterWrote(props.ctx.hasParent(), (props.item as typeof item).withPersonMessage), (props.item as typeof item).text)}
+        </AssistantText>
+      );
     case "answer":
       return item.by === "nobody" ? (
         <NoticeRow text={s.taskNoAnswer((props.item as typeof item).text)} narrow />
       ) : (
-        <AssistantText lead>{s.labelled(s.taskAnsweredForYou, (props.item as typeof item).text)}</AssistantText>
+        <AssistantText lead>
+          {s.labelled(s.taskRequesterAnswered(props.ctx.hasParent(), (props.item as typeof item).withPersonMessage), (props.item as typeof item).text)}
+        </AssistantText>
       );
     case "result":
       return <Result item={props.item as typeof item} />;
@@ -341,7 +351,11 @@ function BlockView(props: { block: TaskBlock; now: number; ctx: SubtaskContext }
     case "day":
       return <DateSeparator label={dayLabel((props.block as typeof block).at, props.now)} />;
     case "reopened":
-      return <DateSeparator label={s.taskReopenedMarker(shortTime((props.block as typeof block).at, props.now))} />;
+      return (
+        <DateSeparator
+          label={s.taskReopenedMarker(shortTime((props.block as typeof block).at, props.now), (props.block as typeof block).by, props.ctx.hasParent())}
+        />
+      );
     case "person":
       return block.answer ? (
         <View class="flex-col gap-1.5">
@@ -539,6 +553,7 @@ export function TaskPage(props: {
   const back = () => (parentId() && props.onOpenTask ? openParent() : props.onBack());
   const subtasks = () => task()?.subtasks ?? [];
   const subtaskContext: SubtaskContext = {
+    hasParent: () => !!parentId(),
     brief: (id) => subtaskBriefs(conversation.entries(), task())[id] ?? "",
     view: (id) => subtasks().find((sub) => sub.id === id),
     tokens: (id) => listedTask(store, id)?.tokens,

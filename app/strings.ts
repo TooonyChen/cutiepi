@@ -796,8 +796,13 @@ export const s = {
   get taskAsks() {
     return t("app.taskAsks");
   },
-  get taskAnsweredForYou() {
-    return t("app.taskAnsweredForYou");
+  taskRequesterWrote: (parent: boolean, attached: boolean) => {
+    if (parent) return t("app.taskParentWrote");
+    return attached ? t("app.taskRequesterWroteWithMessage") : t("app.taskRequesterWrote");
+  },
+  taskRequesterAnswered: (parent: boolean, attached: boolean) => {
+    if (parent) return t("app.taskParentAnswered");
+    return attached ? t("app.taskRequesterAnsweredWithMessage") : t("app.taskAnsweredForYou");
   },
   get taskYouAnswered() {
     return t("app.taskYouAnswered");
@@ -806,7 +811,10 @@ export const s = {
   get taskPeer() {
     return t("app.taskPeer");
   },
-  taskReopenedMarker: (time: string) => t("app.taskReopenedMarker", { time }),
+  taskReopenedMarker: (time: string, by: "person" | "requester", parent: boolean) => {
+    if (by === "person") return t("app.taskReopenedMarker", { time });
+    return parent ? t("app.taskParentReopenedMarker", { time }) : t("app.taskRequesterReopenedMarker", { time });
+  },
   get taskResultDone() {
     return t("app.taskResultDone");
   },

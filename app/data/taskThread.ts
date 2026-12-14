@@ -13,7 +13,8 @@ export type TaskItem =
   /** A run of consecutive steps: one folded line, in the running wording while one of them runs. */
   | { kind: "steps"; key: string; steps: StepEntry[] }
   | { kind: "question"; key: string; text: string }
-  | { kind: "answer"; key: string; text: string; by: "requester" | "nobody" }
+  | { kind: "requester"; key: string; text: string; withPersonMessage: boolean }
+  | { kind: "answer"; key: string; text: string; by: "requester" | "nobody"; withPersonMessage: boolean }
   | { kind: "result"; key: string; status: "done" | "failed"; summary?: string; failure?: string; stoppedByParent?: boolean }
   | { kind: "notice"; key: string; text: string }
   | { kind: "peer"; key: string; text: string }
@@ -30,8 +31,8 @@ export type TaskBlock =
   | { kind: "day"; key: string; at: string }
   /** The person's own words: a direct message, or an answer they gave (`answer`). */
   | { kind: "person"; key: string; text: string; answer: boolean }
-  /** The task was reopened by the person's message. */
-  | { kind: "reopened"; key: string; at: string }
+  /** Entries from before the daemon recorded the sender were always the person. */
+  | { kind: "reopened"; key: string; at: string; by: "person" | "requester" }
   | { kind: "group"; key: string; items: TaskItem[] };
 
 /** The briefs of a parent's subtasks by id: from its `subtasks`, else from the entries that started them. */
@@ -95,15 +96,26 @@ export function arrangeTask(entries: readonly TaskEntry[]): TaskBlock[] {
         group = null;
         out.push({ kind: "person", key: `p${entry.n}`, text: entry.text, answer: false });
         break;
+      case "requester":
+        item({ kind: "requester", key: `m${entry.n}`, text: entry.text, withPersonMessage: entry.withPersonMessage === true });
+        break;
       case "answer":
         if (entry.answeredBy === "person") {
           group = null;
           out.push({ kind: "person", key: `p${entry.n}`, text: entry.text, answer: true });
-        } else item({ kind: "answer", key: `a${entry.n}`, text: entry.text, by: entry.answeredBy === "nobody" ? "nobody" : "requester" });
+        } else {
+          item({
+            kind: "answer",
+            key: `a${entry.n}`,
+            text: entry.text,
+            by: entry.answeredBy === "nobody" ? "nobody" : "requester",
+            withPersonMessage: entry.answeredBy === "requester" && entry.withPersonMessage === true,
+          });
+        }
         break;
       case "reopened":
         group = null;
-        out.push({ kind: "reopened", key: `r${entry.n}`, at: entry.at });
+        out.push({ kind: "reopened", key: `r${entry.n}`, at: entry.at, by: entry.by ?? "person" });
         break;
       case "brief":
         item({ kind: "brief", key: `b${entry.n}`, text: entry.text });
