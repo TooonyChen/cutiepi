@@ -489,7 +489,7 @@ test("task events update the list, and a waiting task loads its question", async
 const detailStarted: TaskView = { id: "t1", status: "running", brief: "Review notes", tokens: 0, createdAt: at(1), updatedAt: at(2), waiting: false };
 const detailFinished: TaskView = { ...detailStarted, status: "done", updatedAt: at(3), finishedAt: at(3) };
 const detailSummary = "Synthetic task result";
-function heldTaskDetails(taskList: TaskView[]) {
+function heldTaskDetails(taskList: TaskView[], readList?: () => ReturnType<HttpFetch>) {
   const daemon = fakeDaemon();
   const sockets = fakeSockets();
   const clock = fakeClock();
@@ -497,7 +497,7 @@ function heldTaskDetails(taskList: TaskView[]) {
   const json = (body: unknown, status = 200) => ({ status, text: async () => JSON.stringify(body) });
   const fetch: HttpFetch = (url, request) => {
     const path = new URL(url).pathname;
-    if (path === "/api/v1/tasks" && request.method === "GET") return Promise.resolve(json({ tasks: taskList }));
+    if (path === "/api/v1/tasks" && request.method === "GET") return readList?.() ?? Promise.resolve(json({ tasks: taskList }));
     const task = path.match(/^\/api\/v1\/tasks\/(t\d+)$/);
     if (task && request.method === "GET") {
       return new Promise((resolve) => requests.push({ id: task[1]!, answer: (body, status = 200) => resolve(json(status === 200 ? { task: body } : body, status)) }));
@@ -555,13 +555,13 @@ test("task details: reconnect refreshes changed cached results and retires pre-r
   taskList[0] = detailFinished; // Finished on a different client without a live event to this one.
   ready();
   await flush();
-  expect(requests.map((request) => request.id)).toEqual(["t1", "t2", "t1", "t2"]);
+  expect(requests.map((request) => request.id)).toEqual(["t1", "t2", "t2", "t1"]);
   requests[1]!.answer({ error: "Rejected on the old connection" }, 401);
   await obsolete;
   expect(store.connection()).toBe("open");
   expect(store.lastError()).toBe(null);
-  requests[2]!.answer({ ...detailFinished, summary: detailSummary, questions: [] });
-  requests[3]!.answer({ ...other, questions: [] });
+  requests[2]!.answer({ ...other, questions: [] });
+  requests[3]!.answer({ ...detailFinished, summary: detailSummary, questions: [] });
   await flush();
   expect(store.details().t1?.summary).toBe(detailSummary);
   expect(store.details().t2?.status).toBe("running");
@@ -577,6 +577,50 @@ test("task details: reconnect refreshes changed cached results and retires pre-r
   expect(store.details().t1?.summary).toBe(detailSummary);
   store.stop();
 });
+
+for (const overlapping of [false, true]) {
+  test(overlapping
+    ? "task details: overlapping ready preserves a first expand even if an older list fails"
+    : "task details: ready reissues a first expand even when the list fails with 503", async () => {
+    const reads: Array<(status: number, tasks?: TaskView[]) => void> = [];
+    const x = heldTaskDetails([detailStarted], () => new Promise((resolve) => {
+      reads.push((status, tasks = [detailStarted]) => resolve({
+        status,
+        text: async () => JSON.stringify(status === 200 ? { tasks } : { error: "Temporary list failure" }),
+      }));
+    }));
+    reads[0]!(200);
+    await flush();
+    const obsolete = x.store.loadTask("t1");
+    const reconnect = () => {
+      x.sockets.last().handlers.onClose();
+      x.clock.advance(500);
+      x.ready();
+    };
+    reconnect();
+    if (overlapping) {
+      // Another ready arrives while both the replacement detail and former list are held.
+      reconnect();
+      // A waiting view on the newer list ordinarily loads its detail, but the reissued
+      // explicit detail should already be in flight, not be superseded by this list.
+      reads[2]!(200, [{ ...detailStarted, waiting: true }]);
+    }
+    reads[1]!(503);
+    await flush();
+    const expected = overlapping ? ["t1", "t1", "t1"] : ["t1", "t1"];
+    expect(x.requests.map((request) => request.id)).toEqual(expected);
+
+    x.requests[0]!.answer({ error: "Old detail authorization error" }, 401);
+    if (overlapping) x.requests[1]!.answer({ error: "Obsolete reconnect detail authorization error" }, 401);
+    await obsolete;
+    x.requests[expected.length - 1]!.answer({ ...detailFinished, summary: detailSummary, questions: [] });
+    await flush();
+    expect(x.store.connection()).toBe("open");
+    expect(x.store.details().t1?.summary).toBe(detailSummary);
+    expect(x.requests).toHaveLength(expected.length);
+    x.store.stop();
+  });
+}
 
 test("a rejected token stops reconnecting", async () => {
   const { clock, sockets, store } = setup("wrong");

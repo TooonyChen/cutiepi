@@ -210,7 +210,7 @@ export function createStore(options: StoreOptions) {
     }
   }
 
-  async function refreshTasks(reconnectDetails?: ReadonlySet<string>) {
+  async function refreshTasks() {
     try {
       tasks.set((await api.tasks()).tasks);
       const cached = details();
@@ -218,7 +218,8 @@ export function createStore(options: StoreOptions) {
         const detail = cached[task.id];
         // Reconnect may have missed the live event for an already opened task.
         const changed = detail && (detail.updatedAt !== task.updatedAt || detail.status !== task.status || detail.waiting !== task.waiting);
-        if (task.waiting || changed || detailRequests.has(task.id) || reconnectDetails?.has(task.id)) void loadTask(task.id);
+        // The live event, explicit open or ready may already be fetching these details.
+        if (!detailRequests.has(task.id) && (task.waiting || changed)) void loadTask(task.id);
       }
     } catch (error) {
       fail(error);
@@ -316,10 +317,12 @@ export function createStore(options: StoreOptions) {
         connection.set("open");
         lastError.set(null);
         void catchUp(event.lastMessageId);
-        // Old HTTP results must not affect the freshly authenticated connection.
-        const reconnectDetails = new Set(detailRequests.keys());
+        // Replace pre-ready reads directly: an open detail must not depend on the
+        // list succeeding, and each retry stays discoverable on another ready.
+        const reconnectDetails = [...detailRequests.keys()];
         detailRequests.clear();
-        void refreshTasks(reconnectDetails);
+        for (const id of reconnectDetails) void loadTask(id);
+        void refreshTasks();
         void refreshTriggers();
         void refreshBrowser();
         void daemonSettings.refresh();
