@@ -218,7 +218,7 @@ test("the front session sets up a one-off reminder with its tools, and the remin
 test("the front session sets a trigger with a title for the person, and sees the titles when it lists them", async () => {
 	const brief = "每天早上查一次上海到大阪 12 月 20 日的机票价格，比现在低才告诉用户。";
 	script("unused", (last) => {
-		if (last.role === "user" && last.text === "帮我留意大阪的机票") return call("trigger_set", { name: "osaka-flights", cron: "0 8 * * *", brief, title: "大阪机票降价" });
+		if (last.role === "user" && last.text === "帮我留意大阪的机票") return call("trigger_set", { name: "osaka-flights", cron: "0 8 * * *", timezone: "Asia/Shanghai", brief, title: "大阪机票降价" });
 		if (last.role === "tool" && last.text.startsWith("Saved trigger")) return call("triggers", {});
 		if (last.role === "tool" && last.text.startsWith("now: ")) return { text: "FRONT: listed" };
 		return undefined;
@@ -228,11 +228,12 @@ test("the front session sets a trigger with a title for the person, and sees the
 	const client = await connect(running.port, channelToken(dataDir));
 
 	expect(await client.say("帮我留意大阪的机票")).toBe("FRONT: listed");
-	expect(running.triggers.list().find((trigger) => trigger.name === "osaka-flights")).toMatchObject({ title: "大阪机票降价", brief });
+	expect(running.triggers.list().find((trigger) => trigger.name === "osaka-flights")).toMatchObject({ title: "大阪机票降价", timezone: "Asia/Shanghai", brief });
 	const saved = lastMessageOf(llm.requests.filter(isFront)[1] as RecordedRequest).text;
 	expect(saved).toContain('Saved trigger osaka-flights, titled "大阪机票降价"');
+	expect(saved).toContain("Next run: " + running.triggers.nextRunAt("osaka-flights"));
 	const listed = lastMessageOf(llm.requests.filter(isFront)[2] as RecordedRequest).text;
-	expect(listed).toContain('- osaka-flights "大阪机票降价" (cron 0 8 * * *)');
+	expect(listed).toContain('- osaka-flights "大阪机票降价" (cron 0 8 * * * in Asia/Shanghai)');
 	expect(listed).toContain("- disk-space (no title) (cron 0 9 * * 1)");
 
 	// The model is told what the title is for.
@@ -247,9 +248,11 @@ test("/triggers and /fire work from the channel without going through a model", 
 	running.triggers.set({ name: "inbox", kind: "cron", schedule: "0 9 * * *", brief: "Check the inbox." });
 
 	let from = client.send({ type: "list_triggers" });
-	expect((await client.next("triggers", from)).triggers).toEqual([
+	const listed = (await client.next("triggers", from)).triggers;
+	expect(listed).toMatchObject([
 		{ name: "inbox", kind: "cron", schedule: "0 9 * * *", brief: "Check the inbox.", fired: 0, dropped: 0 },
 	]);
+	expect(listed[0]?.nextRunAt).toBe(running.triggers.nextRunAt("inbox"));
 	from = client.send({ type: "fire_trigger", name: "inbox" });
 	expect((await client.next("notice", from)).text).toBe("Trigger inbox fired.");
 	from = client.send({ type: "fire_trigger", name: "inbox" });

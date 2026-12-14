@@ -70,6 +70,8 @@ test("activity: running, watching and finished; stop, run now and delete", async
   expect(app.texts().filter((t) => t === "大阪机票降价")).toHaveLength(3);
   expect(app.texts()).toContain(shortBrief(diskBrief, 28));
   await app.press("id:task-osaka-flights");
+  expect(app.texts()).toContain("时区：Asia/Shanghai");
+  expect(app.texts().some((t) => t === "下次：2026-12-15 00:00 UTC" || (t.startsWith("下次：") && t.includes("08:00")))).toBe(true);
   await app.press("立即运行");
   await app.waitFor("text:已经开始");
   expect(calls(app)).toContain("POST /triggers/osaka-flights/fire");

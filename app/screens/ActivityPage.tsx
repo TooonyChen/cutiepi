@@ -17,7 +17,7 @@ import {
   AlertDialogTitle,
 } from "../components/ui/alert-dialog";
 import { toast } from "../components/ui/toast";
-import { dayLabel, duration, scheduleInWords, shortTime } from "../data/format";
+import { dayLabel, duration, nextRunTime, scheduleInWords, shortTime } from "../data/format";
 import { taskLabel, triggerLabel } from "../data/names";
 import type { Store } from "../data/store";
 import type { TaskDetail, TaskView, TriggerView } from "../data/types";
@@ -65,6 +65,8 @@ function triggerRow(trigger: TriggerView): TaskRow {
     status: "scheduled",
     detailText: trigger.brief,
     details: [
+      ...(trigger.kind === "cron" ? [{ label: s.scheduleTimezone(trigger.timezone ?? s.daemonTimezone), meta: "" }] : []),
+      ...(trigger.nextRunAt ? [{ label: s.nextRun(nextRunTime(trigger.nextRunAt, trigger.timezone)), meta: "" }] : []),
       { label: trigger.lastFiredAt ? s.lastRun(dayLabel(trigger.lastFiredAt, Date.now())) : s.neverRun, meta: s.fired(trigger.fired) },
     ],
     actions: [

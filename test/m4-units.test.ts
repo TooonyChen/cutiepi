@@ -127,12 +127,13 @@ test("a firing starts work only when the last one is finished and far enough bac
 	expect(firingDecision({ minIntervalS: 0, lastFiredAt: "2026-03-10T10:00:00Z" }, now, false)).toBe("fire");
 });
 
-function runnerWith(options: { running?: () => boolean; fail?: boolean } = {}) {
+function runnerWith(options: { running?: () => boolean; fail?: boolean; now?: () => Date } = {}) {
 	const started: { name: string; payload: string | undefined }[] = [];
 	const file = join(dir, "triggers.json");
 	const make = () =>
 		new TriggerRunner({
 			store: new TriggerStore(file),
+			...(options.now ? { now: options.now } : {}),
 			isRunning: () => options.running?.() ?? false,
 			async start(trigger: Trigger, payload) {
 				if (options.fail) throw new Error("no free session");
@@ -205,6 +206,54 @@ test("a trigger's title is one short line, kept on disk, cleared by a set withou
 	const old = make();
 	expect(old.list()).toEqual([{ name: "old", kind: "cron", schedule: "0 7 * * *", brief: "Old brief.", minIntervalS: 0, createdAt: "2026-01-01T00:00:00.000Z", fired: 3, dropped: 0 }]);
 	old.stop();
+});
+
+test("recurring zones survive a reload and follow Croner across a DST fold and gap", () => {
+	let now = new Date("2026-04-04T13:00:00Z");
+	const { runner, file, make } = runnerWith({ now: () => now });
+	const base = { kind: "cron" as const, schedule: "30 2 * * *", brief: "Check." };
+	runner.set({ ...base, name: "auckland", timezone: " Pacific/Auckland " });
+	runner.set({ ...base, name: "utc", timezone: "UTC" });
+	expect(runner.nextRunAt("auckland")).toBe("2026-04-04T13:30:00.000Z");
+	expect(runner.nextRunAt("utc")).toBe("2026-04-05T02:30:00.000Z");
+	now = new Date("2026-04-04T13:30:00Z");
+	// A fixed time occurs once, on the first 02:30 of the repeated hour.
+	expect(runner.nextRunAt("auckland")).toBe("2026-04-05T14:30:00.000Z");
+	expect(JSON.parse(readFileSync(file, "utf8")).triggers[0]).not.toHaveProperty("nextRunAt");
+	runner.stop();
+
+	const reloaded = make();
+	now = new Date("2026-09-26T13:00:00Z");
+	expect(reloaded.list().map((trigger) => trigger.timezone)).toEqual(["Pacific/Auckland", "UTC"]);
+	// 02:30 is missing; Croner runs this fixed-time job when the gap ends.
+	expect(reloaded.nextRunAt("auckland")).toBe("2026-09-26T14:00:00.000Z");
+	expect(reloaded.nextRunAt("utc")).toBe("2026-09-27T02:30:00.000Z");
+	reloaded.set({ ...base, name: "auckland" });
+	expect(reloaded.list().find((trigger) => trigger.name === "auckland")).not.toHaveProperty("timezone");
+	const local = new Date(now);
+	local.setHours(2, 30, 0, 0);
+	if (local <= now) local.setDate(local.getDate() + 1);
+	expect(reloaded.nextRunAt("auckland")).toBe(local.toISOString());
+	reloaded.remove("utc");
+	expect(reloaded.nextRunAt("utc")).toBeUndefined();
+	reloaded.stop();
+});
+
+test("timezone is an IANA name on cron only, and bad edits do not stop the existing job", () => {
+	const { runner } = runnerWith({ now: () => new Date("2026-12-12T01:00:00Z") });
+	const job = { name: "morning", kind: "cron" as const, schedule: "0 9 * * *", brief: "Check." };
+	runner.set({ ...job, timezone: "Pacific/Auckland" });
+	for (const timezone of ["", "+13:00", "Mars/Olympus", "Pacific/ Auckland"]) {
+		expect(() => runner.set({ ...job, timezone })).toThrow("IANA name");
+	}
+	expect(() => runner.set({ ...job, kind: "at", schedule: "2030-01-01T09:00", timezone: "UTC" })).toThrow("cron trigger");
+	expect(() => runner.set({ ...job, kind: "webhook", timezone: "UTC" })).toThrow("cron trigger");
+	expect(runner.nextRunAt("morning")).toBe("2026-12-12T20:00:00.000Z");
+	runner.set({ name: "once", kind: "at", schedule: "2031-01-01T09:00", brief: "One-off." });
+	runner.set({ name: "hook", kind: "webhook", brief: "Hook." });
+	expect(runner.nextRunAt("once")).toBeUndefined();
+	expect(runner.nextRunAt("hook")).toBeUndefined();
+	runner.stop();
 });
 
 test("ten firings in a row start one piece of work, and a webhook needs its secret", async () => {
@@ -294,6 +343,11 @@ test("what a person types becomes a command or a message", () => {
 			triggers: [{ name: "morning-check", title: "早上的天气", kind: "cron", schedule: "0 9 * * *", brief: "Check the weather.", fired: 0, dropped: 0 }],
 		}),
 	).toBe('morning-check "早上的天气" [cron 0 9 * * *] started 0, dropped 0: Check the weather.');
+	expect(renderServerMessage({
+		type: "triggers",
+		triggers: [{ name: "morning-check", kind: "cron", schedule: "0 9 * * *", timezone: "Pacific/Auckland",
+			nextRunAt: "2026-12-13T20:00:00.000Z", brief: "Check.", fired: 0, dropped: 0 }],
+	})).toBe("morning-check [cron 0 9 * * * (Pacific/Auckland)] started 0, dropped 0, next 2026-12-13T20:00:00.000Z: Check.");
 });
 
 test("a long text is cut into pieces Telegram accepts, at line breaks where there are any", () => {

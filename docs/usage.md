@@ -46,7 +46,7 @@ The main conversation does not change: only the assistant speaks there. The assi
 
 A trigger starts background work without you asking in that moment. Each firing gets a fresh background session with the trigger's brief and your notes, and no message of yours, since you did not ask for it in that moment. Its result goes to the front session, which either writes you one message or decides it is not worth one.
 
-- Ask for it in conversation: "check my inbox every morning at 9", "remind me at 5 to call Ana". The front session sets up a schedule (a five-field cron pattern in local time) or a one-off, and gives it a title of a few words that clients show you; `/triggers` shows it too. A title is optional, one line of at most 40 characters.
+- Ask for it in conversation: "check my inbox every morning at 9 Auckland time", "remind me at 5 to call Ana". The front session sets up a schedule (a five-field cron pattern with optional IANA timezone) or a one-off, and gives it a title of a few words that clients show you; `/triggers` shows it too. A title is optional, one line of at most 40 characters.
 - Webhooks are set up in `triggers.json` in the data directory, so that their secret never passes through a model. Add `{"name": "deploy-hook", "kind": "webhook", "brief": "Look at the deploy that just finished."}` to the `triggers` list and restart. The daemon adds a `secret`. Call it with `POST /hooks/deploy-hook` and `Authorization: Bearer <secret>` (or `?token=<secret>`). The request body is handed to the background session as data. The daemon listens on localhost only, so a caller on another machine needs a tunnel or reverse proxy that you set up.
 
 What keeps this from becoming noise:
@@ -57,4 +57,4 @@ What keeps this from becoming noise:
 - During quiet hours (`CUTIEPI_QUIET_HOURS`, 23:00 to 08:00 local time by default) such messages are held until the morning, and only the newest one per trigger is kept. A reply to something you just said, and the result of a task you asked for, are never held.
 - A message that no channel could take waits on disk and is handed over when a chat client connects or Telegram is reachable again.
 
-Schedules run on local time (set `TZ` to change it). Firings that fall in a time when the daemon is down are not made up for, except a one-off, which fires at the next start.
+Recurring schedules use the daemon’s local time (set `TZ` to change it) unless you name an IANA zone such as `Pacific/Auckland`. That schedule then follows the zone’s daylight-saving rules. The expanded Activity row and `/triggers` show the timezone and the next run reported by the scheduler. One-off reminders continue to use the existing local-time behavior. Firings that fall in a time when the daemon is down are not made up for, except a one-off, which fires at the next start.

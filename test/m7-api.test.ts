@@ -386,7 +386,7 @@ test("triggers can be made, changed, fired and removed, and a webhook's secret i
 
 	const made = await api("/api/v1/triggers/morning-mail", { method: "PUT", json: { kind: "cron", schedule: "30 7 * * *", brief: "Check the inbox." } });
 	expect(made.status).toBe(200);
-	expect(made.body).toEqual({ trigger: { name: "morning-mail", kind: "cron", schedule: "30 7 * * *", brief: "Check the inbox.", fired: 0, dropped: 0 } });
+	expect(made.body).toEqual({ trigger: { name: "morning-mail", kind: "cron", schedule: "30 7 * * *", brief: "Check the inbox.", fired: 0, dropped: 0, nextRunAt: running.triggers.nextRunAt("morning-mail") } });
 
 	// What is wrong is said in words a person can act on.
 	const badCron = await api("/api/v1/triggers/broken", { method: "PUT", json: { kind: "cron", schedule: "every morning", brief: "x" } });
@@ -551,13 +551,43 @@ test("a refused new conversation says why with a stable code", async () => {
 	client.close();
 });
 
+test("a recurring timezone and its live next run travel through PUT, GET and the channel", async () => {
+	echo();
+	const running = await start();
+	const path = "/api/v1/triggers/zoned";
+	const cron = { kind: "cron", schedule: "0 9 * * *", brief: "Check." };
+	const made = await api(path, { method: "PUT", json: { ...cron, timezone: "Pacific/Auckland" } });
+	expect(made.status).toBe(200);
+	expect(made.body.trigger.timezone).toBe("Pacific/Auckland");
+	expect(made.body.trigger.nextRunAt).toBe(running.triggers.nextRunAt("zoned"));
+	expect(typeof made.body.trigger.nextRunAt).toBe("string");
+	expect(made.body.trigger.nextRunAt).toMatch(/T(20|21):00:00\.000Z$/);
+	expect((await api("/api/v1/triggers")).body.triggers).toEqual([made.body.trigger]);
+
+	const client = await connect(running.port, token());
+	const from = client.send({ type: "list_triggers" });
+	expect((await client.next("triggers", from)).triggers).toEqual([made.body.trigger]);
+	client.close();
+
+	for (const timezone of [null, 42, "Mars/Olympus", "+13:00"]) {
+		const invalid = await api(path, { method: "PUT", json: { ...cron, timezone } });
+		expect(invalid.status).toBe(400);
+		expect(invalid.body.error).toContain("IANA");
+	}
+	expect((await api(path, { method: "PUT", json: { kind: "webhook", brief: "Check.", timezone: "UTC" } })).status).toBe(400);
+	expect((await api("/api/v1/triggers")).body.triggers[0].timezone).toBe("Pacific/Auckland");
+	const replaced = await api(path, { method: "PUT", json: cron });
+	expect(replaced.body.trigger).not.toHaveProperty("timezone");
+	expect(replaced.body.trigger.nextRunAt).toBe(running.triggers.nextRunAt("zoned"));
+});
+
 test("a trigger's title goes in with PUT, comes back from GET and the channel, and a PUT without one clears it", async () => {
 	echo();
 	const running = await start();
 	const brief = "每天早上查一次上海到大阪 12 月 20 日的机票价格，比现在低才告诉用户。";
 	const made = await api("/api/v1/triggers/osaka-flights", { method: "PUT", json: { kind: "cron", schedule: "0 8 * * *", brief, title: " 大阪机票降价 " } });
 	expect(made.status).toBe(200);
-	expect(made.body.trigger).toEqual({ name: "osaka-flights", title: "大阪机票降价", kind: "cron", schedule: "0 8 * * *", brief, fired: 0, dropped: 0 });
+	expect(made.body.trigger).toEqual({ name: "osaka-flights", title: "大阪机票降价", kind: "cron", schedule: "0 8 * * *", brief, fired: 0, dropped: 0, nextRunAt: running.triggers.nextRunAt("osaka-flights") });
 	expect((await api("/api/v1/triggers")).body.triggers).toEqual([made.body.trigger]);
 
 	const client = await connect(running.port, token());

@@ -207,18 +207,20 @@ What stays the same:
 `GET /api/v1/triggers`
 
 ```json
-{ "triggers": [{ "name": "morning-mail", "title": "Morning mail", "kind": "cron", "schedule": "30 7 * * *", "brief": "…", "fired": 12, "dropped": 0, "lastFiredAt": "…" }] }
+{ "triggers": [{ "name": "morning-mail", "title": "Morning mail", "kind": "cron", "schedule": "30 7 * * *", "timezone": "Pacific/Auckland", "nextRunAt": "2026-12-14T18:30:00.000Z", "brief": "…", "fired": 12, "dropped": 0, "lastFiredAt": "…" }] }
 ```
 
 `PUT /api/v1/triggers/:name` creates or replaces one:
 
 ```json
-{ "kind": "cron", "schedule": "30 7 * * *", "brief": "Check the inbox for mail that needs an answer today.", "title": "Morning mail" }
+{ "kind": "cron", "schedule": "30 7 * * *", "timezone": "Pacific/Auckland", "brief": "Check the inbox for mail that needs an answer today.", "title": "Morning mail" }
 ```
 
 - `title` is optional: a few words that name the trigger for the person, where `name` is an internal slug and `brief` the full instruction for the background session. It is one line of at most 40 characters after trimming; a longer one, a line break or a value that is not text is refused with 400 rather than cut. An empty one means no title. A trigger without a title has no `title` field, and a client shows something short of its own, such as the start of the brief.
 - PUT replaces the whole trigger: sent without `title`, the trigger has none afterwards, even if it had one.
-- `kind` is `cron` (five fields, local time), `at` (one moment, such as `2026-12-13T09:00`) or `webhook` (no schedule).
+- `kind` is `cron` (five fields), `at` (one moment, such as `2026-12-13T09:00`) or `webhook` (no schedule).
+- For cron only, optional `timezone` is a named IANA zone (e.g. `Pacific/Auckland` or `UTC`), not a numeric UTC offset. Omitting it uses daemon local time, including when replacing an existing trigger. Invalid values or a timezone on a non-cron trigger return 400.
+- For scheduled recurring jobs, `nextRunAt` is the next UTC instant from the daemon’s active Croner job, returned by PUT and GET. Clients format this timestamp rather than evaluating the cron pattern.
 - `minIntervalMinutes` is optional: a firing closer than this to the last one is dropped.
 - The name is lowercase letters, digits and hyphens.
 - For a webhook the answer also holds `secret` and `path`. The secret is shown here and nowhere else. The caller posts to `path` with `Authorization: Bearer <secret>`.

@@ -216,6 +216,11 @@ export const s = {
     return t("app.running");
   },
   lastRun: (when: string) => t("app.lastRun", { when }),
+  scheduleTimezone: (zone: string) => t("app.scheduleTimezone", { zone }),
+  get daemonTimezone() {
+    return t("app.daemonTimezone");
+  },
+  nextRun: (when: string) => t("app.nextRun", { when }),
   get neverRun() {
     return t("app.neverRun");
   },
