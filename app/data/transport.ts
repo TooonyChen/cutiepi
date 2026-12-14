@@ -40,17 +40,35 @@ export function socketOpener(connection: Connection): OpenSocket {
       };
     };
   }
+  return nativeSocketOpener(connection);
+}
+
+type NativeSocket = Pick<Awaited<ReturnType<typeof connectSocket>>, "read" | "write" | "close">;
+
+export function nativeSocketOpener(
+  connection: Connection,
+  dial: (url: string, options: { headers: Record<string, string> }) => Promise<NativeSocket> = connectSocket,
+): OpenSocket {
   return (handlers) => {
     let closedByUs = false;
-    let live: Awaited<ReturnType<typeof connectSocket>> | null = null;
+    let live: NativeSocket | null = null;
     const queue: string[] = [];
     void (async () => {
       try {
-        live = await connectSocket(socketUrl(connection, false), { headers: { authorization: `Bearer ${connection.token}` } });
-        for (const text of queue.splice(0)) await live.write(text);
-        for (;;) {
-          const data = await live.read();
-          if (data === null) break;
+        const opened = await dial(socketUrl(connection, false), { headers: { authorization: `Bearer ${connection.token}` } });
+        // Closing cannot abort the native handshake. Close its result without ever forwarding data.
+        if (closedByUs) {
+          await opened.close();
+          return;
+        }
+        live = opened;
+        for (const text of queue.splice(0)) {
+          if (closedByUs) return;
+          await opened.write(text);
+        }
+        while (!closedByUs) {
+          const data = await opened.read();
+          if (closedByUs || data === null) break;
           if (typeof data === "string") handlers.onMessage(data);
         }
       } catch {
@@ -60,12 +78,16 @@ export function socketOpener(connection: Connection): OpenSocket {
     })();
     return {
       send: (text) => {
+        if (closedByUs) throw new Error("socket is closed");
         if (live) void live.write(text);
         else queue.push(text);
       },
       close: () => {
+        if (closedByUs) return;
         closedByUs = true;
-        void live?.close();
+        queue.length = 0;
+        // A local close never reports another disconnect, even if the native close rejects.
+        void live?.close().catch(() => {});
       },
     };
   };

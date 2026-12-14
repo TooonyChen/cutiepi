@@ -11,7 +11,7 @@ import { type Config, loadConfig } from "../src/config.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { FRONT_SYSTEM_PROMPT } from "../src/front-prompt.ts";
 import { HANDOFF_WRITER_PROMPT } from "../src/handoff.ts";
-import { Timeline } from "../src/timeline.ts";
+import { Timeline, type TimelineEntry } from "../src/timeline.ts";
 import { type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf } from "./support/fake-llm.ts";
 import { channelToken, connect, testConfig, waitFor } from "./support/harness.ts";
 
@@ -112,6 +112,17 @@ test("the timeline numbers entries, pages through them and survives a restart an
 	const reloaded = new Timeline(file);
 	expect(reloaded.lastId).toBe(6);
 	expect(reloaded.append({ role: "assistant", text: "once", key: "outbox-7" }).id).toBe(6);
+});
+
+test("a complete last history entry without a newline remains intact on the next append", () => {
+	const file = join(dataDir, "timeline.jsonl");
+	const first: TimelineEntry = { id: 1, at: "2026-12-12T10:00:00Z", role: "assistant", text: "Already saved", key: "outbox-1" };
+	writeFileSync(file, JSON.stringify(first));
+	const timeline = new Timeline(file);
+	expect(timeline.append({ role: "assistant", text: "Already saved", key: "outbox-1" })).toEqual(first);
+	const next = timeline.append({ role: "assistant", text: "Next message", key: "outbox-2" });
+	expect(new Timeline(file).page({ limit: 10 }).entries).toEqual([first, next]);
+	expect(next.id).toBe(2);
 });
 
 test("allowed origins are a setting, and a malformed one is refused", () => {
@@ -239,6 +250,39 @@ test("the history is still there after a restart", async () => {
 
 	await start();
 	expect((await api("/api/v1/messages")).body.messages.map((m: any) => m.text)).toEqual(["Remember this conversation.", "Reply to: Remember this conversation."]);
+});
+
+test("an outbox message after crash recovery is still in history after the next restart", async () => {
+	echo();
+	const first = await start();
+	const client = await connect(first.port, token());
+	await client.say("Before the interruption.");
+	await first.outbox.flush();
+	client.close();
+	await first.stop();
+
+	// Simulate being interrupted during the next JSONL write, before its newline.
+	writeFileSync(join(dataDir, "timeline.jsonl"), '{"id":3,"role":"assistant","text":"cut off', { flag: "a" });
+	const recovered = await start();
+	expect((await api("/api/v1/messages")).body.messages).toHaveLength(2);
+	const notification = "The export is ready.";
+	expect(recovered.outbox.submit({ text: notification, urgent: false })).toBe("queued");
+	await recovered.outbox.flush();
+	expect(recovered.outbox.pending().map((entry) => entry.text)).toEqual([notification]);
+
+	const watcher = await connect(recovered.port, token());
+	expect(await watcher.next("assistant_message")).toMatchObject({ id: 3, text: notification });
+	await recovered.outbox.flush();
+	expect(recovered.outbox.pending()).toEqual([]);
+	watcher.close();
+	await recovered.stop();
+
+	// Delivery already drained the outbox: a new client must get the message from history.
+	await start();
+	expect((await api("/api/v1/messages?after=2")).body).toMatchObject({
+		messages: [{ id: 3, role: "assistant", text: notification }],
+		hasMore: false,
+	});
 });
 
 test("a message can be sent over HTTP, and every open client sees both sides of it", async () => {
