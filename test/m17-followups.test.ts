@@ -24,6 +24,7 @@ import { endpointSearch } from "../src/endpoint-search.ts";
 import { SearchRouter } from "../src/search-router.ts";
 import { createWebTools, type WebSearchToolOptions } from "../src/web-tools.ts";
 import { conversationOf, type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf, toolNamesOf } from "./support/fake-llm.ts";
+import { startFakeTelegram } from "./support/fake-telegram.ts";
 import { channelToken, connect, testConfig, waitFor } from "./support/harness.ts";
 
 setDefaultTimeout(60_000);
@@ -461,6 +462,102 @@ test("a change reaches the person in one short message with the evidence, throug
 	expect(woke.text).toMatch(/^<peer_message type="result" followup="f1" verdict="changed" from="followup-checker">/);
 	expect(woke.text).toContain("2380 yuan");
 	expect(running.outbox.pending()).toEqual([]);
+});
+
+test("an open client receives new follow-ups and direct replies while Telegram is blocked", async () => {
+	script(changed);
+	const telegram = startFakeTelegram();
+	const earlier = "Earlier separate notification";
+	const finding = "FRONT: The Osaka fare fell to 1890 yuan. (https://example.com/fares/sha-kix)";
+	const question = "Can this open chat still answer?";
+	const direct = `FRONT: heard "${question}"`;
+	const expected = [earlier, finding, direct];
+	let release = () => {};
+	const hold = new Promise<void>((resolve) => { release = resolve; });
+	let started = false;
+	telegram.failSends = true;
+	telegram.beforeSend = async (text) => {
+		if (text !== earlier || started) return;
+		started = true;
+		await hold;
+	};
+	let client: Awaited<ReturnType<typeof connect>> | undefined;
+	try {
+		const running = await start({ quietHours: "off", telegram: { token: "123:TEST", chatId: 42, apiRoot: telegram.url } });
+		const token = channelToken(dir);
+		const ws = await connect(running.port, token);
+		client = ws;
+		const barrier = async () => {
+			const from = ws.send({ type: "list_followups" });
+			await waitFor(() => ws.received.slice(from).some((message) => message.type === "followups"), "WebSocket event barrier");
+		};
+		const assistantHistory = async () => {
+			const response = await fetch(`http://127.0.0.1:${running.port}/api/v1/messages`, { headers: { authorization: `Bearer ${token}` } });
+			expect(response.status).toBe(200);
+			const json = (await response.json()) as { messages: Array<{ role: string; id: number; text: string }> };
+			return json.messages.filter((message) => message.role === "assistant").map(({ id, text }) => ({ id, text }));
+		};
+
+		running.outbox.submit({ text: earlier, urgent: false, key: "another-finding" });
+		await waitFor(() => started, "blocked Telegram send");
+		addDue(running);
+		running.followups.store.record("f1", { verdict: "unchanged", observation: "2380 yuan", reason: "due" }, new Date(Date.now() - 60_000), 3);
+		running.followups.store.change("f1", { firstCheckAt: new Date(Date.now() - 1000) }, new Date());
+		await checkNow(running);
+		await waitFor(() => running.outbox.pending().some(({ text }) => text === finding) && !running.frontBusy, "a completed follow-up");
+		ws.send({ type: "user_message", text: question });
+		await waitFor(() => running.outbox.pending().some(({ text }) => text === direct), "a queued direct answer");
+
+		await barrier();
+		expect(ws.said()).toEqual(expected);
+		const received = ws.received.flatMap((message) => {
+			if (message.type !== "assistant_message") return [];
+			if (typeof message.id !== "number") throw new Error("Sent message is missing a timeline ID");
+			return [{ id: message.id, text: message.text }];
+		});
+		expect(await assistantHistory()).toEqual(received);
+		expect(telegram.sent).toEqual([]);
+
+		release();
+		await running.outbox.flush();
+		expect(running.outbox.pending().map(({ text }) => text)).toEqual(expected);
+		expect(telegram.sent).toEqual([]);
+		await barrier();
+		expect(ws.said()).toEqual(expected);
+
+		telegram.failSends = false;
+		await running.outbox.flush();
+		await barrier();
+		expect(telegram.sent.map(({ text }) => text)).toEqual(expected);
+		expect(running.outbox.pending()).toEqual([]);
+		expect(ws.said()).toEqual(expected);
+		expect(await assistantHistory()).toEqual(received);
+	} finally {
+		release();
+		client?.close();
+		await daemon?.stop();
+		daemon = undefined;
+		await telegram.stop();
+	}
+});
+
+test("a terminal client joining with no Telegram still receives an offline queued message", async () => {
+	const running = await start({ quietHours: "off" });
+	const text = "A due notification from while the terminal was closed";
+	running.outbox.submit({ text, urgent: false, key: "offline-finding" });
+	await running.outbox.flush();
+	expect(running.outbox.pending().map((message) => message.text)).toEqual([text]);
+	const client = await connect(running.port, channelToken(dir));
+	try {
+		await waitFor(() => client.said().length > 0, "the previously queued notification");
+		await running.outbox.flush();
+		const from = client.send({ type: "list_followups" });
+		await waitFor(() => client.received.slice(from).some((message) => message.type === "followups"), "WebSocket event barrier");
+		expect(client.said()).toEqual([text]);
+		expect(running.outbox.pending()).toEqual([]);
+	} finally {
+		client.close();
+	}
 });
 
 test("a late-night finding is held by quiet hours like any proactive message", async () => {

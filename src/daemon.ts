@@ -31,7 +31,7 @@ import { createHistoryTools, createMemoryTools } from "./memory-tools.ts";
 import { listLocalEmbeddingModels } from "./embedding-models.ts";
 import { LiveModels } from "./live-models.ts";
 import { Notes } from "./notes.ts";
-import { Outbox, parseQuietHours } from "./outbox.ts";
+import { Outbox, type OutboxDelivery, parseQuietHours } from "./outbox.ts";
 import { createPeerTools, PEER_PROTOCOL_NOTE } from "./peer-tools.ts";
 import { createModelLog, type ModelLog } from "./model-log.ts";
 import { requestLogExtension } from "./request-log.ts";
@@ -1194,28 +1194,29 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		if (telegramLink.delivers() && rendered) telegramLink.sendText(rendered).catch((error: unknown) => log(`telegram: could not send: ${errorText(error)}`));
 	}
 
-	/** Hands one finished message to the user. Telegram, when set up, decides whether it arrived. */
-	/**
-	 * A message enters the history once, when it is free to go, however many attempts it
-	 * takes to hand it over. A client that connects later finds it there.
-	 */
-	const recordSaid = (text: string, id: number) =>
-		timeline.append({ role: "assistant", text, key: `outbox-${id}-${createHash("sha256").update(text).digest("hex").slice(0, 12)}` });
+	/** Presentation is independent of Telegram delivery and tied only to a live pending object. */
+	const offeredToWs = new WeakSet<OutboxDelivery>();
 
-	async function deliver(text: string, attempt: number, id: number): Promise<boolean> {
-		const entry = recordSaid(text, id);
-		const message: ServerMessage = { type: "assistant_message", text, id: entry.id, at: entry.at };
+	function announce(message: OutboxDelivery): void {
+		const { id, text } = message;
+		const entry = timeline.append({ role: "assistant", text, key: `outbox-${id}-${createHash("sha256").update(text).digest("hex").slice(0, 12)}` });
+		if (userChannel.clients() === 0 || offeredToWs.has(message)) return;
+		userChannel.send({ type: "assistant_message", text: entry.text, id: entry.id, at: entry.at });
+		offeredToWs.add(message);
+	}
+
+	async function deliver(message: OutboxDelivery): Promise<boolean> {
 		if (telegramLink.delivers()) {
-			if (attempt === 1) userChannel.send(message);
-			await telegramLink.sendText(text);
+			await telegramLink.sendText(message.text);
 			return true;
 		}
 		if (userChannel.clients() === 0) return false;
-		userChannel.send(message);
+		// A terminal client joining after the due time still gets the queued live message.
+		announce(message);
 		return true;
 	}
 
-	const outbox = new Outbox({ file: paths.outboxFile, quietHours: parseQuietHours(settings.effective.quietHours, settings.effective.quietHoursTimezone), deliver, onDue: recordSaid, log });
+	const outbox = new Outbox({ file: paths.outboxFile, quietHours: parseQuietHours(settings.effective.quietHours, settings.effective.quietHoursTimezone), deliver, onDue: announce, log });
 	const outboxTimer = setInterval(() => void outbox.flush(), OUTBOX_RETRY_MS);
 	outboxTimer.unref();
 	await settings.start();
