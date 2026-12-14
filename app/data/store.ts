@@ -149,12 +149,18 @@ export function createStore(options: StoreOptions) {
     });
   }
 
+  /** Without a receipt, neither a socket close nor a write error proves it was not delivered. */
+  function unconfirmSocketSends(key?: string) {
+    const waiting = pending();
+    const lost = (message: PendingMessage) => message.delivery === "socket" && (key === undefined || message.key === key);
+    if (waiting.some(lost)) pending.set(waiting.map((message) => lost(message) ? { ...message, delivery: "unconfirmed" } : message));
+  }
+
   function fail(error: unknown) {
     if (error instanceof ApiError && error.status === 401) {
       connection.set("unauthorized");
       stopped = true;
-      open = false;
-      socket?.close();
+      closeSocket();
       return;
     }
     lastError.set(error instanceof Error ? error.message : String(error));
@@ -314,6 +320,15 @@ export function createStore(options: StoreOptions) {
     }
   }
 
+  function closeSocket() {
+    const closing = socket;
+    socket = null;
+    open = false;
+    unconfirmSocketSends();
+    streaming.set(null);
+    closing?.close();
+  }
+
   function connect() {
     if (stopped) return;
     connection.set(attempt === 0 && !loaded() ? "connecting" : "reconnecting");
@@ -332,6 +347,7 @@ export function createStore(options: StoreOptions) {
         open = false;
         clearTriggerTimer();
         if (stopped) return;
+        unconfirmSocketSends();
         streaming.set(null);
         connection.set("reconnecting");
         const delay = Math.min(backoff.first * 2 ** attempt, backoff.max);
@@ -349,7 +365,12 @@ export function createStore(options: StoreOptions) {
     pending.set([...pending(), { key, text, at: new Date(clock.now()).toISOString(), delivery: activeSocket ? "socket" : "http" }]);
     if (activeSocket) {
       const event: ClientEvent = { type: "user_message", text };
-      activeSocket.send(JSON.stringify(event));
+      try {
+        activeSocket.send(JSON.stringify(event));
+      } catch (error) {
+        unconfirmSocketSends(key);
+        fail(error);
+      }
     } else {
       // Bind the receipt to this request, not to a same-text broadcast from another device.
       void api.postMessage(text)
@@ -458,13 +479,11 @@ export function createStore(options: StoreOptions) {
     },
     stop() {
       stopped = true;
-      open = false;
       triggerRequest++;
       clearTriggerTimer();
       if (retry !== undefined) clock.clearTimeout(retry);
       if (searchTimer !== undefined) clock.clearTimeout(searchTimer);
-      socket?.close();
-      socket = null;
+      closeSocket();
     },
     send,
     takeDraft,

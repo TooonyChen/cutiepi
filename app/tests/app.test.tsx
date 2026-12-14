@@ -240,3 +240,23 @@ test("activity: what 立即运行 came to is a toast that goes away", async () =
   await app.waitFor("text:已经开始");
   await app.waitUntil(() => !app.shows("text:已经开始"), { timeout: 8000 });
 });
+
+test("conversation: a socket write lost on close offers the draft instead of sending again", async () => {
+  const app = await open("./fixtures/ChatReconnect.fixture.tsx", { ...wide, width: 390, height: 844, locale: "en-US" });
+  const text = "This chat text was in flight when the connection closed";
+  const notice = "Delivery not confirmed. Check the conversation before sending again.";
+  await app.waitFor("text:Connection: open; POSTs: 0; error: none");
+  await app.press("Lose next socket write");
+  await app.type("label:Prompt", text);
+  await app.submit("label:Prompt");
+  expect(app.value("label:Prompt")).toBe("");
+  expect(app.texts()).toContain(text);
+  expect(app.texts()).not.toContain(notice);
+  await app.press("Disconnect fixture");
+  await app.waitFor(`text:${notice}`);
+  await app.press("Reconnect fixture");
+  await app.waitFor("text:Connection: open; POSTs: 0; error: none");
+  expect(app.texts()).toContain(notice);
+  await app.press("Restore draft");
+  expect(app.value("label:Prompt")).toBe(text);
+});

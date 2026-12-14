@@ -462,3 +462,91 @@ test("a restarted store uses HTTP until the replacement socket is ready", async 
   expect(daemon.posted).toEqual([text]);
   expect(store.pending()).toEqual([]);
 });
+
+test("a lost socket send remains recoverable through reconnect with matching peer history", async () => {
+  const text = "The peer coincidentally wrote identical text";
+  const { daemon, clock, sockets, store } = setup();
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  expect(store.send(text)).toBe(true);
+  expect(store.replying()).toBe(true);
+  sockets.last().handlers.onClose();
+  expect(store.pending().map((p) => [p.text, p.delivery])).toEqual([[text, "unconfirmed"]]);
+  expect(store.replying()).toBe(false);
+  daemon.history.push(msg(1, "user", text), msg(2, "assistant", "The peer got a reply."));
+  clock.advance(500);
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 2 });
+  await flush();
+  expect(store.messages().map((m) => m.text)).toEqual([text, "The peer got a reply."]);
+  expect(store.pending().map((p) => [p.text, p.delivery])).toEqual([[text, "unconfirmed"]]);
+  expect(sockets.opened.map((s) => s.sent.length)).toEqual([1, 0]);
+  expect(daemon.posted).toEqual([]);
+  expect(store.takeDraft(store.pending()[0]?.key ?? "")).toBe(text);
+});
+
+test("a socket closing does not change an in-flight HTTP submission", async () => {
+  let release = () => {};
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  const { sockets, store } = setup("secret", async () => {
+    await waiting;
+    return { status: 202, text: async () => JSON.stringify({ message: msg(1, "user", "First, via HTTP") }) };
+  });
+  store.start();
+  store.send("First, via HTTP");
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  store.send("Second, via socket");
+  sockets.last().handlers.onClose();
+  expect(store.pending().map((p) => p.delivery)).toEqual(["http", "unconfirmed"]);
+  release();
+  await flush();
+  expect(store.messages().map((m) => m.text)).toEqual(["First, via HTTP"]);
+  expect(store.pending().map((p) => p.delivery)).toEqual(["unconfirmed"]);
+});
+
+test("a synchronous socket write error retains a draft without retrying or throwing", async () => {
+  const daemon = fakeDaemon();
+  const sockets = fakeSockets();
+  const store = createStore({
+    api: createApi({ address: "127.0.0.1:4717", token: "secret" }, daemon.fetchImpl),
+    openSocket(handlers) {
+      return { ...sockets.open(handlers), send() { throw new Error("socket write interrupted"); } };
+    },
+    scheduler: fakeClock().scheduler,
+  });
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  expect(store.send("Do not retry me")).toBe(true);
+  expect(store.pending().map((p) => [p.text, p.delivery])).toEqual([["Do not retry me", "unconfirmed"]]);
+  expect(store.replying()).toBe(false);
+  expect(daemon.posted).toEqual([]);
+});
+
+test("an authorization closure keeps recoverable text only in the originating store", async () => {
+  const daemon = fakeDaemon();
+  const sockets = fakeSockets();
+  let revoked = false;
+  const store = createStore({
+    api: createApi({ address: "127.0.0.1:4717", token: "secret" }, async (url, request) => revoked
+      ? { status: 401, text: async () => JSON.stringify({ error: "unauthorized" }) }
+      : daemon.fetchImpl(url, request)),
+    openSocket: sockets.open,
+    scheduler: fakeClock().scheduler,
+  });
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  store.send("Belongs to the original credentials");
+  revoked = true;
+  await store.refreshTasks();
+  expect(store.connection()).toBe("unauthorized");
+  expect(sockets.last().closed).toBe(true);
+  expect(store.pending().map((p) => p.delivery)).toEqual(["unconfirmed"]);
+  expect(store.replying()).toBe(false);
+  store.stop();
+  const replacement = setup().store;
+  expect(replacement.pending()).toEqual([]);
+  expect(replacement.composerDraft()).toBe("");
+});
