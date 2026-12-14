@@ -113,6 +113,8 @@ export function startReviews(deps: ReviewServiceDeps): Reviews {
 			});
 		} finally {
 			stopListening();
+			// A review stopped in the middle of a write ends no call: the tracker is told instead.
+			deps.tracker.ended(task.id, { review: true });
 		}
 		if (outcome.ended === "refused") return { ended: "refused", detail: outcome.reason, skills: [] };
 		const detail = outcome.ended === "failed" ? deps.redact(outcome.error) : undefined;

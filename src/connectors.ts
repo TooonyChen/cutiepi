@@ -111,6 +111,8 @@ export function checkUrl(raw: unknown, field = "url"): string {
 	}
 	if (url.username || url.password) return fail(field, `${field} must not carry a user name or password; use a header`);
 	if (url.hash) return fail(field, `${field} must not have a fragment`);
+	// The URL is shown in the app and may appear in a log or an error; a key in it would be too.
+	if (url.search) return fail(field, `${field} must not carry a query string (the part after "?"): the address is shown and logged as it is. Send a key in a header instead`);
 	return url.href;
 }
 
@@ -275,8 +277,18 @@ function applyChange(current: StoredConnector, raw: Record<string, unknown>, now
 export const usesOAuth = (connector: StoredConnector) =>
 	connector.kind === "remote" && !Object.keys(connector.headers ?? {}).some((name) => name.toLowerCase() === "authorization");
 
+/** The values of a URL's query string: a connector saved before the URL had to be without one may hold a key there. */
+function queryValues(url: string | undefined): string[] {
+	try {
+		return url ? [...new URL(url).searchParams.values()].filter(Boolean) : [];
+	} catch {
+		return [];
+	}
+}
+
 /** Every secret value a connector holds, for redaction. */
 export const connectorSecrets = (connector: StoredConnector): string[] => [
+	...queryValues(connector.url),
 	...Object.values(connector.headers ?? {}),
 	...Object.values(connector.env ?? {}),
 	...(connector.oauth?.clientSecret ? [connector.oauth.clientSecret] : []),

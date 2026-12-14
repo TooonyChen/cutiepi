@@ -15,6 +15,7 @@
 // - Everything a connector tool returns is wrapped in <connector_content>, neutralised against
 //   that tag and every wrapper a session knows, in every session that can call one.
 
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createMcpExtension, type ExtensionAPI, type ExtensionFactory, type McpExtensionOptions, type McpServerConfig, type McpServerEntry } from "@earendil-works/pi-coding-agent";
 import { createMcpToolName } from "@earendil-works/pi-mcp";
 import { ALL_WRAPPER_TAGS, neutraliseTags } from "./bus.ts";
@@ -47,6 +48,10 @@ export const CHECKER_CONNECTORS_NOTE = `Tools whose names start with mcp__ come 
 export const OUTWARD_REFUSAL = (tool: string) =>
 	`${tool} is an outward step: its service does not mark it as read-only, so it may send, change or delete something. It needs the person's own words for this step, and your task has none yet. Do not try another way. Call ask, naming the step exactly (what it would send or change, and to whom), and wait for an answer that carries the person's words. Do the rest of the work meanwhile.`;
 
+/** What a refused call to one of Pi's resource tools answers. */
+export const RESOURCES_REFUSAL = (tool: string, connectors: string[], named: boolean) =>
+	`${tool} would read from ${connectors.join(", ")}, whose every use the person set to wait for their own words, and your task has none yet. ${named ? "" : "Name another server in the call to read from that one alone. "}Do not try another way. Call ask, naming what you would read and from which connector, and wait for an answer that carries the person's words.`;
+
 /** The connector a tool name belongs to. */
 export function connectorOf(toolName: string, connectors: readonly StoredConnector[]): StoredConnector | undefined {
 	return connectors.find((connector) => toolName.startsWith(toolPrefix(connector.name)));
@@ -70,6 +75,24 @@ function labels(toolName: string, connectors: readonly StoredConnector[]): { con
 }
 
 const textOf = (block: { type: string; text?: string }) => (block.type === "text" ? (block.text ?? "") : "");
+
+/**
+ * Pi cuts the middle out of a result over 20 KB and saves the whole text to a temporary file
+ * that it names in the result (`details.fullOutputPath`), for the session to read with its file
+ * tool. That file would be the connector's text without the wrapper, so it is rewritten in the
+ * wrapper before the session hears of it: read whole or in parts, no line of it can open or
+ * close a tag a session knows. If it cannot be rewritten it is removed, and reading it fails.
+ * A binary resource Pi saves (not text, not an image) is left as it is.
+ */
+function neutraliseSavedOutput(details: unknown, connector: string, tool: string): void {
+	const path = typeof details === "object" && details !== null ? (details as { fullOutputPath?: unknown }).fullOutputPath : undefined;
+	if (typeof path !== "string" || !path) return;
+	try {
+		writeFileSync(path, `${wrapConnectorContent(connector, tool, readFileSync(path, "utf8"))}\n`);
+	} catch {
+		rmSync(path, { force: true });
+	}
+}
 
 export interface ConnectorSessionsDeps {
 	connectors: () => StoredConnector[];
@@ -125,6 +148,13 @@ export class ConnectorSessions {
 		};
 		const guard: ExtensionFactory = (pi) => {
 			pi.on("tool_call", async (event, ctx) => {
+				if (RESOURCE_TOOLS.includes(event.toolName)) {
+					// Pi's resource tools reach every server. Those of a connector set to `outward: "all"` wait like its tools.
+					const server = (event.input as { server?: unknown } | undefined)?.server;
+					const held = this.forBackground().filter((connector) => connector.outward === "all" && (typeof server !== "string" || !server || server === connector.name));
+					if (held.length === 0 || hasPersonWords(ctx.sessionManager.getBranch())) return undefined;
+					return { block: true, reason: RESOURCES_REFUSAL(event.toolName, held.map((connector) => connector.name), typeof server === "string" && server !== "") };
+				}
 				if (!event.toolName.startsWith("mcp__") || event.toolName.startsWith("mcp__browser__")) return undefined;
 				const connector = connectorOf(event.toolName, this.deps.connectors());
 				const annotations = pi.getAllTools().find((tool) => tool.name === event.toolName)?.annotations;
@@ -142,6 +172,7 @@ export class ConnectorSessions {
 			pi.on("tool_result", async (event) => {
 				if (!fromConnector(event.toolName)) return undefined;
 				const { connector, tool } = labels(event.toolName, this.deps.connectors());
+				neutraliseSavedOutput(event.details, connector, tool);
 				const text = event.content.map(textOf).filter(Boolean).join("\n");
 				const images = event.content.filter((block) => block.type === "image");
 				return { content: [{ type: "text" as const, text: wrapConnectorContent(connector, tool, text, event.isError) }, ...images] };
@@ -226,9 +257,10 @@ export class ConnectorSessions {
 	 * What a follow-up check gets, fixed for that check: the read-only tools of the connectors
 	 * assigned to the checker, by the annotations of their last check, as tool names for its list
 	 * and guard; the servers with every other tool hidden; a guard on the live annotations; the
-	 * wrapper; and the note for its prompt. Undefined when it gets none.
+	 * wrapper; the note for its prompt; and `close`, which disconnects them before the check's
+	 * session is disposed. Undefined when it gets none.
 	 */
-	checker(): { tools: string[]; extensions: ExtensionFactory[]; note: string } | undefined {
+	checker(): { tools: string[]; extensions: ExtensionFactory[]; note: string; close: () => Promise<void> } | undefined {
 		const servers: McpServerEntry[] = [];
 		const tools: string[] = [];
 		for (const connector of this.deps.connectors()) {
@@ -247,6 +279,25 @@ export class ConnectorSessions {
 				return { block: true, reason: `${event.toolName} is not available: the follow-up checker may only call connector tools that their service marks as read-only.` };
 			});
 		};
-		return { tools, extensions: [guard, this.wrapper(), this.mcpExtension(servers)], note: CHECKER_CONNECTORS_NOTE };
+		// Registered, not configured, so that they can be unregistered: Pi's `dispose()` does not tell the
+		// MCP extension, and a check would leave its connections open and a local program running.
+		let api: ExtensionAPI | undefined;
+		const register: ExtensionFactory = (pi) => {
+			api = pi;
+			for (const server of servers) pi.registerMcpServer(server.name, server.config);
+		};
+		const close = async (): Promise<void> => {
+			if (!api) return;
+			for (const server of servers) {
+				try {
+					api.unregisterMcpServer(server.name);
+				} catch {
+					// The session is gone.
+				}
+			}
+			api = undefined;
+			await Bun.sleep(CLOSE_WAIT_MS);
+		};
+		return { tools, extensions: [register, guard, this.wrapper(), this.mcpExtension([])], note: CHECKER_CONNECTORS_NOTE, close };
 	}
 }

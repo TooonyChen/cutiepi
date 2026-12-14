@@ -27,6 +27,10 @@ const WRITERS = new Set(["write", "edit", "bash"]);
 /** The tools of a task's review that can change a skill (src/reviewer.ts). */
 const REVIEW_WRITERS = new Set(["write", "edit", "remove_skill"]);
 
+/** How long after a task's last shell call a change outside any call is still put down to it, once the task has ended. */
+export const SHELL_GRACE_MS = 10 * 60 * 1000;
+const sessionKey = (taskId: string, review?: boolean) => (review ? `${taskId}:review` : taskId);
+
 export interface SkillVersion {
 	/** When this version was replaced. */
 	replacedAt: string;
@@ -84,8 +88,14 @@ function readText(path: string): string {
 export class SkillTracker {
 	private entries: Record<string, Entry>;
 	private names = new Map<string, { name: string; description: string }>();
-	/** Write calls of background tasks that are running now. */
-	private inFlight = 0;
+	/**
+	 * Write calls that are running now, by the session that makes them (a task, or its review), each
+	 * by its call id. Kept per session, so that one session's call can never end another's, and so
+	 * that a session that is disposed in the middle of a call leaves none behind (`ended`).
+	 */
+	private readonly inFlight = new Map<string, Set<string>>();
+	/** The tasks that ran a shell command, with when their latest one ended and whether their session is still there. */
+	private readonly shells = new Map<string, { at: number; live: boolean }>();
 	private readonly listeners = new Set<(changes: SkillChange[]) => void>();
 
 	constructor(
@@ -176,9 +186,38 @@ export class SkillTracker {
 		return changes;
 	}
 
-	/** The person's look, unless a task's write is running: then that task's own look follows. */
+	/**
+	 * The look outside any write call, unless a task's write is running: then that task's own look
+	 * follows. A change found here was made by the person, or by a program a task left running in
+	 * its shell after the call that started it had returned; the two cannot be told apart. So it is
+	 * put down to the task that used its shell last, while that task still runs or ended its last
+	 * shell call within SHELL_GRACE_MS, and to the person only when there is no such task: a skill
+	 * a task planted must not read "added by the person".
+	 */
 	scanForPerson(): SkillChange[] {
-		return this.inFlight > 0 ? [] : this.scan();
+		for (const calls of this.inFlight.values()) if (calls.size > 0) return [];
+		const task = this.lastShellTask();
+		return this.scan(task ? { task } : {});
+	}
+
+	private lastShellTask(): string | undefined {
+		const now = this.now().getTime();
+		let latest: { task: string; at: number } | undefined;
+		for (const [task, shell] of this.shells) {
+			if (!shell.live && now - shell.at > SHELL_GRACE_MS) {
+				this.shells.delete(task);
+				continue;
+			}
+			if (!latest || shell.at > latest.at) latest = { task, at: shell.at };
+		}
+		return latest?.task;
+	}
+
+	/** A watched session is being disposed: whatever call it had running is over. */
+	ended(taskId: string, options: { review?: boolean } = {}): void {
+		this.inFlight.delete(sessionKey(taskId, options.review));
+		const shell = options.review ? undefined : this.shells.get(taskId);
+		if (shell) shell.live = false;
 	}
 
 	/** The skills with who wrote them, when, and how many earlier versions are kept. */
@@ -218,14 +257,23 @@ export class SkillTracker {
 	 */
 	watch(taskId: string, options: { review?: boolean } = {}): ExtensionFactory {
 		const writers = options.review ? REVIEW_WRITERS : WRITERS;
+		const key = sessionKey(taskId, options.review);
+		// Pi ends every call it started (also a blocked or refused one) with `tool_execution_end`, and
+		// both events carry the call's id.
+		const idOf = (event: { toolCallId?: string; toolName: string }) => event.toolCallId ?? event.toolName;
 		return (pi) => {
 			pi.on("tool_call", async (event) => {
-				if (writers.has(event.toolName)) this.inFlight++;
+				if (!writers.has(event.toolName)) return undefined;
+				const calls = this.inFlight.get(key) ?? new Set<string>();
+				calls.add(idOf(event));
+				this.inFlight.set(key, calls);
+				if (event.toolName === "bash" && !options.review) this.shells.set(taskId, { at: this.now().getTime(), live: true });
 				return undefined;
 			});
 			pi.on("tool_execution_end", async (event) => {
 				if (!writers.has(event.toolName)) return;
-				this.inFlight = Math.max(0, this.inFlight - 1);
+				this.inFlight.get(key)?.delete(idOf(event));
+				if (event.toolName === "bash" && !options.review) this.shells.set(taskId, { at: this.now().getTime(), live: true });
 				this.scan({ task: taskId, ...(options.review ? { review: true } : {}) });
 			});
 		};

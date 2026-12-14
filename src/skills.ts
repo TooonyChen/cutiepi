@@ -80,7 +80,6 @@ const MAX_FILES = 200;
 const SKILL_TEXT_MAX = 64 * 1024;
 const FILE_TEXT_MAX = 32 * 1024;
 const READ_TOTAL_MAX = 256 * 1024;
-const SEGMENT = /^[A-Za-z0-9._-]+$/;
 
 function walk(root: string, limit: number): SkillFile[] {
 	const files: SkillFile[] = [];
@@ -148,7 +147,10 @@ export class Skills {
 				if (diagnostic.type !== "collision" || diagnostic.path) problems.push({ path: diagnostic.path ?? dir, message: diagnostic.message });
 			}
 			for (const skill of loaded.skills) {
-				const isFolder = basename(skill.filePath) === "SKILL.md";
+				// A SKILL.md directly in the directory is one file, not the whole directory as a folder: deleting it must never take the other skills along.
+				const atRoot = basename(skill.filePath) === "SKILL.md" && resolve(skill.baseDir) === resolve(dir);
+				if (atRoot) problems.push({ path: skill.filePath, message: "A SKILL.md directly in the skills directory makes the whole directory one skill, so tasks see no other skill until it is deleted or moved into a folder of its own." });
+				const isFolder = basename(skill.filePath) === "SKILL.md" && !atRoot;
 				const folder = isFolder ? skill.baseDir : skill.filePath;
 				const rel = relative(dir, folder).split(sep).join("/");
 				const files = isFolder ? walk(skill.baseDir, MAX_FILES) : [{ path: basename(skill.filePath), size: statSync(skill.filePath).size }];
@@ -232,7 +234,8 @@ export class Skills {
 		if (source === "bundled") return this.get(id) ? { refused: "bundled" } : { refused: "unknown_skill" };
 		if (source !== "added" || !rest) return { refused: "unknown_skill" };
 		const segments = rest.split("/");
-		if (segments.some((segment) => !SEGMENT.test(segment) || segment === "." || segment === "..")) return { refused: "outside" };
+		// Any name a folder can have (a space, another script): what counts is that the id is a listed skill and resolves inside the directory.
+		if (segments.some((segment) => segment === "" || segment === "." || segment === ".." || segment.includes("\\") || segment.includes("\0"))) return { refused: "outside" };
 		const skill = this.get(id);
 		if (!skill) return { refused: "unknown_skill" };
 		const root = realpathSync(this.deps.userDir);

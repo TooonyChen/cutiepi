@@ -184,7 +184,7 @@ export function checkerSessionSpec(options: {
 	 * tool list and the guard's list, their extensions come before the guard, and the note is added
 	 * to the prompt. Absent: no connector tools, and the prompt is unchanged.
 	 */
-	connectors?: { tools: string[]; extensions: ExtensionFactory[]; note: string };
+	connectors?: { tools: string[]; extensions: ExtensionFactory[]; note: string; close?: () => Promise<void> };
 }): SessionSpec {
 	const tools = [...checkerTools({ search: options.search }), ...(options.connectors?.tools ?? [])];
 	return {
@@ -193,6 +193,8 @@ export function checkerSessionSpec(options: {
 		tools,
 		contextFiles: false,
 		persist: false,
+		// The check's connections to its connectors end with it, a local connector's program included.
+		...(options.connectors?.close ? { beforeDispose: options.connectors.close } : {}),
 		extensions: [options.web, createVerdictTool(options.collector), ...(options.connectors?.extensions ?? []), ...(options.observers ?? []), checkerGuard(tools, options.workspace)],
 	};
 }
