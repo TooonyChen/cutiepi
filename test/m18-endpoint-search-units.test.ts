@@ -16,6 +16,7 @@ import {
 import { ENDPOINT_COOLDOWN_MS, SearchRouter } from "../src/search-router.ts";
 import { applySettingsPatch, resolveSettings, searchTarget, settingsView } from "../src/settings.ts";
 import { cleanSettings } from "../src/settings-store.ts";
+import { createWebSearchTool } from "../src/web-tools.ts";
 import { FAKE_SEARCH_ANSWER, type FakeLlm, startFakeLlm } from "./support/fake-llm.ts";
 
 setDefaultTimeout(30_000);
@@ -227,6 +228,60 @@ test("a caller that has used its endpoint searches gets the search API", async (
 	const result = await f.router.search({ target: T, query: "q", count: 5, skipEndpoint: "this turn has used its 3 endpoint searches" });
 	expect(result).toMatchObject({ ok: true, via: "search API", fellBack: "this turn has used its 3 endpoint searches", asked: false });
 	expect(f.endpointCalls).toBe(0);
+});
+
+// ---------- the tool's cap ----------
+
+/** web_search as a session gets it, with a stand-in for Pi: the tool's execute and the turn's start. */
+function searchTool(per: "turn" | "task" | "check", max: number, endpoint: () => Promise<EndpointSearchResult>, searchApiKey?: string) {
+	const state = { endpointCalls: 0, switchedOn: true };
+	const router = new SearchRouter({
+		searchApiKey: () => searchApiKey,
+		endpoint: async () => {
+			state.endpointCalls++;
+			await Bun.sleep(10);
+			return endpoint();
+		},
+		searchApi: async () => "API RESULTS",
+	});
+	let execute: ((id: string, params: { query: string }, signal?: AbortSignal) => Promise<{ details: { via?: string } }>) | undefined;
+	let startTurn = () => {};
+	const pi = {
+		on: (_event: string, handler: () => void) => void (startTurn = handler),
+		registerTool: (tool: { execute: typeof execute }) => void (execute = tool.execute),
+	};
+	createWebSearchTool({ ...(searchApiKey ? { braveApiKey: searchApiKey } : {}), search: { router, target: () => (state.switchedOn ? T : undefined), maxEndpointSearches: max, per, withFetch: false } })(pi as never);
+	const run = (n: number) => Promise.allSettled(Array.from({ length: n }, (_, i) => execute?.(`call-${i}`, { query: "q" })));
+	return { state, run, startTurn: () => startTurn() };
+}
+
+for (const [per, max] of [["turn", 3], ["task", 10], ["check", 8]] as const) {
+	test(`searches sent in one message cannot pass the cap per ${per}: the rest go to the search API`, async () => {
+		const f = searchTool(per, max, async () => OK, "brave-key");
+		const results = await f.run(max + 5);
+		expect(f.state.endpointCalls).toBe(max);
+		const via = results.map((result) => (result.status === "fulfilled" ? result.value?.details.via : "failed"));
+		expect(via.filter((one) => one === "endpoint")).toHaveLength(max);
+		expect(via.filter((one) => one === "search API")).toHaveLength(5);
+	});
+}
+
+test("a search that never asked the endpoint gives its place back, and a new turn starts the count again", async () => {
+	// While the model's own search is off the search API answers, and none of those calls counts.
+	const task = searchTool("task", 2, async () => OK, "brave-key");
+	task.state.switchedOn = false;
+	await task.run(6);
+	expect(task.state.endpointCalls).toBe(0);
+	task.state.switchedOn = true;
+	await task.run(6);
+	expect(task.state.endpointCalls).toBe(2);
+
+	const perTurn = searchTool("turn", 2, async () => OK);
+	const first = await perTurn.run(4);
+	expect(first.filter((result) => result.status === "rejected")).toHaveLength(2);
+	perTurn.startTurn();
+	await perTurn.run(2);
+	expect(perTurn.state.endpointCalls).toBe(4);
 });
 
 // ---------- settings ----------
