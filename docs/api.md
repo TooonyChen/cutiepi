@@ -31,7 +31,7 @@ From the daemon:
 
 | type | Fields | Meaning |
 |---|---|---|
-| `ready` | `sessionId`, `lastMessageId` | First message. Compare `lastMessageId` with the newest message the client has, and fetch what is missing |
+| `ready` | `sessionId`, `lastMessageId`, `busy` (optional) | First message. Compare `lastMessageId` with the newest message the client has, and fetch what is missing. When provided, `busy` is the same live-turn snapshot as in `GET /api/v1/status`, not a claim that any historical message will be answered |
 | `user_message` | `id`, `at`, `text` | The user wrote something, in this client or another one, or in Telegram |
 | `assistant_delta` | `text` | A piece of the reply being written. Not part of the history |
 | `assistant_message` | `id`, `at`, `text` | A finished message. Replaces the deltas shown so far |

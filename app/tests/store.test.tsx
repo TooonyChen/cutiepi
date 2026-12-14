@@ -153,6 +153,108 @@ test("ready loads the latest page; scrolling back loads older messages", async (
   expect(daemon.requests).toContain("GET /api/v1/messages?before=2&limit=3");
 });
 
+test("an idle ready snapshot does not turn a history-only user message into a live reply", async () => {
+  for (const busy of [false, undefined]) {
+    const { daemon, sockets, store } = setup();
+    const sent = msg(1, "user", "A message accepted by a previous process");
+    daemon.history.push(sent);
+    store.start();
+    sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: sent.id, ...(busy === undefined ? {} : { busy }) });
+    await flush();
+    expect(store.messages()).toEqual([sent]);
+    expect(store.replying()).toBe(false);
+    // A repeated event at the history cursor is not a newly accepted live turn.
+    sockets.emit({ type: "user_message", id: sent.id, text: sent.text, at: sent.at });
+    expect(store.replying()).toBe(false);
+    expect(daemon.posted).toEqual([]);
+    expect(sockets.last().sent).toEqual([]);
+    store.stop();
+  }
+});
+
+test("a ready snapshot can show active work and live events still track a new reply", async () => {
+  const { daemon, clock, sockets, store } = setup();
+  const sent = msg(1, "user", "Was the work still running?");
+  daemon.history.push(sent);
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: sent.id, busy: true });
+  await flush();
+  expect(store.replying()).toBe(true);
+  sockets.last().handlers.onClose();
+  expect(store.replying()).toBe(false);
+  clock.advance(500);
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: sent.id, busy: false });
+  await flush();
+  expect(store.replying()).toBe(false);
+
+  const live = msg(2, "user", "A new live message");
+  sockets.emit({ type: "user_message", id: live.id, text: live.text, at: live.at });
+  expect(store.replying()).toBe(true);
+  sockets.emit({ type: "assistant_delta", text: "Live answer" });
+  expect(store.replying()).toBe(true);
+  sockets.emit({ type: "assistant_message", id: 3, text: "Live answer complete.", at: at(3) });
+  expect(store.replying()).toBe(false);
+  expect(store.streaming()).toBe(null);
+  sockets.emit({ type: "user_message", id: 4, text: "Another live message", at: at(4) });
+  expect(store.replying()).toBe(true);
+  sockets.emit({ type: "error", id: 5, message: "Model unavailable", at: at(5) });
+  expect(store.replying()).toBe(false);
+  expect(daemon.posted).toEqual([]);
+  expect(sockets.opened.map((socket) => socket.sent)).toEqual([[], []]);
+  store.stop();
+});
+
+test("HTTP acceptance before its socket echo does not lose live waiting or revive older work", async () => {
+  for (const scenario of ["new", "covered by ready", "already answered"] as const) {
+    type Response = Awaited<ReturnType<HttpFetch>>;
+    let accept = (_value: Response) => {};
+    let releaseCatchUp = () => {};
+    const receipt = new Promise<Response>((resolve) => { accept = resolve; });
+    const catchUp = new Promise<void>((resolve) => { releaseCatchUp = resolve; });
+    const daemon = fakeDaemon(() => receipt);
+    const clock = fakeClock();
+    const sockets = fakeSockets();
+    const sent = msg(1, "user", "A submission from while the socket was down");
+    const store = createStore({
+      api: createApi({ address: "127.0.0.1:4717", token: "secret" }, async (url, request) => {
+        if (scenario === "covered by ready" && new URL(url).searchParams.has("after")) await catchUp;
+        return daemon.fetchImpl(url, request);
+      }),
+      openSocket: sockets.open,
+      scheduler: clock.scheduler,
+    });
+    try {
+      store.start();
+      sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0, busy: false });
+      await flush();
+      sockets.last().handlers.onClose();
+      store.send(sent.text);
+      clock.advance(500);
+      if (scenario === "covered by ready") daemon.history.push(sent);
+      sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: scenario === "covered by ready" ? 1 : 0, busy: false });
+      if (scenario === "already answered") {
+        sockets.emit({ type: "assistant_message", id: 2, at: at(2), text: "Answered before the response arrived." });
+      }
+
+      accept({ status: 202, text: async () => JSON.stringify({ message: sent }) });
+      await flush();
+      expect(store.pending()).toEqual([]);
+      expect(store.replying()).toBe(scenario === "new");
+      sockets.emit({ type: "user_message", id: sent.id, at: sent.at, text: sent.text });
+      expect(store.replying()).toBe(scenario === "new");
+      if (scenario === "new") {
+        sockets.emit({ type: "assistant_message", id: 2, at: at(2), text: "Now answered." });
+        expect(store.replying()).toBe(false);
+      }
+      expect(daemon.posted).toEqual([sent.text]);
+      expect(sockets.opened.map((socket) => socket.sent)).toEqual([[], []]);
+    } finally {
+      releaseCatchUp();
+      store.stop();
+    }
+  }
+});
+
 test("a dropped socket reconnects with backoff and catches up after the gap", async () => {
   const { daemon, clock, sockets, store } = setup();
   daemon.history.push(msg(1, "user", "hi"), msg(2, "assistant", "hello"));

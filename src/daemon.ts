@@ -870,7 +870,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const userChannel = startWsChannel(
 		{ host: config.host, port: config.port, token: channelToken, allowedOrigins: config.allowedOrigins },
 		{
-			greeting: () => ({ type: "ready", sessionId: front.session.sessionId, lastMessageId: timeline.lastId }),
+			greeting: () => ({ type: "ready", sessionId: front.session.sessionId, lastMessageId: timeline.lastId, busy: front.session.isStreaming }),
 			onClientMessage,
 			// Someone is listening now: hand over what was waiting.
 			onConnect: () => void outbox.flush(),

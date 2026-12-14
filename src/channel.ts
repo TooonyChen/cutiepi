@@ -157,7 +157,7 @@ export interface TriggerView {
 /** Sent by the daemon. */
 export type ServerMessage =
 	/** First message on a connection. `lastMessageId` tells a client whether it has to fetch history. */
-	| { type: "ready"; sessionId: string; lastMessageId?: number }
+	| { type: "ready"; sessionId: string; lastMessageId?: number; busy?: boolean }
 	| { type: "assistant_delta"; text: string }
 	/** A finished message. `id` and `at` are its place in the conversation history. */
 	| { type: "assistant_message"; text: string; id?: number; at?: string }
