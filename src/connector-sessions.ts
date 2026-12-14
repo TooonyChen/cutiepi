@@ -48,6 +48,10 @@ export const CHECKER_CONNECTORS_NOTE = `Tools whose names start with mcp__ come 
 export const OUTWARD_REFUSAL = (tool: string) =>
 	`${tool} is an outward step: its service does not mark it as read-only, so it may send, change or delete something. It needs the person's own words for this step, and your task has none yet. Do not try another way. Call ask, naming the step exactly (what it would send or change, and to whom), and wait for an answer that carries the person's words. Do the rest of the work meanwhile.`;
 
+/** What a refused call to one of Pi's resource tools answers. */
+export const RESOURCES_REFUSAL = (tool: string, connectors: string[], named: boolean) =>
+	`${tool} would read from ${connectors.join(", ")}, whose every use the person set to wait for their own words, and your task has none yet. ${named ? "" : "Name another server in the call to read from that one alone. "}Do not try another way. Call ask, naming what you would read and from which connector, and wait for an answer that carries the person's words.`;
+
 /** The connector a tool name belongs to. */
 export function connectorOf(toolName: string, connectors: readonly StoredConnector[]): StoredConnector | undefined {
 	return connectors.find((connector) => toolName.startsWith(toolPrefix(connector.name)));
@@ -144,6 +148,13 @@ export class ConnectorSessions {
 		};
 		const guard: ExtensionFactory = (pi) => {
 			pi.on("tool_call", async (event, ctx) => {
+				if (RESOURCE_TOOLS.includes(event.toolName)) {
+					// Pi's resource tools reach every server. Those of a connector set to `outward: "all"` wait like its tools.
+					const server = (event.input as { server?: unknown } | undefined)?.server;
+					const held = this.forBackground().filter((connector) => connector.outward === "all" && (typeof server !== "string" || !server || server === connector.name));
+					if (held.length === 0 || hasPersonWords(ctx.sessionManager.getBranch())) return undefined;
+					return { block: true, reason: RESOURCES_REFUSAL(event.toolName, held.map((connector) => connector.name), typeof server === "string" && server !== "") };
+				}
 				if (!event.toolName.startsWith("mcp__") || event.toolName.startsWith("mcp__browser__")) return undefined;
 				const connector = connectorOf(event.toolName, this.deps.connectors());
 				const annotations = pi.getAllTools().find((tool) => tool.name === event.toolName)?.annotations;

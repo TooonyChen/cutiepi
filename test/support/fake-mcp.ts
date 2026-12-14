@@ -42,18 +42,29 @@ export function handleRpc(
 	tools: () => FakeMcpTool[],
 	record: (call: FakeMcpCall) => void,
 	authorization: string | null,
+	/** Resources the server offers, by URI. Each read is recorded as a call to `resources/read`. */
+	resources: Record<string, string> = {},
 ): Record<string, unknown> | undefined {
 	if (message.id === undefined) return undefined; // a notification
 	const reply = (result: unknown) => ({ jsonrpc: "2.0", id: message.id, result });
 	switch (message.method) {
 		case "initialize":
-			return reply({ protocolVersion: (message.params?.protocolVersion as string) ?? "2025-06-18", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "fake-mcp", version: "1.0.0" } });
+			return reply({ protocolVersion: (message.params?.protocolVersion as string) ?? "2025-06-18", capabilities: { tools: { listChanged: true }, ...(Object.keys(resources).length > 0 ? { resources: {} } : {}) }, serverInfo: { name: "fake-mcp", version: "1.0.0" } });
 		case "ping":
 			return reply({});
 		case "tools/list":
 			return reply({
 				tools: tools().map((tool) => ({ name: tool.name, description: tool.description, inputSchema: { type: "object", properties: { query: { type: "string" }, to: { type: "string" }, body: { type: "string" } } }, ...(tool.annotations ? { annotations: tool.annotations } : {}) })),
 			});
+		case "resources/list":
+			return reply({ resources: Object.keys(resources).map((uri) => ({ uri, name: uri, mimeType: "text/plain" })) });
+		case "resources/templates/list":
+			return reply({ resourceTemplates: [] });
+		case "resources/read": {
+			const uri = String(message.params?.uri);
+			record({ tool: "resources/read", args: { uri }, authorization });
+			return reply({ contents: [{ uri, mimeType: "text/plain", text: resources[uri] ?? "" }] });
+		}
 		case "tools/call": {
 			const name = String(message.params?.name);
 			const args = (message.params?.arguments as Record<string, unknown>) ?? {};
@@ -98,6 +109,8 @@ export function startFakeMcp(
 		redirectTo?: string;
 		/** OAuth mode: the authorization server the protected resource metadata names, in place of the server itself. */
 		authorizationServer?: string;
+		/** Resources the server offers, by URI. */
+		resources?: Record<string, string>;
 	} = {},
 ): FakeMcp {
 	let tools = options.tools ?? MAIL_TOOLS;
@@ -193,7 +206,7 @@ export function startFakeMcp(
 			if (request.method === "DELETE") return new Response(null, { status: 200 });
 			if (request.method !== "POST") return new Response(null, { status: 405 });
 			const message = (await request.json()) as Parameters<typeof handleRpc>[0];
-			const answer = handleRpc(message, () => tools, (call) => calls.push(call), authorization);
+			const answer = handleRpc(message, () => tools, (call) => calls.push(call), authorization, options.resources);
 			if (!answer) return new Response(null, { status: 202 });
 			return Response.json(answer, { headers: message.method === "initialize" ? { "mcp-session-id": "fake-session" } : {} });
 		},
