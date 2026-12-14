@@ -12,9 +12,9 @@ const page = (entries:TaskEntry[],hasMore=false):TaskConversationPage => ({task,
 const turn = async()=>{for(let i=0;i<16;i++) await Promise.resolve()};
 
 function setup() {
-  const requests: Array<{ after?:number; before?:number; resolve:(p:TaskConversationPage)=>void }> = [];
+  const requests: Array<{ after?:number; before?:number; resolve:(p:TaskConversationPage)=>void; reject:(e:Error)=>void }> = [];
   const api = { taskMessages(_id:string,opts:{after?:number;before?:number}) {
-    return new Promise<TaskConversationPage>(resolve=>requests.push({...opts,resolve}));
+    return new Promise<TaskConversationPage>((resolve,reject)=>requests.push({...opts,resolve,reject}));
   }} as unknown as Api;
   const view=createTaskConversation({api,send:()=>true,fail(e){throw e},onTooOld(){}},task.id);
   return {requests,view};
@@ -139,4 +139,39 @@ test("an in-flight catch-up page does not overwrite task state received live", a
   await turn();
   expect(view.task()?.waiting).toBe(true);
   expect(view.entries().map((e) => e.n)).toEqual([1, 2]);
+});
+
+for (const pending of [false, true]) {
+  test(`a fresh follow recovers initial HTTP failure (in flight: ${pending})`, async () => {
+    const { requests, view } = setup();
+    view.start();
+    view.onDisconnect();
+    if (!pending) {
+      requests[0]!.reject(new Error("offline"));
+      await turn();
+      expect(view.state()).toBe("error");
+    }
+    view.onReconnect();
+    view.onFollowing(1);
+    if (pending) requests[0]!.reject(new Error("offline"));
+    await turn();
+    expect(requests.length).toBe(2);
+    requests[1]!.resolve(page([said(1)]));
+    await turn();
+    expect(view.state()).toBe("ready");
+    expect(view.entries().map((e) => e.n)).toEqual([1]);
+  });
+}
+
+test("an inferred interruption does not replace a completed result received live", async () => {
+  const { requests, view } = setup();
+  view.start();
+  requests[0]!.resolve(page([step(1, "running")]));
+  await turn();
+  view.onFollowing(1);
+  const completed = { ...step(1, "ok"), output: "verified output" };
+  view.onEntry(completed);
+  requests[1]!.resolve(page([step(1, "interrupted")]));
+  await turn();
+  expect(view.entries()).toEqual([completed]);
 });

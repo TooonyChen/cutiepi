@@ -73,6 +73,7 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
   let followThrough = 0;
   let httpThrough = 0;
   let ackVersion = 0;
+  let retryLoadAfterAck = false;
   let seq = 0;
 
   /** Keeps the newest of each entry by `n`, and settles the person's messages an entry now shows. */
@@ -85,8 +86,10 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
         if (typeof entry?.n !== "number") continue;
         const previous = known.get(entry.n);
         // A page requested before a live completion may arrive after it.
-        if (previous?.kind === "step" && previous.status !== "running" &&
-            entry.kind === "step" && entry.status === "running") continue;
+        // An inferred interruption also carries less evidence than the actual result.
+        if (previous?.kind === "step" && entry.kind === "step" && previous.id === entry.id &&
+            ((previous.status !== "running" && entry.status === "running") ||
+             ((previous.status === "ok" || previous.status === "error") && entry.status === "interrupted"))) continue;
         const fresh = previous === undefined;
         known.set(entry.n, entry);
         const text = fresh ? personText(entry) : undefined;
@@ -149,7 +152,12 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
   function load(): Promise<void> {
     if (!loading) loading = loadFirst().finally(() => {
       loading = null;
-      void catchUp();
+      const retry = retryLoadAfterAck;
+      retryLoadAfterAck = false;
+      if (retry && !closed && state() === "error") {
+        state.set("loading");
+        void load();
+      } else void catchUp();
     });
     return loading;
   }
@@ -263,7 +271,12 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
       revisitSteps = true;
       refreshAfterAck ||= reconnectOnNextAck;
       reconnectOnNextAck = false;
-      void catchUp();
+      if (state() === "error" && !loading) {
+        state.set("loading");
+        void load();
+      } else if (state() === "loading" || state() === "error") {
+        retryLoadAfterAck = true;
+      } else void catchUp();
     },
     onEntry(entry: TaskEntry) {
       batch(() => {
