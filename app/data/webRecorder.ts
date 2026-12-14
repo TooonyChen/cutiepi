@@ -8,7 +8,7 @@
 // Content-Security-Policy, script-src 'self', does not allow from a blob). Nothing is stored
 // or logged; the recording stays in memory until it is sent.
 
-import { type Recorder, RecorderError, type Recording, type RecordingSession, downsample, encodeWav, pickFormat } from "./recorder";
+import { type Recorder, RecorderError, type Recording, type RecordingSession, WAV_RATE, pickFormat, wavFromPcm } from "./recorder";
 
 interface Track {
   stop(): void;
@@ -47,7 +47,7 @@ interface AudioContextLike {
   createScriptProcessor(size: number, inputs: number, outputs: number): ProcessorLike;
   close(): Promise<void>;
 }
-interface BrowserGlobals {
+export interface BrowserGlobals {
   navigator?: { mediaDevices?: { getUserMedia(constraints: { audio: boolean }): Promise<Stream> } };
   MediaRecorder?: MediaRecorderClass;
   AudioContext?: new () => AudioContextLike;
@@ -60,8 +60,8 @@ export function webRecorderAvailable(): boolean {
   return typeof browser.navigator?.mediaDevices?.getUserMedia === "function";
 }
 
-async function microphone(): Promise<Stream> {
-  const media = browser.navigator?.mediaDevices;
+async function microphone(globals: BrowserGlobals): Promise<Stream> {
+  const media = globals.navigator?.mediaDevices;
   if (!media) throw new RecorderError("no_device");
   try {
     return await media.getUserMedia({ audio: true });
@@ -111,8 +111,16 @@ function withMediaRecorder(stream: Stream, type: string, Rec: MediaRecorderClass
 
 function withPcm(stream: Stream, Ctx: new () => AudioContextLike): RecordingSession {
   const context = new Ctx();
-  const source = context.createMediaStreamSource(stream);
-  const processor = context.createScriptProcessor(4096, 1, 1);
+  let source: AudioNodeLike;
+  let processor: ProcessorLike;
+  try {
+    source = context.createMediaStreamSource(stream);
+    processor = context.createScriptProcessor(4096, 1, 1);
+  } catch (error) {
+    // The caller releases the microphone; the context made here is this function's to close.
+    void context.close().catch(() => undefined);
+    throw error;
+  }
   const parts: Float32Array[] = [];
   let samples = 0;
   processor.onaudioprocess = (event) => {
@@ -130,8 +138,8 @@ function withPcm(stream: Stream, Ctx: new () => AudioContextLike): RecordingSess
     release(stream);
   };
   return {
-    // What the WAV will hold at 16 kHz, 16-bit.
-    bytes: () => 44 + Math.round((samples * 16_000) / context.sampleRate) * 2,
+    // What the WAV will hold: 16-bit, at 16 kHz or the microphone's own rate when that is lower.
+    bytes: () => 44 + Math.round((samples * Math.min(context.sampleRate, WAV_RATE)) / context.sampleRate) * 2,
     stop: async () => {
       close();
       const all = new Float32Array(samples);
@@ -141,7 +149,7 @@ function withPcm(stream: Stream, Ctx: new () => AudioContextLike): RecordingSess
         at += part.length;
       }
       parts.length = 0;
-      return { data: encodeWav(downsample(all, context.sampleRate, 16_000), 16_000), type: "audio/wav" };
+      return { data: wavFromPcm(all, context.sampleRate), type: "audio/wav" };
     },
     cancel: () => {
       close();
@@ -150,13 +158,24 @@ function withPcm(stream: Stream, Ctx: new () => AudioContextLike): RecordingSess
   };
 }
 
-export const webRecorder: Recorder = {
-  async start(accepts) {
-    const Rec = browser.MediaRecorder;
-    const format = pickFormat(accepts, (type) => !!Rec && Rec.isTypeSupported(type));
-    if (format === null || (format === "wav" && !browser.AudioContext)) throw new RecorderError("unsupported");
-    const stream = await microphone();
-    if (format !== "wav" && Rec) return withMediaRecorder(stream, format, Rec);
-    return withPcm(stream, browser.AudioContext as new () => AudioContextLike);
-  },
-};
+/** A recorder on the given browser globals (the tests give their own). */
+export function createWebRecorder(globals: BrowserGlobals): Recorder {
+  return {
+    async start(accepts) {
+      const Rec = globals.MediaRecorder;
+      const format = pickFormat(accepts, (type) => !!Rec && Rec.isTypeSupported(type));
+      if (format === null || (format === "wav" && !globals.AudioContext)) throw new RecorderError("unsupported");
+      const stream = await microphone(globals);
+      try {
+        if (format !== "wav" && Rec) return withMediaRecorder(stream, format, Rec);
+        return withPcm(stream, globals.AudioContext as new () => AudioContextLike);
+      } catch {
+        // The microphone was opened and nothing records from it: it must not stay on.
+        release(stream);
+        throw new RecorderError("unsupported");
+      }
+    },
+  };
+}
+
+export const webRecorder: Recorder = createWebRecorder(browser);

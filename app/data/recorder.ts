@@ -87,3 +87,14 @@ export function downsample(samples: Float32Array, from: number, to: number): Flo
   }
   return out;
 }
+
+/** The rate the app's own WAV is recorded at, where the microphone gives more. */
+export const WAV_RATE = 16_000;
+
+/**
+ * The microphone's PCM as a WAV file: brought down to 16 kHz when it came faster, else as it
+ * came, and the header says the rate the samples really have (a headset may give 8 kHz).
+ */
+export function wavFromPcm(samples: Float32Array, sampleRate: number): Uint8Array {
+  return encodeWav(downsample(samples, sampleRate, WAV_RATE), Math.min(sampleRate, WAV_RATE));
+}
