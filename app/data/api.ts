@@ -136,7 +136,7 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
     status: () => call<Status>("GET", "/status"),
     messages: (p: { limit?: number; before?: number; after?: number }) =>
       call<{ messages: Message[]; hasMore: boolean }>("GET", `/messages${q(p)}`),
-    postMessage: (text: string) => call<{ message: Message }>("POST", "/messages", { text }),
+    postMessage: (text: string, timezone?: string) => call<{ message: Message }>("POST", "/messages", { text, ...(timezone ? { timezone } : {}) }),
     tasks: () => call<{ tasks: TaskView[] }>("GET", "/tasks"),
     task: (id: string) => call<{ task: TaskDetail }>("GET", `/tasks/${encodeURIComponent(id)}`),
     async artifact(taskId: string, artifactId: string): Promise<Blob> {

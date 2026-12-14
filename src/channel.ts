@@ -4,10 +4,11 @@
 import type { TaskArtifact } from "./task-artifacts.ts";
 import type { FollowupView } from "./followups.ts";
 import type { ReviewView } from "./reviews.ts";
+import { clientTimezone } from "./timezone.ts";
 
 /** Sent by a client. */
 export type ClientMessage =
-	| { type: "user_message"; text: string }
+	| { type: "user_message"; text: string; timezone?: string }
 	/** Status view. The person reads the ledger; this never goes through a model. */
 	| { type: "list_tasks" }
 	/** The person stops a background task. Agents have no such power. */
@@ -336,8 +337,11 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
 		return undefined;
 	}
 	if (typeof parsed !== "object" || parsed === null) return undefined;
-	const { type, text, taskId, name } = parsed as Record<string, unknown>;
-	if (type === "user_message" && typeof text === "string" && text.trim() !== "") return { type, text };
+	const { type, text, taskId, name, timezone } = parsed as Record<string, unknown>;
+	if (type === "user_message" && typeof text === "string" && text.trim() !== "") {
+		const zone = clientTimezone(timezone);
+		return { type, text, ...(zone ? { timezone: zone } : {}) };
+	}
 	if (type === "list_tasks" || type === "new_session" || type === "list_triggers" || type === "browser_view") return { type };
 	if (type === "list_followups") return { type };
 	if (type === "browser_takeover" || type === "browser_handback") return { type };

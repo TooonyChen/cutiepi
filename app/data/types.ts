@@ -293,7 +293,7 @@ export type ServerEvent =
   | { type: "tasks" | "triggers" | "notice" | "task_message_outcome"; [key: string]: unknown };
 
 export type ClientEvent =
-  | { type: "user_message"; text: string }
+  | { type: "user_message"; text: string; timezone?: string }
   | { type: "cancel_task"; taskId: string }
   | { type: "fire_trigger"; name: string }
   | { type: "new_session" }

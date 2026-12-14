@@ -17,6 +17,7 @@ import { type FollowupApiDeps, mountFollowupRoutes } from "./followup-api.ts";
 import { type ConnectorApiDeps, mountConnectorRoutes, mountOAuthCallback } from "./connector-api.ts";
 import { mountSkillRoutes, type SkillsApiDeps } from "./skills-api.ts";
 import type { Review } from "./reviews.ts";
+import { clientTimezone } from "./timezone.ts";
 
 export const API_VERSION = 1;
 const WEBHOOK_MAX_BYTES = 256 * 1024;
@@ -57,7 +58,7 @@ export interface ApiDeps {
 	status(): StatusView;
 	messages(options: { limit: number; before?: number; after?: number }): { entries: MessageView[]; hasMore: boolean };
 	/** Records what the user wrote and hands it to the assistant. */
-	sendUserMessage(text: string): MessageView;
+	sendUserMessage(text: string, timezone?: string): MessageView;
 	tasks(): TaskView[];
 	task(id: string): TaskDetail | undefined;
 	/** A published download, scoped to the person and the task. */
@@ -207,10 +208,10 @@ export function createApi(deps: ApiDeps): Hono {
 	});
 
 	api.post("/messages", async (c) => {
-		const body = (await c.req.json().catch(() => undefined)) as { text?: unknown } | undefined;
+		const body = (await c.req.json().catch(() => undefined)) as { text?: unknown; timezone?: unknown } | undefined;
 		if (typeof body?.text !== "string" || body.text.trim() === "") return c.json(fail('send {"text": "..."}'), 400);
 		// The reply arrives over the WebSocket and in the history, not in this answer.
-		return c.json({ message: deps.sendUserMessage(body.text) }, 202);
+		return c.json({ message: deps.sendUserMessage(body.text, clientTimezone(body.timezone)) }, 202);
 	});
 
 	api.get("/tasks", (c) => c.json({ tasks: deps.tasks() }));

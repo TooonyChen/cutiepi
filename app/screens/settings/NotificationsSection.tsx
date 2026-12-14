@@ -6,6 +6,7 @@ import { Button } from "../../components/Button";
 import { Input } from "../../components/ui/input";
 import { Switch } from "../../components/ui/switch";
 import type { DaemonSettings } from "../../data/daemonSettings";
+import { deviceTimezone } from "../../data/format";
 import type { SettingsView } from "../../data/types";
 import { s } from "../../strings";
 import { Actions, DaemonGate, notify, pendingMark, Row } from "./common";
@@ -115,7 +116,7 @@ function QuietHours(props: { settings: DaemonSettings; view: () => SettingsView;
                 zoneDirty.set(true);
                 error.set(undefined);
               }}
-              placeholder="Pacific/Auckland"
+              placeholder={deviceTimezone() ?? ""}
               accessibilityLabel={s.quietTimezone}
               testID="quiet-timezone"
               invalid={!!zoneError()}

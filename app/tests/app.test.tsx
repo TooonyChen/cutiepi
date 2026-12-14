@@ -19,7 +19,7 @@ test("conversation: history with day separators, an error row, and a message tha
   await app.type("label:Prompt", "明天几点出发");
   await app.submit("label:Prompt");
   await app.waitFor("text:明天几点出发");
-  expect(calls(app)).toContain('WS {"type":"user_message","text":"明天几点出发"}');
+  expect(calls(app)).toContain('WS {"type":"user_message","text":"明天几点出发"');
   await app.waitUntil(() => app.texts().join(" ").includes("收到：明天几点出发"));
   // The echo settled the bubble: it shows once.
   expect(app.texts().filter((t) => t === "明天几点出发")).toHaveLength(1);

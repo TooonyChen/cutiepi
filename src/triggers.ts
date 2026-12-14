@@ -319,7 +319,15 @@ function sameSecret(expected: string, given: string): boolean {
 }
 
 /** Local date and time as "2026-12-13T09:05 (Saturday)", for a model to read. */
-export function localTime(date: Date): string {
+export function localTime(date: Date, timezone?: string): string {
+	if (timezone) {
+		const parts = new Intl.DateTimeFormat("en-US", {
+			timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+			hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "long", timeZoneName: "shortOffset",
+		}).formatToParts(date);
+		const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((entry) => entry.type === type)?.value ?? "";
+		return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")} (${part("weekday")}, ${timezone}, ${part("timeZoneName")})`;
+	}
 	const pad = (value: number) => String(value).padStart(2, "0");
 	const day = date.toLocaleDateString("en-US", { weekday: "long" });
 	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())} (${day})`;

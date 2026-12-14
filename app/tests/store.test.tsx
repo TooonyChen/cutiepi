@@ -226,7 +226,7 @@ test("a sent message shows at once and is settled by its echo", async () => {
   expect(store.send("  订机票  ")).toBe(true);
   expect(store.send("   ")).toBe(false);
   expect(store.pending().map((p) => p.text)).toEqual(["订机票"]);
-  expect(JSON.parse(sockets.last().sent[0] ?? "{}")).toEqual({ type: "user_message", text: "订机票" });
+  expect(JSON.parse(sockets.last().sent[0] ?? "{}")).toMatchObject({ type: "user_message", text: "订机票" });
   sockets.emit({ type: "user_message", id: 1, at: at(1), text: "订机票" });
   expect(store.pending()).toEqual([]);
   expect(store.messages().map((m) => m.text)).toEqual(["订机票"]);

@@ -115,6 +115,8 @@ interface Front {
 	startedAt: Date;
 	/** User messages this session has received. */
 	userTurns: number;
+	/** Clock metadata belongs only to this session's immediately starting user turn. */
+	armUserClock(timezone: string | undefined): void;
 	detachFromBus: () => void;
 	unbindFromChannel: () => void;
 }
@@ -619,6 +621,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 
 		const peer = createPeerTools(supervisor);
 		const calls = modelLog("front");
+		let browserTimezone: string | undefined;
+		let awaitingClockOwner = false;
 		let sendNotice: ((text: string) => void) | undefined;
 		let sendRecord: ((text: string, customType: string) => void) | undefined;
 		const noticeExtension: ExtensionFactory = (pi) => {
@@ -638,7 +642,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			extensions: [
 				peer.extension,
 				createMemoryTools({ notes, index, sessionsDir: paths.sessionsDir, seededFromSession: latest?.session, log }),
-				createTriggerTools(() => triggers),
+				createTriggerTools(() => triggers, () => new Date(), () => browserTimezone),
 				createFollowupTools(() => followups.store),
 				// Names and descriptions of the skills, read-only: the front session writes none.
 				createSkillsTool(skillViews),
@@ -664,15 +668,25 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		syncFrontTools(session);
 		personTurn = false;
 		session.subscribe((event) => {
+			if (event.type === "agent_settled") {
+				browserTimezone = undefined;
+				awaitingClockOwner = false;
+			}
 			if (event.type !== "message_end") return;
 			const message = event.message;
 			if (message.role === "user") {
+				// Pi does not expose per-message metadata for streamed/queued prompts.
+				// Never attribute another device's timezone to a later steering message.
+				if (awaitingClockOwner) awaitingClockOwner = false;
+				else browserTimezone = undefined;
 				personTurn = true;
 				lastPersonMessage =
 					typeof message.content === "string"
 						? message.content
 						: message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
 			} else if (message.role === "custom" && (message.customType.startsWith("peer.") || message.customType === "runtime.notice")) {
+				browserTimezone = undefined;
+				awaitingClockOwner = false;
 				personTurn = false;
 			}
 		});
@@ -685,6 +699,10 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			record: (text, customType = "task.talk") => sendRecord?.(text, customType),
 			startedAt: resumed?.startedAt ? new Date(resumed.startedAt) : new Date(),
 			userTurns: resumed?.messages.filter((m) => m.role === "user").length ?? 0,
+			armUserClock: (timezone) => {
+				browserTimezone = timezone;
+				awaitingClockOwner = true;
+			},
 			detachFromBus: supervisor.attach({ session, sendMessage: peer.sendMessage }),
 			unbindFromChannel: () => {},
 		};
@@ -824,7 +842,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	// ---------- the user channel ----------
 
 	/** User messages that arrived while the front session was being replaced. */
-	const held: string[] = [];
+	const held: Array<{ text: string; timezone: string | undefined }> = [];
 	/** Records of direct exchanges with tasks that arrived meanwhile. */
 	const heldRecords: string[] = [];
 	let rotating = false;
@@ -869,16 +887,24 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		return result;
 	}
 
-	const sendToFront = (text: string, respond: (message: ServerMessage) => void) => {
+	const sendToFront = (text: string, respond: (message: ServerMessage) => void, timezone?: string) => {
 		lastActivityAt = new Date();
 		front.userTurns++;
 		run.userPending = true;
 		// A message that arrives while the session is replying is queued behind the
 		// current turn. Templates and slash commands are a Pi CLI feature, not ours.
-		const prompt = () =>
-			front.session.prompt(text, { expandPromptTemplates: false, streamingBehavior: "steer" }).catch((error: unknown) => {
+		const prompt = () => {
+			const target = front;
+			return target.session.prompt(text, {
+				expandPromptTemplates: false,
+				streamingBehavior: "steer",
+				// Locked Pi fires "started" before first message admission; "queued"
+				// gives no identity with which to bind a later consumed message.
+				preflightResult: (kind) => { if (kind === "started") target.armUserClock(timezone); },
+			}).catch((error: unknown) => {
 				respond({ type: "error", message: errorText(error) });
 			});
+		};
 		// A model saved since the last turn is put in place first.
 		if (models.behind(front.session) && !front.session.isStreaming) {
 			models.sync(front.session).then(
@@ -922,21 +948,21 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 
 	// `rotate` is declared further down. It is only called once a client message arrives.
 	/** Records what the user wrote, shows it to every open client, and hands it to the front session. */
-	const receiveUserMessage = (text: string, respond: (message: ServerMessage) => void): MessageView => {
+	const receiveUserMessage = (text: string, respond: (message: ServerMessage) => void, timezone?: string): MessageView => {
 		const entry = timeline.append({ role: "user", text });
 		lastPersonAt = new Date(entry.at);
 		channel?.send({ type: "user_message", text, id: entry.id, at: entry.at });
 		// Without a model there is nobody to answer. Say so once, plainly, and keep nothing waiting.
 		if (!models.ready) tell({ type: "error", message: NO_MODEL_ANSWER });
-		else if (rotating) held.push(text);
-		else sendToFront(text, respond);
+		else if (rotating) held.push({ text, timezone });
+		else sendToFront(text, respond, timezone);
 		return messageView(entry);
 	};
 
 	const onClientMessage = (message: ClientMessage, respond: (message: ServerMessage) => void) => {
 		switch (message.type) {
 			case "user_message":
-				receiveUserMessage(message.text, respond);
+				receiveUserMessage(message.text, respond, message.timezone);
 				break;
 			case "list_tasks":
 				respond({ type: "tasks", tasks: ledger.list().map(viewOfTask) });
@@ -1065,7 +1091,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			const page = timeline.page(options);
 			return { entries: page.entries.map(messageView), hasMore: page.hasMore };
 		},
-		sendUserMessage: (text) => receiveUserMessage(text, (message) => channel?.send(message)),
+		sendUserMessage: (text, timezone) => receiveUserMessage(text, (message) => channel?.send(message), timezone),
 		tasks: () => ledger.list().map(viewOfTask),
 		task: (id) => {
 			const task = ledger.get(id);
@@ -1423,7 +1449,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			rotating = false;
 			// Whichever session is the front now gets what the user said in the meantime.
 			for (const text of heldRecords.splice(0)) front.record(text);
-			for (const text of held.splice(0)) sendToFront(text, (message) => channel?.send(message));
+			for (const { text, timezone } of held.splice(0)) sendToFront(text, (message) => channel?.send(message), timezone);
 		}
 	}
 
