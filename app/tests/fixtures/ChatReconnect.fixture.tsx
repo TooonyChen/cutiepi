@@ -11,6 +11,7 @@ const daemon = createFakeDaemon();
 let finishPost: (() => void) | undefined;
 let reconnect: (() => void) | undefined;
 let drop: (() => void) | undefined;
+let suppressSocketWrite = false;
 const attempts = signal(0);
 const store = createStore({
   api: createApi({ address: "http://127.0.0.1:4717", token: "secret" }, async (url, request) => {
@@ -27,7 +28,16 @@ const store = createStore({
       socket.close();
       handlers.onClose();
     };
-    return socket;
+    return {
+      ...socket,
+      send(text) {
+        if (suppressSocketWrite) {
+          suppressSocketWrite = false;
+          return;
+        }
+        socket.send(text);
+      },
+    };
   },
   scheduler: {
     setTimeout(fn) {
@@ -49,6 +59,7 @@ mount(() => (
         <Button size="xs" label="Reconnect fixture" onPress={() => reconnect?.()} />
         <Button size="xs" label="Lose HTTP response" onPress={() => finishPost?.()} />
       </View>
+      <Button size="xs" label="Lose next socket write" onPress={() => { suppressSocketWrite = true; }} />
       <Text>{`Connection: ${store.connection()}; POSTs: ${attempts()}; error: ${store.lastError() ?? "none"}`}</Text>
     </View>
     <ChatPage store={store} />

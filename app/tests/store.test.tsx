@@ -3,6 +3,7 @@
 import { expect, test } from "nsh/test";
 import { type HttpFetch, createApi } from "../data/api";
 import { type Scheduler, type SocketHandlers, createStore } from "../data/store";
+import { nativeSocketOpener } from "../data/transport";
 import type { Message, ServerEvent, TaskView, TriggerView } from "../data/types";
 
 const at = (n: number) => `2026-12-12T09:00:${String(n).padStart(2, "0")}.000Z`;
@@ -461,4 +462,159 @@ test("a restarted store uses HTTP until the replacement socket is ready", async 
   expect(sockets.last().sent).toEqual([]);
   expect(daemon.posted).toEqual([text]);
   expect(store.pending()).toEqual([]);
+});
+
+test("a lost socket send remains recoverable through reconnect with matching peer history", async () => {
+  const text = "The peer coincidentally wrote identical text";
+  const { daemon, clock, sockets, store } = setup();
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  expect(store.send(text)).toBe(true);
+  expect(store.replying()).toBe(true);
+  sockets.last().handlers.onClose();
+  expect(store.pending().map((p) => [p.text, p.delivery])).toEqual([[text, "unconfirmed"]]);
+  expect(store.replying()).toBe(false);
+  daemon.history.push(msg(1, "user", text), msg(2, "assistant", "The peer got a reply."));
+  clock.advance(500);
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 2 });
+  await flush();
+  expect(store.messages().map((m) => m.text)).toEqual([text, "The peer got a reply."]);
+  expect(store.pending().map((p) => [p.text, p.delivery])).toEqual([[text, "unconfirmed"]]);
+  expect(sockets.opened.map((s) => s.sent.length)).toEqual([1, 0]);
+  expect(daemon.posted).toEqual([]);
+  expect(store.takeDraft(store.pending()[0]?.key ?? "")).toBe(text);
+});
+
+test("a socket closing does not change an in-flight HTTP submission", async () => {
+  let release = () => {};
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  const { sockets, store } = setup("secret", async () => {
+    await waiting;
+    return { status: 202, text: async () => JSON.stringify({ message: msg(1, "user", "First, via HTTP") }) };
+  });
+  store.start();
+  store.send("First, via HTTP");
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  store.send("Second, via socket");
+  sockets.last().handlers.onClose();
+  expect(store.pending().map((p) => p.delivery)).toEqual(["http", "unconfirmed"]);
+  release();
+  await flush();
+  expect(store.messages().map((m) => m.text)).toEqual(["First, via HTTP"]);
+  expect(store.pending().map((p) => p.delivery)).toEqual(["unconfirmed"]);
+});
+
+test("a synchronous socket write error retains a draft without retrying or throwing", async () => {
+  const daemon = fakeDaemon();
+  const sockets = fakeSockets();
+  const store = createStore({
+    api: createApi({ address: "127.0.0.1:4717", token: "secret" }, daemon.fetchImpl),
+    openSocket(handlers) {
+      return { ...sockets.open(handlers), send() { throw new Error("socket write interrupted"); } };
+    },
+    scheduler: fakeClock().scheduler,
+  });
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  expect(store.send("Do not retry me")).toBe(true);
+  expect(store.pending().map((p) => [p.text, p.delivery])).toEqual([["Do not retry me", "unconfirmed"]]);
+  expect(store.replying()).toBe(false);
+  expect(daemon.posted).toEqual([]);
+});
+
+test("an authorization closure keeps recoverable text only in the originating store", async () => {
+  const daemon = fakeDaemon();
+  const sockets = fakeSockets();
+  let revoked = false;
+  const store = createStore({
+    api: createApi({ address: "127.0.0.1:4717", token: "secret" }, async (url, request) => revoked
+      ? { status: 401, text: async () => JSON.stringify({ error: "unauthorized" }) }
+      : daemon.fetchImpl(url, request)),
+    openSocket: sockets.open,
+    scheduler: fakeClock().scheduler,
+  });
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  store.send("Belongs to the original credentials");
+  revoked = true;
+  await store.refreshTasks();
+  expect(store.connection()).toBe("unauthorized");
+  expect(sockets.last().closed).toBe(true);
+  expect(store.pending().map((p) => p.delivery)).toEqual(["unconfirmed"]);
+  expect(store.replying()).toBe(false);
+  store.stop();
+  const replacement = setup().store;
+  expect(replacement.pending()).toEqual([]);
+  expect(replacement.composerDraft()).toBe("");
+});
+
+test("a cancelled native handshake cannot mark a reauthorized store's replacement socket ready", async () => {
+  const daemon = fakeDaemon();
+  const clock = fakeClock();
+  const connection = { address: "http://127.0.0.1:4717", token: "secret" };
+  type NativeSocket = Awaited<ReturnType<NonNullable<Parameters<typeof nativeSocketOpener>[1]>>>;
+  const dials: Array<(value: NativeSocket) => void> = [];
+  let revoked = false;
+  const store = createStore({
+    api: createApi(connection, async (url, request) => revoked
+      ? { status: 401, text: async () => JSON.stringify({ error: "unauthorized" }) }
+      : daemon.fetchImpl(url, request)),
+    openSocket: nativeSocketOpener(connection, () => new Promise<NativeSocket>((resolve) => dials.push(resolve))),
+    scheduler: clock.scheduler,
+  });
+  store.start();
+  revoked = true;
+  await store.refreshTasks();
+  expect(store.connection()).toBe("unauthorized");
+  revoked = false;
+  store.stop();
+  store.start();
+  expect(dials).toHaveLength(2);
+  let openedRead = 0;
+  let cancelledClose = 0;
+  dials[0]?.({
+    async read() {
+      return openedRead++ === 0 ? JSON.stringify({ type: "ready", sessionId: "stale", lastMessageId: 0 }) : null;
+    },
+    async write() { throw new Error("cancelled socket should not write"); },
+    async close() { cancelledClose++; },
+  });
+  await flush();
+  expect(openedRead).toBe(0);
+  expect(cancelledClose).toBe(1);
+  expect(store.connection()).toBe("connecting");
+  expect(store.sessionId()).toBe(null);
+  const text = "Send before replacement socket actually became ready";
+  expect(store.send(text)).toBe(true);
+  await flush();
+  expect(daemon.posted).toEqual([text]);
+  expect(store.pending()).toEqual([]);
+  store.stop();
+});
+
+test("an explicitly closed native reader does not forward an already pending read", async () => {
+  let finishRead = (_value: string | null) => {};
+  const read = new Promise<string | null>((resolve) => { finishRead = resolve; });
+  let readCount = 0;
+  let closed = 0;
+  let disconnects = 0;
+  const received: string[] = [];
+  const open = nativeSocketOpener({ address: "http://127.0.0.1:4717", token: "secret" }, async () => ({
+    async read() { return readCount++ === 0 ? read : null; },
+    async write() {},
+    async close() { closed++; },
+  }));
+  const socket = open({ onMessage: (text) => received.push(text), onClose: () => { disconnects++; } });
+  await flush();
+  expect(readCount).toBe(1);
+  socket.close();
+  finishRead("stale notification");
+  await flush();
+  expect(closed).toBe(1);
+  expect(received).toEqual([]);
+  expect(disconnects).toBe(0);
 });
