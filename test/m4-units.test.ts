@@ -228,12 +228,11 @@ test("recurring zones survive a reload and follow Croner across a DST fold and g
 	// 02:30 is missing; Croner runs this fixed-time job when the gap ends.
 	expect(reloaded.nextRunAt("auckland")).toBe("2026-09-26T14:00:00.000Z");
 	expect(reloaded.nextRunAt("utc")).toBe("2026-09-27T02:30:00.000Z");
-	reloaded.set({ ...base, name: "auckland" });
+	// Use a regular local afternoon to test the legacy fallback independently of DST.
+	now = new Date(2026, 6, 14, 12);
+	reloaded.set({ ...base, name: "auckland", schedule: "30 13 * * *" });
 	expect(reloaded.list().find((trigger) => trigger.name === "auckland")).not.toHaveProperty("timezone");
-	const local = new Date(now);
-	local.setHours(2, 30, 0, 0);
-	if (local <= now) local.setDate(local.getDate() + 1);
-	expect(reloaded.nextRunAt("auckland")).toBe(local.toISOString());
+	expect(reloaded.nextRunAt("auckland")).toBe(new Date(2026, 6, 14, 13, 30).toISOString());
 	reloaded.remove("utc");
 	expect(reloaded.nextRunAt("utc")).toBeUndefined();
 	reloaded.stop();
