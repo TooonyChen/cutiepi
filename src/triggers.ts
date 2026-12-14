@@ -106,7 +106,7 @@ export class TriggerStore {
 					dropped: raw.dropped ?? 0,
 				});
 			}
-			if (completed) this.save();
+			if (completed) this.save(this.triggers);
 		}
 	}
 
@@ -120,23 +120,23 @@ export class TriggerStore {
 	}
 
 	put(trigger: Trigger): void {
-		this.triggers = [...this.triggers.filter((other) => other.name !== trigger.name), { ...trigger }];
-		this.save();
+		this.save([...this.triggers.filter((other) => other.name !== trigger.name), { ...trigger }]);
 	}
 
 	remove(name: string): boolean {
-		const before = this.triggers.length;
-		this.triggers = this.triggers.filter((trigger) => trigger.name !== name);
-		if (this.triggers.length === before) return false;
-		this.save();
+		const next = this.triggers.filter((trigger) => trigger.name !== name);
+		if (next.length === this.triggers.length) return false;
+		this.save(next);
 		return true;
 	}
 
-	private save(): void {
+	private save(next: Trigger[]): void {
 		const temporary = `${this.file}.tmp`;
-		writeFileSync(temporary, `${JSON.stringify({ triggers: this.triggers }, null, 2)}\n`, { mode: 0o600 });
+		writeFileSync(temporary, `${JSON.stringify({ triggers: next }, null, 2)}\n`, { mode: 0o600 });
 		chmodSync(temporary, 0o600);
 		renameSync(temporary, this.file);
+		// Only a committed snapshot can be observed or used by a scheduled callback.
+		this.triggers = next;
 	}
 }
 
@@ -242,10 +242,12 @@ export class TriggerRunner {
 	}
 
 	remove(name: string): boolean {
+		// A refused disk write leaves the saved trigger and its running timer alone.
+		const removed = this.deps.store.remove(name);
 		this.jobs.get(name)?.stop();
 		this.jobs.delete(name);
 		this.versions.delete(name);
-		return this.deps.store.remove(name);
+		return removed;
 	}
 
 	/** One firing: from the schedule, from a webhook, or by hand. */
