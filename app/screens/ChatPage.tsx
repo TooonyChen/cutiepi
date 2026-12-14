@@ -141,6 +141,9 @@ function TaskLine(props: { task: TaskView; store: Store; onOpenTask?: (id: strin
 function QuestionCard(props: { task: TaskView; store: Store; now: number; onReply: () => void; onOpenTask?: (id: string) => void }) {
   const question = () => {
     const detail = props.store.details()[props.task.id];
+    const pendingId = props.task.pendingQuestionId;
+    // The live task event can reach Chat before the refreshed detail.
+    if (pendingId !== undefined) return detail?.questions.find((q) => q.id === pendingId);
     return detail?.questions.filter((q) => q.answer === undefined).pop();
   };
   const options = (): RecommendationOption[] => [

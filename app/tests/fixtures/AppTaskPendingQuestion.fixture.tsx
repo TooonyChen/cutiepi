@@ -7,6 +7,18 @@ mountApp({
     if (task) task.pendingQuestionId = "q2";
   },
   controls: {
+    "original-question-id": (daemon) => {
+      const task = daemon.tasks.find((item) => item.id === "t2");
+      if (!task) return;
+      task.pendingQuestionId = "q1";
+      daemon.touchTask("t2");
+    },
+    "new-question-id": (daemon) => {
+      const task = daemon.tasks.find((item) => item.id === "t2");
+      if (!task) return;
+      task.pendingQuestionId = "q2";
+      daemon.touchTask("t2");
+    },
     "deliver-question": (daemon) => {
       const task = daemon.tasks.find((item) => item.id === "t2");
       if (!task) return;
