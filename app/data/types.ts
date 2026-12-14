@@ -102,7 +102,7 @@ export interface Status {
 
 /** What the daemon pushes on the WebSocket. */
 export type ServerEvent =
-  | { type: "ready"; sessionId: string; lastMessageId: number }
+  | { type: "ready"; sessionId: string; lastMessageId: number; busy?: boolean }
   | { type: "user_message"; id: number; at: string; text: string }
   | { type: "assistant_delta"; text: string }
   | { type: "assistant_message"; id: number; at: string; text: string }

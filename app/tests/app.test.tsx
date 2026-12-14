@@ -25,6 +25,22 @@ test("conversation: history with day separators, an error row, and a message tha
   expect(app.texts().filter((t) => t === "明天几点出发")).toHaveLength(1);
 });
 
+test("conversation status follows ready snapshots, not the last user message in history", async () => {
+  const app = await open("./fixtures/ChatReadyStatus.fixture.tsx", { ...wide, locale: "en-US" });
+  const historical = "Previously accepted message, still in the history.";
+  await app.waitFor("text:Replying");
+  await app.waitFor(`text:${historical}`);
+  await app.press("Reconnect to idle daemon");
+  await app.waitFor("text:Idle");
+  expect(app.shows("text:Replying")).toBe(false);
+  expect(app.texts().filter((text) => text === historical)).toHaveLength(1);
+
+  await app.press("Reconnect to busy daemon");
+  await app.waitFor("text:Replying");
+  expect(app.texts().filter((text) => text === historical)).toHaveLength(1);
+  expect(app.texts()).toContain("Fixture sends: 0");
+});
+
 test("conversation: a lost HTTP response keeps the draft through reconnect without replacing newly typed text", async () => {
   const app = await open("./fixtures/ChatReconnect.fixture.tsx", { ...wide, width: 390, height: 844, locale: "en-US" });
   await app.waitFor("text:Connection: open; POSTs: 0; error: none");

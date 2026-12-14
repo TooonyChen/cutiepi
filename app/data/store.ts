@@ -99,6 +99,8 @@ export function createStore(options: StoreOptions) {
   const loadingOlder = signal(false);
   const loaded = signal(false);
   const streaming = signal<string | null>(null);
+  // A history tail is not evidence that the current connection owes a reply.
+  const awaitingReply = signal(false);
   const tasks = signal<TaskView[]>([]);
   const details = signal<Record<string, TaskDetail>>({});
   const triggers = signal<TriggerView[]>([]);
@@ -116,6 +118,7 @@ export function createStore(options: StoreOptions) {
 
   let socket: SocketHandle | null = null;
   let open = false;
+  let liveReplyCursor = 0;
   let stopped = false;
   let attempt = 0;
   let retry: unknown = undefined;
@@ -130,6 +133,23 @@ export function createStore(options: StoreOptions) {
     const list = messages();
     return list.length ? (list[list.length - 1] as Message).id : 0;
   };
+
+  /** Live reply state is ordered separately from history, which can arrive ahead of the socket. */
+  function noteLiveUser(id: number) {
+    if (!open || id <= liveReplyCursor) return;
+    liveReplyCursor = id;
+    awaitingReply.set(true);
+  }
+
+  function noteLiveCompletion(id: number | undefined) {
+    if (typeof id === "number") {
+      // Outbox replay can repeat a recorded answer after the greeting or a newer live request.
+      if (id <= liveReplyCursor) return;
+      liveReplyCursor = id;
+    }
+    awaitingReply.set(false);
+    streaming.set(null);
+  }
 
   /** Adds messages, dropping ids already shown; only legacy socket sends use text echoes. */
   function merge(incoming: Message[], settleSocket = true) {
@@ -270,6 +290,8 @@ export function createStore(options: StoreOptions) {
         sessionId.set(event.sessionId);
         attempt = 0;
         open = true;
+        liveReplyCursor = event.lastMessageId ?? 0;
+        awaitingReply.set(event.busy === true);
         connection.set("open");
         lastError.set(null);
         void catchUp(event.lastMessageId);
@@ -283,20 +305,23 @@ export function createStore(options: StoreOptions) {
         void daemonSettings.refresh();
         return;
       case "user_message":
-        merge([{ id: event.id, at: event.at, role: "user", text: event.text }]);
+        batch(() => {
+          noteLiveUser(event.id);
+          merge([{ id: event.id, at: event.at, role: "user", text: event.text }]);
+        });
         return;
       case "assistant_delta":
         streaming.set((streaming() ?? "") + event.text);
         return;
       case "assistant_message":
         batch(() => {
-          streaming.set(null);
+          noteLiveCompletion(event.id);
           merge([{ id: event.id, at: event.at, role: "assistant", text: event.text }]);
         });
         return;
       case "error":
         batch(() => {
-          streaming.set(null);
+          noteLiveCompletion(event.id);
           merge([{ id: event.id, at: event.at, role: "error", text: event.message }]);
         });
         return;
@@ -326,6 +351,7 @@ export function createStore(options: StoreOptions) {
     socket = null;
     open = false;
     unconfirmSocketSends();
+    awaitingReply.set(false);
     streaming.set(null);
     closing?.close();
   }
@@ -349,6 +375,7 @@ export function createStore(options: StoreOptions) {
         clearTriggerTimer();
         if (stopped) return;
         unconfirmSocketSends();
+        awaitingReply.set(false);
         streaming.set(null);
         connection.set("reconnecting");
         const delay = Math.min(backoff.first * 2 ** attempt, backoff.max);
@@ -382,6 +409,8 @@ export function createStore(options: StoreOptions) {
             throw new Error("No valid message receipt was received.");
           }
           batch(() => {
+            // A late HTTP response cannot put us back before a newer recorded message.
+            if (message.id >= maxId()) noteLiveUser(message.id);
             pending.set(pending().filter((p) => p.key !== key));
             merge([message], false);
           });
@@ -459,12 +488,8 @@ export function createStore(options: StoreOptions) {
   }
 
   const waitingTasks = computed(() => tasks().filter((t) => t.status === "running" && t.waiting));
-  /** The assistant owes a reply: something was sent and not answered yet, or a reply is being written. */
-  const replying = computed(() => {
-    if (streaming() !== null || pending().some((p) => !isRecoverableDraft(p))) return true;
-    const list = messages();
-    return list.length > 0 && (list[list.length - 1] as Message).role === "user";
-  });
+  /** The live connection reports work, or a locally submitted message still awaits confirmation. */
+  const replying = computed(() => awaitingReply() || streaming() !== null || pending().some((p) => !isRecoverableDraft(p)));
 
   return {
     connection,

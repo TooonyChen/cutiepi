@@ -252,6 +252,74 @@ test("the history is still there after a restart", async () => {
 	expect((await api("/api/v1/messages")).body.messages.map((m: any) => m.text)).toEqual(["Remember this conversation.", "Reply to: Remember this conversation."]);
 });
 
+test("a busy greeting can be followed by a replay of an older queued answer", async () => {
+	const hold = Promise.withResolvers<void>();
+	const early = "Earlier request with no connected listener";
+	const current = "A newer request still being answered";
+	llm.setResponder((request) => lastMessageOf(request).text === current
+		? { text: "Current completed answer", waitUntil: hold.promise }
+		: { text: "Earlier queued answer" });
+	const running = await start();
+	let client: Awaited<ReturnType<typeof connect>> | undefined;
+	try {
+		expect((await api("/api/v1/messages", { json: { text: early } })).status).toBe(202);
+		await waitFor(() => !running.frontBusy && running.outbox.pending().length === 1 && running.timeline.lastId === 2, "the earlier answer to remain queued without a listener");
+		expect((await api("/api/v1/messages", { json: { text: current } })).status).toBe(202);
+		await waitFor(() => running.frontBusy, "the newer request to be active");
+		client = await connect(running.port, token());
+		const ready = await client.next("ready");
+		const replay = await client.next("assistant_message");
+		expect(ready).toMatchObject({ busy: true, lastMessageId: 3 });
+		expect(replay).toMatchObject({ id: 2, text: "Earlier queued answer" });
+		expect(client.received[0]).toEqual(ready);
+		expect((await api("/api/v1/status")).body.busy).toBe(true);
+
+		const from = client.received.length;
+		hold.resolve();
+		expect(await client.next("assistant_message", from)).toMatchObject({ id: 4, text: "Current completed answer" });
+	} finally {
+		hold.resolve();
+		client?.close();
+	}
+});
+
+test("the authenticated greeting reports live work, and is idle again after restart", async () => {
+	const hold = Promise.withResolvers<void>();
+	const text = "A controlled chat reply";
+	llm.setResponder(() => ({ text: "A completed reply", waitUntil: hold.promise }));
+	const running = await start();
+	const before = await connect(running.port, token());
+	let during: Awaited<ReturnType<typeof connect>> | undefined;
+	try {
+		expect(await before.next("ready")).toMatchObject({ busy: false, lastMessageId: 0 });
+		const accepted = await api("/api/v1/messages", { json: { text } });
+		expect(accepted.status).toBe(202);
+		await waitFor(() => running.frontBusy, "the front to start a turn");
+		during = await connect(running.port, token());
+		expect(await during.next("ready")).toMatchObject({ busy: true, lastMessageId: 1 });
+		expect((await api("/api/v1/status")).body.busy).toBe(true);
+
+		hold.resolve();
+		await during.next("assistant_message");
+		await waitFor(() => !running.frontBusy, "the front to finish the controlled reply");
+	} finally {
+		hold.resolve();
+		during?.close();
+		before.close();
+	}
+	await running.stop();
+	daemon = undefined;
+	const restarted = await start();
+	const after = await connect(restarted.port, token());
+	try {
+		expect(await after.next("ready")).toMatchObject({ busy: false, lastMessageId: 2 });
+		expect((await api("/api/v1/status")).body).toMatchObject({ busy: false, lastMessageId: 2 });
+		expect(llm.requests.filter((request) => isFront(request) && lastMessageOf(request).text === text)).toHaveLength(1);
+	} finally {
+		after.close();
+	}
+});
+
 test("an outbox message after crash recovery is still in history after the next restart", async () => {
 	echo();
 	const first = await start();
