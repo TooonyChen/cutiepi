@@ -215,6 +215,12 @@ export function createStore(options: StoreOptions) {
       tasks.set((await api.tasks()).tasks);
       const cached = details();
       for (const task of tasks()) {
+        // The list does not name the question. A different question can have
+        // the same waiting flag and timestamp, so always refresh its detail.
+        if (task.waiting) {
+          void loadTask(task.id, task);
+          continue;
+        }
         const detail = cached[task.id];
         // Reconnect may have missed the live event for an already opened task.
         const changed = detail && (detail.updatedAt !== task.updatedAt || detail.status !== task.status || detail.waiting !== task.waiting);
@@ -222,11 +228,11 @@ export function createStore(options: StoreOptions) {
         if (pending) {
           const seen = pending.view;
           // Do not duplicate a compatible fetch, but its response can predate a
-          // question or completion the list now knows about.
+          // change of state the list now knows about.
           const newer = !seen || task.updatedAt > seen.updatedAt ||
             (task.updatedAt === seen.updatedAt && (task.status !== seen.status || task.waiting !== seen.waiting));
           if (newer) void loadTask(task.id, task);
-        } else if (task.waiting || changed) {
+        } else if (changed) {
           void loadTask(task.id, task);
         }
       }

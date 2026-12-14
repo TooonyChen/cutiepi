@@ -646,9 +646,9 @@ for (const waiting of [true, false]) {
     taskList[0] = live;
     await x.store.refreshTasks();
     expect(x.requests).toHaveLength(oldIndex + 2);
-    await x.store.refreshTasks();
-    expect(x.requests).toHaveLength(oldIndex + 2); // Same state, already being read.
     if (!waiting) {
+      await x.store.refreshTasks();
+      expect(x.requests).toHaveLength(oldIndex + 2); // Same nonwaiting state, already being read.
       taskList[0] = detailStarted; // An older bulk snapshot cannot invalidate the newer detail request.
       await x.store.refreshTasks();
       expect(x.requests).toHaveLength(oldIndex + 2);
@@ -661,6 +661,35 @@ for (const waiting of [true, false]) {
     x.store.stop();
   });
 }
+
+test("task details: identical waiting list metadata can hide a different question", async () => {
+  const waiting = { ...detailStarted, waiting: true };
+  const x = heldTaskDetails([waiting]);
+  await flush();
+  expect(x.requests).toHaveLength(1);
+  const oldQuestion = { id: "q1", text: "Do you want breakfast?", askedAt: at(2) };
+  const old = { ...waiting, questions: [oldQuestion] };
+  x.requests[0]!.answer(old);
+  await flush();
+  expect(x.store.details().t1?.questions[0]?.id).toBe("q1");
+
+  const stale = x.store.loadTask("t1");
+  // The requester answered q1 and the task asked q2, without changing any field
+  // included in this millisecond's task list. No task event reached this client.
+  const current = { ...waiting, questions: [
+    { ...oldQuestion, answer: "No", answeredAt: at(2) },
+    { id: "q2", text: "Would you like a quiet room?", askedAt: at(2) },
+  ] };
+  await x.store.refreshTasks();
+  expect(x.requests).toHaveLength(3);
+  x.requests[2]!.answer(current);
+  await flush();
+  x.requests[1]!.answer(old);
+  await stale;
+  expect(x.store.details().t1).toEqual(current);
+  expect(x.store.details().t1?.questions.filter((q) => !q.answer).map((q) => q.id)).toEqual(["q2"]);
+  x.store.stop();
+});
 
 test("a rejected token stops reconnecting", async () => {
   const { clock, sockets, store } = setup("wrong");
