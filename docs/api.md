@@ -626,8 +626,8 @@ A refusal is `{"code": "...", "reason": "...", "error": "..."}`, where `reason` 
 | `code` | Status | Cause |
 |---|---|---|
 | `not_configured` | 409 | Speech to text is not set up (`voice.ready` is false). Nothing was sent anywhere |
-| `too_large` | 413 | Larger than 10 MB, a WAV longer than 5 minutes (read from its header, for `qwen`), or the provider said the recording is too large or too long. Checked before the provider is called where possible |
-| `unsupported_format` | 415 | A media type the style does not take, a recording whose format cannot be told, or one the provider could not read. For `qwen` this includes mp4, m4a and mov, which is what Safari records by default; the bytes are looked at, so a mislabelled mp4 is refused too. Record another format: nothing is converted |
+| `too_large` | 413 | Larger than 10 MB, a WAV longer than 5 minutes (read from its header, for `qwen`, whatever its media type says; a streamed WAV with a placeholder size is measured by its bytes), or the provider said the recording is too large or too long. Checked before the provider is called where possible |
+| `unsupported_format` | 415 | A media type the style does not take, a recording whose format cannot be told, or one the provider could not read. For `qwen` this includes mp4, m4a and mov, which is what Safari records by default; where the first bytes say what a recording is they win over its media type, so a mislabelled mp4 is refused too. Record another format: nothing is converted |
 | `empty` | 400 or 422 | 400: the request held no audio, or a form held no file or more than one. 422: the provider heard no speech |
 | `provider_refused` | 502 | The provider refused the request: a wrong key, an unknown model or address, no quota, or another refusal. `reason` says which, with a short piece of what the provider said and never the key. Fix the settings |
 | `provider_unreachable` | 504 | The provider could not be reached, did not answer within 60 seconds, or failed on its side (HTTP 5xx). Try again later |

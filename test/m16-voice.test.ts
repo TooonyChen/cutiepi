@@ -111,6 +111,11 @@ test("media types are normalised, and a format the style cannot take is refused 
 		expect(checked.ok).toBe(false);
 		if (!checked.ok) expect(checked.reason).toContain("Record webm with opus");
 	}
+	// What the bytes say wins over a label that disagrees; bytes that say nothing leave it to the label.
+	expect(checkFormat("qwen", "audio/webm", testTone())).toMatchObject({ ok: true, format: "wav", mediaType: "audio/wav" });
+	expect(checkFormat("qwen", "audio/wav", OGG)).toMatchObject({ ok: true, format: "ogg" });
+	expect(checkFormat("qwen", "audio/opus", OGG)).toMatchObject({ ok: true, mediaType: "audio/ogg" });
+	expect(checkFormat("qwen", "audio/amr", new Uint8Array(64))).toMatchObject({ ok: true, format: "amr" });
 	// A self-hosted server decides for itself.
 	expect(checkFormat("openai", "audio/mp4", MP4)).toMatchObject({ ok: true, mediaType: "audio/mp4" });
 	expect(checkFormat("qwen", "text/plain", WEBM).ok).toBe(false);
@@ -121,6 +126,12 @@ test("the length of a WAV is read from its header", () => {
 	expect(wavSeconds(testTone())).toBeCloseTo(0.5, 3);
 	expect(wavSeconds(wav(301))).toBeCloseTo(301, 3);
 	expect(wavSeconds(WEBM)).toBeUndefined();
+	// A recorder that streams leaves a placeholder for the size: the bytes that are there count.
+	for (const placeholder of [0, 0xffffffff]) {
+		const streamed = wav(301);
+		new DataView(streamed.buffer).setUint32(40, placeholder, true);
+		expect(wavSeconds(streamed)).toBeCloseTo(301, 3);
+	}
 });
 
 // ---------- the transcriber ----------
@@ -391,6 +402,12 @@ test("each refusal has its code, and the limits are checked before the provider 
 	const tooLong = await upload(wav(301), "audio/wav");
 	expect([tooLong.status, tooLong.body.code]).toEqual([413, "too_large"]);
 	expect(tooLong.body.reason).toContain("5 minutes");
+	// The length is measured on what the bytes are, whatever the label, and with a streamed header.
+	const mislabelled = await upload(wav(301), "audio/webm");
+	expect([mislabelled.status, mislabelled.body.code]).toEqual([413, "too_large"]);
+	const streamed = wav(301);
+	new DataView(streamed.buffer).setUint32(40, 0, true);
+	expect((await upload(streamed, "audio/wav")).body.code).toBe("too_large");
 	const safari = await upload(MP4, "audio/mp4");
 	expect([safari.status, safari.body.code]).toEqual([415, "unsupported_format"]);
 	expect(safari.body.reason).toContain("Record webm with opus");

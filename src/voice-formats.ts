@@ -1,6 +1,6 @@
 // What audio a speech to text provider takes, and how to tell what a recording is.
 // A media type such as "audio/webm;codecs=opus" or "audio/x-wav" is reduced to one
-// format; a recording sent without a usable type is recognised by its first bytes.
+// format; the first bytes of a recording, where they say what it is, win over its type.
 // Nothing here transcodes: a format the configured style cannot take is refused with
 // a reason that tells the client to record another one. No Pi imports here.
 
@@ -124,9 +124,11 @@ export function sniffFormat(audio: Uint8Array): AudioFormat | undefined {
 export type FormatCheck = { ok: true; format: AudioFormat; mediaType: string } | { ok: false; reason: string; unknown?: true };
 
 /**
- * The format of a recording, from its media type, else from its bytes, and whether the
- * style takes it. A recording whose bytes are mp4 is refused for Qwen whatever its label
- * says, since that is what a mislabelled Safari recording looks like.
+ * The format of a recording and whether the style takes it. What the first bytes say wins
+ * over the media type when they say something: a label is whatever the client wrote, and the
+ * provider reads the bytes. So a recording whose bytes are mp4 is refused for Qwen whatever its
+ * label says (a mislabelled Safari recording), and a WAV under another label is still measured.
+ * Bytes that say nothing leave it to the media type.
  */
 export function checkFormat(style: VoiceStyle, contentType: string | null | undefined, audio: Uint8Array): FormatCheck {
 	const bare = bareMediaType(contentType);
@@ -135,7 +137,7 @@ export function checkFormat(style: VoiceStyle, contentType: string | null | unde
 	if (!declared && !GENERIC_TYPES.has(bare)) {
 		return { ok: false, reason: `Audio of type ${bare.slice(0, 80)} cannot be transcribed. Record webm with opus where the browser offers it, else wav.` };
 	}
-	const format = sniffed === "mp4" ? "mp4" : (declared ?? sniffed);
+	const format = sniffed ?? declared;
 	if (!format) return { ok: false, unknown: true, reason: "The recording's format is not known. Send it with its media type, such as audio/webm or audio/wav." };
 	if (!STYLE_FORMATS[style].includes(format)) {
 		return {
@@ -159,8 +161,9 @@ export function wavSeconds(audio: Uint8Array): number | undefined {
 		if (id === "fmt " && at + 20 <= audio.length) byteRate = view.getUint32(at + 16, true);
 		if (id === "data") {
 			if (!byteRate) return undefined;
-			// A recorder that streams writes a placeholder size; what is there counts.
-			const bytes = Math.min(size, audio.length - at - 8);
+			// A recorder that streams writes a placeholder size (0, or all ones); what is there counts.
+			const rest = audio.length - at - 8;
+			const bytes = size === 0 || size === 0xffffffff ? rest : Math.min(size, rest);
 			return bytes / byteRate;
 		}
 		at += 8 + size + (size % 2);
