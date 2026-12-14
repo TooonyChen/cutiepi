@@ -4,7 +4,7 @@
 // A section's count is Beautiful UI's ValuePill; what 立即运行 came to is a shadcn-nsh Toast;
 // deleting asks with shadcn-nsh's AlertDialog.
 
-import { Scroll, Text, View, signal } from "nsh";
+import { cleanup, Scroll, Text, View, signal } from "nsh";
 import { Button } from "../components/Button";
 import { TaskRows, type TaskRow } from "../components/TaskRows";
 import { ValuePill } from "../components/ValuePill";
@@ -92,6 +92,7 @@ function Section(props: { title: string; count: number; empty: string; children:
 
 export function ActivityPage(props: { store: Store }) {
   const store = props.store;
+  cleanup(store.watchTriggerTimes());
   const shown = signal(PAGE);
   const running = () => store.tasks().filter((t) => t.status === "running");
   const finished = () =>
