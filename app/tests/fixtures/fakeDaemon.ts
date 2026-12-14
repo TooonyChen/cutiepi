@@ -213,7 +213,7 @@ export function seedConnectors(): ConnectorView[] {
   return [
     { ...base, name: "work-mail", title: "Work mail", kind: "remote", url: "https://mail.example.com/mcp", headers: [], oauth: { clientId: "123-abc.apps.example.com", clientSecretSet: true }, usesOAuth: true, signedIn: true, state: "connected", toolCount: 2, tools: MAIL_TOOLS },
     { ...base, name: "calendar", title: "Calendar", kind: "remote", url: "https://calendar.example.com/mcp", headers: [], usesOAuth: true, signedIn: false, state: "needs_sign_in", toolCount: 0, tools: [] },
-    { ...base, name: "files", title: "Files", kind: "local", command: "npx", args: ["-y", "files-mcp"], env: ["FILES_TOKEN"], state: "error", reason: "the program exited: command not found", toolCount: 0, tools: [] },
+    { ...base, name: "files", title: "Files", kind: "local", command: "npx", args: ["-y", "files-mcp"], env: [{ name: "FILES_TOKEN", set: true }], state: "error", reason: "the program exited: command not found", toolCount: 0, tools: [] },
     { ...base, name: "old-notes", title: "Old notes", kind: "local", command: "notes-mcp", args: [], env: [], enabled: false, state: "off", toolCount: 0, tools: [] },
   ];
 }
@@ -521,7 +521,7 @@ export function createFakeDaemon() {
         ...base,
         kind: "remote",
         url,
-        headers: Object.keys(headers),
+        headers: Object.keys(headers).map((name) => ({ name, set: true as const })),
         ...(Object.keys(oauth).length > 0 ? { oauth: { ...(oauth.clientId ? { clientId: String(oauth.clientId) } : {}), clientSecretSet: !!oauth.clientSecret, ...(oauth.scope ? { scope: String(oauth.scope) } : {}) } } : {}),
         usesOAuth: !Object.keys(headers).some((h) => h.toLowerCase() === "authorization"),
         signedIn: false,
@@ -531,7 +531,7 @@ export function createFakeDaemon() {
       if (!command || /\s/.test(command)) return [400, { error: "command is one program, not a shell line", field: "command" }];
       const env = isObject(raw.env) ? raw.env : {};
       for (const key of Object.keys(env)) if (!/^[A-Za-z0-9_]+$/.test(key)) return [400, { error: "a variable name has letters, digits and _", field: `env.${key}` }];
-      made = { ...base, kind: "local", command, args: Array.isArray(raw.args) ? raw.args.map(String) : [], env: Object.keys(env) };
+      made = { ...base, kind: "local", command, args: Array.isArray(raw.args) ? raw.args.map(String) : [], env: Object.keys(env).map((name) => ({ name, set: true as const })) };
     }
     connectors = [...connectors, made];
     // The daemon's check: a local program connects and lists its tools; a remote one with OAuth needs a sign-in.

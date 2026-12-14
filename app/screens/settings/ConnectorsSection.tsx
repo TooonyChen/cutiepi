@@ -290,7 +290,7 @@ function ConnectorDetail(props: { connectors: Connectors; name: string; compact?
             </Text>
             <If when={(c().headers?.length ?? 0) > 0 || (c().env?.length ?? 0) > 0}>
               <Text class="pt-0.5 font-mono text-[11.5px] text-ink-3">
-                {[...(c().headers ?? []), ...(c().env ?? [])].map((key) => `${key}: ••••`).join("  ")}
+                {[...(c().headers ?? []), ...(c().env ?? [])].map((entry) => `${entry.name}: ••••`).join("  ")}
               </Text>
             </If>
             <Row title={s.connectorEnabled} description={s.connectorEnabledHint} stacked={props.compact} testID="connector-row-enabled">

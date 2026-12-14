@@ -220,3 +220,22 @@ test("English and a phone", async () => {
   const box = small.layout("id:connector-url");
   expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
 });
+
+test("a remote connector's headers show by name as the daemon lists them ({ name, set }), never a value", async () => {
+  const app = await open("./fixtures/AppConnectors.fixture.tsx", wide);
+  await app.waitFor("id:connectors-add");
+  await app.press("id:connectors-add");
+  await app.waitFor("id:connector-presets");
+  await app.press("id:preset-own");
+  await app.waitFor("id:connector-form");
+  await app.type("id:connector-name", "tickets");
+  await app.type("id:connector-url", "https://tickets.example.com/mcp");
+  await app.press("id:connector-headers-add");
+  await app.type("id:connector-headers-name-0", "X-Api-Key");
+  await app.type("id:connector-headers-value-0", "made-up-header-secret");
+  await app.press("id:connector-create");
+  await app.waitFor("id:connector-detail");
+  expect(app.texts()).toContain("X-Api-Key: ••••");
+  expect(has(app, "[object Object]")).toBe(false);
+  expect(has(app, "made-up-header-secret")).toBe(false);
+});
