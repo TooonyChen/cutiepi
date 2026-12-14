@@ -46,6 +46,8 @@ export interface TaskView {
 	trigger?: string;
 	/** The background session has asked something and is waiting for the answer. */
 	waiting: boolean;
+	/** Exact live question, not an unanswered historical record; null when none is pending. */
+	pendingQuestionId: string | null;
 	/** How often the task was reopened after it had finished, by the person or by its requester. Absent when never. */
 	reopened?: number;
 	/** The latest progress note of a running task: one line its session wrote, and when. Absent once the task has closed. */

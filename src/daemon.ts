@@ -25,7 +25,7 @@ import {
 import { type Config, dataPaths } from "./config.ts";
 import { FRONT_SYSTEM_PROMPT, FRONT_TOOLS, frontTools } from "./front-prompt.ts";
 import { type Handoff, HandoffStore, writeHandoff } from "./handoff.ts";
-import { Ledger } from "./ledger.ts";
+import { Ledger, type Task } from "./ledger.ts";
 import { createZgIndex, type HistoryIndex } from "./history-index.ts";
 import { createHistoryTools, createMemoryTools } from "./memory-tools.ts";
 import { listLocalEmbeddingModels } from "./embedding-models.ts";
@@ -456,6 +456,10 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			calls.attach(session);
 			return { session, sendMessage: peer.sendMessage };
 		},
+		onPendingQuestionChanged: (taskId) => {
+			const task = ledger.get(taskId);
+			if (task) queueTaskAndParentViews(task);
+		},
 		onSessionEvent: (taskId, event) => {
 			if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") feed.delta(taskId, event.assistantMessageEvent.delta);
 			else if (event.type === "message_end" || event.type === "tool_execution_start" || event.type === "agent_settled") feed.changed(taskId);
@@ -551,6 +555,26 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	});
 	/** What the review of a task did, for its view. */
 	const reviewOf = (taskId: string) => reviews.store.view(taskId);
+	const pendingQuestionFor = (taskId: string) => supervisor.pendingQuestionId(taskId);
+	const viewOfTask = (task: Task) => taskView(ledger, task, pendingQuestionFor, reviewOf(task.id));
+	const queuedTaskViews = new Set<string>();
+
+	function queueTaskView(taskId: string): void {
+		if (!channel || queuedTaskViews.has(taskId)) return;
+		queuedTaskViews.add(taskId);
+		// A ledger write and a pending-registry change can happen in the same stack.
+		// Publish one snapshot after both, without a transient false waiting state.
+		queueMicrotask(() => {
+			queuedTaskViews.delete(taskId);
+			const task = ledger.get(taskId);
+			if (task) channel?.send({ type: "task", task: viewOfTask(task) });
+		});
+	}
+
+	function queueTaskAndParentViews(task: Task): void {
+		queueTaskView(task.id);
+		if (task.parent) queueTaskView(task.parent);
+	}
 
 	/** A task's whole conversation as the person reads it. Undefined when there is no such task. */
 	function readTaskConversation(taskId: string): TaskEntryView[] | undefined {
@@ -872,7 +896,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				receiveUserMessage(message.text, respond);
 				break;
 			case "list_tasks":
-				respond({ type: "tasks", tasks: ledger.list().map((task) => taskView(ledger, task, reviewOf(task.id))) });
+				respond({ type: "tasks", tasks: ledger.list().map(viewOfTask) });
 				break;
 			case "task_message":
 				talkToTask(message.taskId, message.text).then(
@@ -999,10 +1023,10 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			return { entries: page.entries.map(messageView), hasMore: page.hasMore };
 		},
 		sendUserMessage: (text) => receiveUserMessage(text, (message) => channel?.send(message)),
-		tasks: () => ledger.list().map((task) => taskView(ledger, task, reviewOf(task.id))),
+		tasks: () => ledger.list().map(viewOfTask),
 		task: (id) => {
 			const task = ledger.get(id);
-			return task ? taskDetail(ledger, task, reviewOf(id)) : undefined;
+			return task ? taskDetail(ledger, task, pendingQuestionFor, reviewOf(id)) : undefined;
 		},
 		taskArtifact: (id, artifactId) => {
 			const artifact = ledger.get(id)?.artifacts?.find(({ id: candidate }) => candidate === artifactId);
@@ -1016,7 +1040,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			const task = ledger.get(id);
 			const entries = readTaskConversation(id);
 			if (!task || !entries) return undefined;
-			return { task: taskView(ledger, task, reviewOf(id)), live: supervisor.isLive(id), ...pageConversation(entries, options) };
+			return { task: viewOfTask(task), live: supervisor.isLive(id), ...pageConversation(entries, options) };
 		},
 		talkToTask,
 		triggers: triggerViews,
@@ -1149,20 +1173,13 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	channel = userChannel;
 	// A client with a task list keeps it current without asking again.
 	ledger.onChange((task) => {
-		userChannel.send({ type: "task", task: taskView(ledger, task, reviewOf(task.id)) });
+		queueTaskAndParentViews(task);
 		feed.changed(task.id);
 		// A parent task shows its subtasks, their status and their tokens, and its conversation shows them start and end.
-		const parent = task.parent ? ledger.get(task.parent) : undefined;
-		if (parent) {
-			userChannel.send({ type: "task", task: taskView(ledger, parent, reviewOf(parent.id)) });
-			feed.changed(parent.id);
-		}
+		if (task.parent) feed.changed(task.parent);
 	});
 	// A review queued, started or ended changes what the task's view shows, though the ledger did not change.
-	reviews.store.onChange((taskId) => {
-		const task = ledger.get(taskId);
-		if (task) userChannel.send({ type: "task", task: taskView(ledger, task, reviewOf(taskId)) });
-	});
+	reviews.store.onChange(queueTaskView);
 	const followupsChanged = () => userChannel.send({ type: "followups_changed", followups: followups.store.list().map(followups.view) });
 	followups.store.onChange(followupsChanged);
 	// A check starting or ending changes what the list shows, though nothing in the store changed.

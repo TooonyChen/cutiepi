@@ -28,6 +28,8 @@ export interface TaskView {
   finishedAt?: string;
   trigger?: string;
   waiting: boolean;
+  /** Exact current question or null; absent from older daemons. */
+  pendingQuestionId?: string | null;
   /** How often it was reopened after it had finished; absent when never. */
   reopened?: number;
   /** A subtask: the id of the task that started it. Absent on every other task and from a daemon from before subtasks. */

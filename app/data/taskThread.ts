@@ -170,8 +170,16 @@ export function arrangeTask(entries: readonly TaskEntry[]): TaskBlock[] {
  */
 export function openQuestion(entries: readonly TaskEntry[], task: TaskView | null | undefined): Extract<TaskEntry, { kind: "question" }> | undefined {
   if (!task || task.status !== "running" || !task.waiting) return undefined;
+  const pendingId = task.pendingQuestionId;
+  if (pendingId === null) return undefined;
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i] as TaskEntry;
+    // A new daemon names the live question. It may not have reached this page yet;
+    // in that case none of the older questions may be used as a substitute.
+    if (pendingId !== undefined) {
+      if (entry.kind === "question" && entry.questionId === pendingId) return entry;
+      continue;
+    }
     if (entry.kind === "answer") return undefined;
     if (entry.kind === "question") return entry;
   }

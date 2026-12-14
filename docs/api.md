@@ -134,6 +134,8 @@ test still checks the runtime, persisted bytes, scope, and HTTP access without a
 
 Since M9 a task in these answers may also carry `reopened`: how often it was reopened after it had finished, by the person or, since M10, by the assistant with its `message` tool (absent when never). A question in `GET /api/v1/tasks/:id` may carry `answeredBy`: `requester` (the session that delegated the task answered, normally the assistant on the person's behalf) or `person` (the person answered in the task's view). A question without it was answered by the requester.
 
+For current daemons, `waiting` reflects a live unanswered question, not historical questions in the task record. A task view’s `pendingQuestionId` is that exact question ID or `null`; older daemons omit it. A closed or reopened task keeps previous questions as history.
+
 Since M15 a question the requester answered carries `withPersonMessage`: `true` when the daemon attached the person's latest message of the main conversation to the answer, because the assistant answered in a turn that message started, and `false` otherwise. Only the person's own words approve an outward step (merging, sending, paying, deleting, accepting terms), so a client can show "answered by the assistant, with your message". It is absent for the person's own answers and in records from before M15.
 
 Since M20 a task may be part of a tree; see [Subtasks](#subtasks) below.

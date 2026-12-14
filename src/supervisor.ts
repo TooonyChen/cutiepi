@@ -130,6 +130,8 @@ export class Supervisor implements PeerOps {
 			spawn: (taskId: string, resumeFile?: string, place?: { subtask: boolean }) => Promise<PeerSession>;
 			/** Every event of every background session, with the task it works on. */
 			onSessionEvent?: (taskId: string, event: AgentSessionEvent) => void;
+			/** The actual waiting question changed, independently of what is in the ledger. */
+			onPendingQuestionChanged?: (taskId: string) => void;
 			/**
 			 * The reference data a new task starts with: the durable notes, and the person's latest
 			 * message when it belongs with this delegation. Asked once per delegated task, never for a
@@ -175,6 +177,16 @@ export class Supervisor implements PeerOps {
 			},
 		};
 		return this.deps.bus.register(peer.session.sessionId, endpoint);
+	}
+
+	private pendingFor(taskId: string): [string, PendingQuestion] | undefined {
+		for (const entry of this.pending) if (entry[1].taskId === taskId) return entry;
+		return undefined;
+	}
+
+	/** The same active question that the serialized answer/continue guard checks. */
+	pendingQuestionId(taskId: string): string | undefined {
+		return this.pendingFor(taskId)?.[0];
 	}
 
 	get liveSessions(): number {
@@ -428,6 +440,7 @@ export class Supervisor implements PeerOps {
 		return new Promise<string>((resolve, reject) => {
 			const settle: PendingQuestion["settle"] = (outcome) => {
 				if (!this.pending.delete(questionId)) return;
+				this.deps.onPendingQuestionChanged?.(task.id);
 				clearTimeout(timer);
 				signal?.removeEventListener("abort", onAbort);
 				if ("answer" in outcome) resolve(outcome.answer);
@@ -443,6 +456,7 @@ export class Supervisor implements PeerOps {
 			}, limits.askTimeoutMs);
 
 			this.pending.set(questionId, { taskId: task.id, settle });
+			this.deps.onPendingQuestionChanged?.(task.id);
 			signal?.addEventListener("abort", onAbort, { once: true });
 
 			const delivered = bus.send({
@@ -578,7 +592,7 @@ export class Supervisor implements PeerOps {
 			throw new Error(`Task ${taskId} was not delegated by you, so you cannot write to it.`);
 		}
 
-		const question = task.status === "running" ? [...this.pending.entries()].find(([, waiting]) => waiting.taskId === taskId) : undefined;
+		const question = task.status === "running" ? this.pendingFor(taskId) : undefined;
 		// A task-view answer belongs to the exact question the person saw, not to the
 		// next one another device, the requester or a timeout let the task ask.
 		// null is a task-view draft written without a question; undefined keeps the
