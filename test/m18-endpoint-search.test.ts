@@ -114,6 +114,17 @@ test("with the switch on, the front session's web_search is one separate call wi
 	const line = log.split("\n").filter(Boolean).map((text) => JSON.parse(text)).find((entry) => entry.event === "search");
 	expect(line).toMatchObject({ session: "front", event: "search", via: "endpoint", input: 3010, output: 5, searches: 1 });
 	expect(log).not.toContain(MAIN_KEY);
+	// In development the search call is in the request log like a session's request: its real body, no key.
+	const requestLog = readFileSync(join(dataPaths(dataDir).logsDir, "requests.jsonl"), "utf8");
+	const logged = requestLog.split("\n").filter(Boolean).map((text) => JSON.parse(text)).filter((entry) => entry.session === "web_search");
+	expect(logged).toHaveLength(1);
+	expect(logged[0].payload).toEqual(searches[0]?.body);
+	expect(requestLog).not.toContain(MAIN_KEY);
+	// The settings test is one too, under its own label.
+	await api("/settings/models/search-test", "POST", { which: "main" });
+	const after = readFileSync(join(dataPaths(dataDir).logsDir, "requests.jsonl"), "utf8");
+	expect(after.split("\n").filter(Boolean).map((text) => JSON.parse(text)).filter((entry) => entry.session === "search-test")).toHaveLength(1);
+	expect(after).not.toContain(MAIN_KEY);
 });
 
 test("the front session is offered web_search only while a search is available, and the switch applies from its next turn", async () => {

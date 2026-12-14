@@ -92,11 +92,20 @@ function contentText(content: unknown): string {
 	return "";
 }
 
+export interface EndpointSearchOptions {
+	shape?: SearchShape;
+	timeoutMs?: number;
+	signal?: AbortSignal;
+	fetch?: typeof fetch;
+	/** Gets the request body as it is sent, for the development request log. Never the key. */
+	onRequest?: (payload: Record<string, unknown>) => void;
+}
+
 /** One search call to the endpoint. It never throws; a call that did not give a usable answer says why. */
 export async function endpointSearch(
 	target: EndpointSearchTarget,
 	query: string,
-	options: { shape?: SearchShape; timeoutMs?: number; signal?: AbortSignal; fetch?: typeof fetch } = {},
+	options: EndpointSearchOptions = {},
 ): Promise<EndpointSearchResult> {
 	const started = performance.now();
 	const ms = () => Math.round(performance.now() - started);
@@ -105,11 +114,14 @@ export async function endpointSearch(
 	const timeout = AbortSignal.timeout(timeoutMs);
 	let response: Response;
 	let raw: string;
+	const payload = searchRequestBody(target, query, options.shape);
 	try {
+		// This is a model request like a session's, so development logs it like one.
+		options.onRequest?.(payload);
 		response = await (options.fetch ?? fetch)(url, {
 			method: "POST",
 			headers: { "content-type": "application/json", authorization: `Bearer ${target.apiKey}` },
-			body: JSON.stringify(searchRequestBody(target, query, options.shape)),
+			body: JSON.stringify(payload),
 			signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
 			redirect: "error",
 		});
@@ -163,7 +175,7 @@ export type SearchTestResult =
 	| { ok: false; error: string; ms: number };
 
 /** One search call with a question that needs a search, and what it shows. */
-export async function testEndpointSearch(target: EndpointSearchTarget, options: { shape?: SearchShape; timeoutMs?: number } = {}): Promise<SearchTestResult> {
+export async function testEndpointSearch(target: EndpointSearchTarget, options: Pick<EndpointSearchOptions, "shape" | "timeoutMs" | "onRequest"> = {}): Promise<SearchTestResult> {
 	const result = await endpointSearch(target, SEARCH_TEST_QUERY, options);
 	const tokens = result.usage ? { ...result.usage, total: result.usage.input + result.usage.output } : null;
 	if (!result.ok && result.why !== "no_search" && result.why !== "empty") return { ok: false, error: result.detail, ms: result.ms };

@@ -67,7 +67,7 @@ export class SettingsController {
 		private readonly checkTimeoutMs = 15_000,
 		private readonly listTimeoutMs = 10_000,
 		/** How the search test asks for the endpoint's search, and how long it waits. */
-		private readonly searchTest: { shape?: SearchShape; timeoutMs?: number } = {},
+		private readonly searchTest: { shape?: SearchShape; timeoutMs?: number; onRequest?: (payload: Record<string, unknown>) => void } = {},
 	) {
 		this.stored = store.read();
 		this.settings = resolveSettings(config, this.stored);
