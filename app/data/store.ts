@@ -129,6 +129,8 @@ export function createStore(options: StoreOptions) {
   let triggerRefreshing = false;
   let triggerTimer: unknown = undefined;
   let scheduleViewers = 0;
+  /** Only the newest in-flight detail request for each task may update the cache. */
+  const detailRequests = new Map<string, { view: TaskView | undefined }>();
 
   const maxId = () => {
     const list = messages();
@@ -211,7 +213,29 @@ export function createStore(options: StoreOptions) {
   async function refreshTasks() {
     try {
       tasks.set((await api.tasks()).tasks);
-      for (const task of tasks()) if (task.waiting) void loadTask(task.id);
+      const cached = details();
+      for (const task of tasks()) {
+        // The list does not name the question. A different question can have
+        // the same waiting flag and timestamp, so always refresh its detail.
+        if (task.waiting) {
+          void loadTask(task.id, task);
+          continue;
+        }
+        const detail = cached[task.id];
+        // Reconnect may have missed the live event for an already opened task.
+        const changed = detail && (detail.updatedAt !== task.updatedAt || detail.status !== task.status || detail.waiting !== task.waiting);
+        const pending = detailRequests.get(task.id);
+        if (pending) {
+          const seen = pending.view;
+          // Do not duplicate a compatible fetch, but its response can predate a
+          // change of state the list now knows about.
+          const newer = !seen || task.updatedAt > seen.updatedAt ||
+            (task.updatedAt === seen.updatedAt && (task.status !== seen.status || task.waiting !== seen.waiting));
+          if (newer) void loadTask(task.id, task);
+        } else if (changed) {
+          void loadTask(task.id, task);
+        }
+      }
     } catch (error) {
       fail(error);
     }
@@ -272,14 +296,20 @@ export function createStore(options: StoreOptions) {
     }
   }
 
-  async function loadTask(id: string): Promise<TaskDetail | undefined> {
+  async function loadTask(id: string, view = tasks().find((task) => task.id === id)): Promise<TaskDetail | undefined> {
+    if (stopped) return undefined;
+    const request = { view };
+    detailRequests.set(id, request);
     try {
       const { task } = await api.task(id);
+      if (stopped || detailRequests.get(id) !== request) return undefined;
       details.set({ ...details(), [id]: task });
       return task;
     } catch (error) {
-      fail(error);
+      if (!stopped && detailRequests.get(id) === request) fail(error);
       return undefined;
+    } finally {
+      if (detailRequests.get(id) === request) detailRequests.delete(id);
     }
   }
 
@@ -287,8 +317,8 @@ export function createStore(options: StoreOptions) {
     const list = tasks();
     const i = list.findIndex((t) => t.id === task.id);
     tasks.set(i >= 0 ? [...list.slice(0, i), task, ...list.slice(i + 1)] : [...list, task]);
-    // A detail on screen follows its task; a new question needs its text.
-    if (details()[task.id] || task.waiting) void loadTask(task.id);
+    // An open detail still follows the task while its first fetch is pending.
+    if (details()[task.id] || detailRequests.has(task.id) || task.waiting) void loadTask(task.id, task);
   }
 
   function handle(event: ServerEvent) {
@@ -302,6 +332,11 @@ export function createStore(options: StoreOptions) {
         connection.set("open");
         lastError.set(null);
         void catchUp(event.lastMessageId);
+        // Replace pre-ready reads directly: an open detail must not depend on the
+        // list succeeding, and each retry stays discoverable on another ready.
+        const reconnectDetails = [...detailRequests];
+        detailRequests.clear();
+        for (const [id, request] of reconnectDetails) void loadTask(id, request.view);
         void refreshTasks();
         void refreshTriggers();
         void refreshBrowser();
@@ -360,6 +395,7 @@ export function createStore(options: StoreOptions) {
     const closing = socket;
     socket = null;
     open = false;
+    detailRequests.clear();
     unconfirmSocketSends();
     awaitingReply.set(false);
     streaming.set(null);

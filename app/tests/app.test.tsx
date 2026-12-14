@@ -141,6 +141,18 @@ test("activity: running, watching and finished; stop, run now and delete", async
   await app.waitUntil(() => calls(app).includes("POST /tasks/t2/cancel"));
 });
 
+test("activity: another device's answer stays on an expanded task after an old details reply", async () => {
+  const app = await open("./fixtures/AppActivityTaskDetailRace.fixture.tsx", wide);
+  await app.waitFor("id:task-t2");
+  await app.press("id:task-t2");
+  await app.waitUntil(() => calls(app).includes("Held task details t2"));
+  await app.press("id:ctl-remote-task-answer");
+  await app.waitFor("text:回答：不需要早餐。");
+  await app.press("id:ctl-release-task-detail");
+  await app.waitUntil(() => calls(app).includes("Released task details t2"));
+  expect(app.texts()).toContain("回答：不需要早餐。");
+});
+
 test("memory: search shows candidates, then the raw messages behind one; notes and summaries", async () => {
   const app = await open("./fixtures/AppMemory.fixture.tsx", wide);
   await app.waitFor("text:长期笔记");
