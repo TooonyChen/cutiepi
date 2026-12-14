@@ -272,7 +272,7 @@ export interface Status {
 
 /** What the daemon pushes on the WebSocket. */
 export type ServerEvent =
-  | { type: "ready"; sessionId: string; lastMessageId: number }
+  | { type: "ready"; sessionId: string; lastMessageId: number; busy?: boolean }
   | { type: "user_message"; id: number; at: string; text: string }
   | { type: "assistant_delta"; text: string }
   | { type: "assistant_message"; id: number; at: string; text: string }
@@ -281,6 +281,7 @@ export type ServerEvent =
   | { type: "task"; task: TaskView }
   | { type: "browser"; control: BrowserControl; task?: string }
   | { type: "settings" }
+  | { type: "triggers_changed" }
   | { type: "task_following"; taskId: string; lastEntry: number }
   | { type: "task_entry"; taskId: string; entry: TaskEntry }
   | { type: "task_delta"; taskId: string; text: string }

@@ -10,9 +10,10 @@ import { Input } from "../components/ui/input";
 import { Spinner } from "../components/ui/spinner";
 import { colors } from "../lib/ui/theme";
 import { type Connection, normalizeAddress } from "../data/api";
+import type { ConnectResult } from "../data/settings";
 import { s } from "../strings";
 
-export type ConnectResult = { ok: true } | { ok: false; message: string };
+export type { ConnectResult } from "../data/settings";
 
 /**
  * The state of an address-and-token form, shared by the first-run screen and the
@@ -41,7 +42,7 @@ export function createConnectDraft(options: {
     if (result.ok) {
       token.set("");
       done.set(true);
-    } else error.set(result.message);
+    } else if ("message" in result) error.set(result.message);
   };
   return { address, token, busy, error, done, ready, submit };
 }

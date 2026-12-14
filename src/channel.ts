@@ -199,7 +199,7 @@ export interface TriggerView {
 /** Sent by the daemon. */
 export type ServerMessage =
 	/** First message on a connection. `lastMessageId` tells a client whether it has to fetch history. */
-	| { type: "ready"; sessionId: string; lastMessageId?: number }
+	| { type: "ready"; sessionId: string; lastMessageId?: number; busy?: boolean }
 	| { type: "assistant_delta"; text: string }
 	/** A finished message. `id` and `at` are its place in the conversation history. */
 	| { type: "assistant_message"; text: string; id?: number; at?: string }
@@ -209,6 +209,8 @@ export type ServerMessage =
 	/** One task changed: it started, asked, was answered, spent tokens or ended. */
 	| { type: "task"; task: TaskView }
 	| { type: "triggers"; triggers: TriggerView[] }
+	/** A saved schedule, next-run state or firing count changed. Clients refetch the list. */
+	| { type: "triggers_changed" }
 	/** Who operates the browser changed. */
 	| { type: "browser"; control: BrowserView["control"]; task?: string }
 	| { type: "notice"; text: string }
@@ -253,7 +255,7 @@ export interface UserChannelHandlers {
 	/** Called once a client is connected and has its greeting. */
 	onConnect?(): void;
 	/** Every request that is not a WebSocket handshake: the HTTP API and webhooks. */
-	onHttp(request: Request): Response | Promise<Response>;
+	onHttp(request: Request, setIdleTimeout: (seconds: number) => void): Response | Promise<Response>;
 }
 
 /** Turns a line a person typed into a client message. Commands never go through a model. */

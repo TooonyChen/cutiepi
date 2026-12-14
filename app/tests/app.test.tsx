@@ -25,6 +25,22 @@ test("conversation: history with day separators, an error row, and a message tha
   expect(app.texts().filter((t) => t === "明天几点出发")).toHaveLength(1);
 });
 
+test("conversation status follows ready snapshots, not the last user message in history", async () => {
+  const app = await open("./fixtures/ChatReadyStatus.fixture.tsx", { ...wide, locale: "en-US" });
+  const historical = "Previously accepted message, still in the history.";
+  await app.waitFor("text:Replying");
+  await app.waitFor(`text:${historical}`);
+  await app.press("Reconnect to idle daemon");
+  await app.waitFor("text:Idle");
+  expect(app.shows("text:Replying")).toBe(false);
+  expect(app.texts().filter((text) => text === historical)).toHaveLength(1);
+
+  await app.press("Reconnect to busy daemon");
+  await app.waitFor("text:Replying");
+  expect(app.texts().filter((text) => text === historical)).toHaveLength(1);
+  expect(app.texts()).toContain("Fixture sends: 0");
+});
+
 test("conversation: a lost HTTP response keeps the draft through reconnect without replacing newly typed text", async () => {
   const app = await open("./fixtures/ChatReconnect.fixture.tsx", { ...wide, width: 390, height: 844, locale: "en-US" });
   await app.waitFor("text:Connection: open; POSTs: 0; error: none");
@@ -101,6 +117,21 @@ test("conversation: the browser block takes over and hands back", async () => {
   expect(calls(app)).toContain("POST /browser/handback");
 });
 
+test("activity: a schedule added or removed elsewhere updates the open list without reconnecting", async () => {
+  const app = await open("./fixtures/AppActivitySchedulesElsewhere.fixture.tsx", wide);
+  await app.waitFor("text:没有在留意的事。");
+  await app.press("id:ctl-remote-add-schedule");
+  await app.waitFor("id:task-morning-review");
+  await app.press("id:task-morning-review");
+  await app.waitFor("text:时区：Pacific/Auckland");
+  expect(app.texts().some((text) => text.startsWith("下次："))).toBe(true);
+  await app.press("id:ctl-remote-remove-schedule");
+  await app.waitFor("text:没有在留意的事。");
+  expect(app.shows("id:task-morning-review")).toBe(false);
+  expect(calls(app)).not.toContain("POST /triggers");
+  expect(calls(app)).not.toContain("DELETE /triggers");
+});
+
 test("activity: running, watching and finished; stop, run now and delete", async () => {
   const app = await open("./fixtures/AppActivity.fixture.tsx", wide);
   await app.waitFor("text:每天 08:00");
@@ -134,6 +165,18 @@ test("activity: running, watching and finished; stop, run now and delete", async
   await app.waitUntil(() => calls(app).includes("POST /tasks/t2/cancel"));
 });
 
+test("activity: another device's answer stays on an expanded task after an old details reply", async () => {
+  const app = await open("./fixtures/AppActivityTaskDetailRace.fixture.tsx", wide);
+  await app.waitFor("id:task-t2");
+  await app.press("id:task-t2");
+  await app.waitUntil(() => calls(app).includes("Held task details t2"));
+  await app.press("id:ctl-remote-task-answer");
+  await app.waitFor("text:回答：不需要早餐。");
+  await app.press("id:ctl-release-task-detail");
+  await app.waitUntil(() => calls(app).includes("Released task details t2"));
+  expect(app.texts()).toContain("回答：不需要早餐。");
+});
+
 test("memory: search shows candidates, then the raw messages behind one; notes and summaries", async () => {
   const app = await open("./fixtures/AppMemory.fixture.tsx", wide);
   await app.waitFor("text:长期笔记");
@@ -144,6 +187,31 @@ test("memory: search shows candidates, then the raw messages behind one; notes a
   expect(app.texts()).toContain("护照 2027 年 3 月到期");
   await app.press("对话摘要 m1 到 m2");
   await app.waitFor("text:我护照明年 3 月就到期了。");
+});
+
+test("memory: failures offer a localized manual retry; an empty result is still distinct", async () => {
+  for (const [locale, search, error, nothing] of [
+    ["en-US", "Search memory", "Couldn’t search memory", "Nothing related found"],
+    ["zh-CN", "搜索记忆", "无法搜索记忆", "没找到相关的内容"],
+  ] as const) {
+    const app = await open("./fixtures/MemorySearchError.fixture.tsx", { ...wide, locale });
+    await app.type(`label:${search}`, "passport");
+    await app.waitFor("id:memory-search-error");
+    expect(app.texts()).toContain(error);
+    expect(app.shows("id:memory-no-results")).toBe(false);
+    expect(app.texts().join(" ")).not.toContain("fixture-private-provider-diagnostic");
+    expect(app.value(`label:${search}`)).toBe("passport");
+
+    await app.press("id:memory-search-retry");
+    await app.waitFor("text:护照 2027 年 3 月到期");
+    expect(app.shows("id:memory-search-error")).toBe(false);
+    expect(app.value(`label:${search}`)).toBe("passport");
+    await app.clear(`label:${search}`);
+    await app.type(`label:${search}`, "月球");
+    await app.waitFor("id:memory-no-results");
+    expect(app.texts()).toContain(nothing);
+    expect(app.shows("id:memory-search-error")).toBe(false);
+  }
 });
 
 test("conversation: a task shows after the reply that handed it off, its card after the relayed question", async () => {

@@ -2,7 +2,7 @@
 // route that creates or edits a skill: the assistant manages skills itself, and the person can ask
 // it to. No Pi imports here.
 
-import type { Hono } from "hono";
+import type { Env, Hono } from "hono";
 import type { SkillVersion } from "./skill-tracker.ts";
 import type { SkillFile, SkillProblem, SkillView } from "./skills.ts";
 
@@ -14,7 +14,7 @@ export interface SkillsApiDeps {
 
 const fail = (error: string, code?: string) => ({ error, ...(code ? { code } : {}) });
 
-export function mountSkillRoutes(api: Hono, deps: SkillsApiDeps): void {
+export function mountSkillRoutes<E extends Env>(api: Hono<E>, deps: SkillsApiDeps): void {
 	api.get("/skills", (c) => c.json(deps.list()));
 
 	api.get("/skills/:id", (c) => {

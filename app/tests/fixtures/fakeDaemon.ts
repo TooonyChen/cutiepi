@@ -418,6 +418,7 @@ export function createFakeDaemon() {
     { session: "s0", title: "去大阪的行程", endedAt: iso(1, 20), messages: 4, points: [{ text: "12 月 20 日出发，24 日回", from: 1, to: 3 }] },
   ];
   let socket: SocketHandlers | null = null;
+  let heldTaskDetail: { id: string; until: Promise<void> } | undefined;
   /**
    * `refuseNewSession`: a refusal code POST /session/new answers 409 with.
    * `noSettings`: a daemon too old to have settings (404 on /settings).
@@ -1093,7 +1094,17 @@ export function createFakeDaemon() {
         }, 0);
         return json(200, { cancelled: true });
       }
-      return json(200, { task: { ...t, ...view(t) } });
+      const detail = { ...t, ...view(t) };
+      if (heldTaskDetail?.id === t.id) {
+        const hold = heldTaskDetail;
+        heldTaskDetail = undefined;
+        const snapshot = JSON.stringify({ task: detail });
+        calls.push("Held task details " + t.id);
+        await hold.until;
+        calls.push("Released task details " + t.id);
+        return { status: 200, text: async () => snapshot };
+      }
+      return json(200, { task: detail });
     }
     if (path === "/triggers") return json(200, { triggers });
     const trig = path.match(/^\/triggers\/([\w-]+)(\/fire)?$/);
@@ -1404,6 +1415,11 @@ export function createFakeDaemon() {
       slots[which] = own;
       secrets[which] = key;
     },
+    /** A schedule changed elsewhere (another client or the assistant). */
+    changeTriggers(change: (view: readonly TriggerView[]) => TriggerView[]) {
+      triggers = change(triggers);
+      push({ type: "triggers_changed" });
+    },
     /** A daemon started with no model at all. */
     clearModel() {
       settings.models.main = { baseUrl: null, id: null, apiKeySet: false, contextWindow: 128000, maxTokens: 8192 };
@@ -1412,6 +1428,15 @@ export function createFakeDaemon() {
     },
     history,
     tasks,
+    holdNextTaskDetail(id: string, until: Promise<void>) {
+      heldTaskDetail = { id, until };
+    },
+    changeTask(id: string, change: (task: TaskDetail) => void) {
+      const task = tasks.find((t) => t.id === id);
+      if (!task) return;
+      change(task);
+      touch(task);
+    },
     browser,
     get followups() {
       return followups;

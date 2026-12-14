@@ -1232,11 +1232,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const userChannel = startWsChannel(
 		{ host: config.host, port: config.port, token: channelToken, allowedOrigins: config.allowedOrigins },
 		{
-			greeting: () => ({ type: "ready", sessionId: front.session.sessionId, lastMessageId: timeline.lastId }),
+			greeting: () => ({ type: "ready", sessionId: front.session.sessionId, lastMessageId: timeline.lastId, busy: front.session.isStreaming }),
 			onClientMessage,
 			// Someone is listening now: hand over what was waiting.
 			onConnect: () => void outbox.flush(),
-			onHttp: (request) => api.fetch(request),
+			onHttp: (request, setIdleTimeout) => api.fetch(request, { setIdleTimeout }),
 		},
 	);
 	channel = userChannel;
@@ -1314,6 +1314,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const triggers: TriggerRunner = new TriggerRunner({
 		store: new TriggerStore(paths.triggersFile),
 		log,
+		onChange: () => userChannel.send({ type: "triggers_changed" }),
 		isRunning: (name) => ledger.list().some((task) => task.origin === name && task.status === "running"),
 		// Each firing gets a fresh background session. Its result goes to the front
 		// session, which decides whether the user hears about it.

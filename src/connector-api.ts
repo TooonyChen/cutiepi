@@ -2,7 +2,7 @@
 // the daemon's own OAuth callback, which a browser reaches without the token (the flow's state
 // guards it). Secrets go in through POST and PATCH and never come back out. No Pi imports here.
 
-import type { Hono } from "hono";
+import type { Env, Hono } from "hono";
 import type { ConnectorView, Outcome } from "./connector-service.ts";
 import type { ConnectorPreset } from "./connector-presets.ts";
 import type { SignInRefusal, SignInStarted } from "./connector-oauth.ts";
@@ -36,7 +36,7 @@ function refusalStatus(refused: SignInRefusal): 400 | 404 | 409 | 502 {
 	return 409;
 }
 
-export function mountConnectorRoutes(api: Hono, deps: ConnectorApiDeps): void {
+export function mountConnectorRoutes<E extends Env>(api: Hono<E>, deps: ConnectorApiDeps): void {
 	api.get("/connectors", (c) => c.json(deps.list()));
 
 	api.post("/connectors", async (c) => {
@@ -91,7 +91,7 @@ export function mountConnectorRoutes(api: Hono, deps: ConnectorApiDeps): void {
 }
 
 /** The daemon's own OAuth callback. Mounted outside the token check: the browser that lands here has no token. */
-export function mountOAuthCallback(app: Hono, deps: Pick<ConnectorApiDeps, "oauthCallback">): void {
+export function mountOAuthCallback<E extends Env>(app: Hono<E>, deps: Pick<ConnectorApiDeps, "oauthCallback">): void {
 	app.get("/oauth/callback", async (c) => {
 		const outcome = await deps.oauthCallback(new URL(c.req.url).searchParams);
 		return c.text(outcome.text, outcome.ok ? 200 : 400, { "cache-control": "no-store", "referrer-policy": "no-referrer" });

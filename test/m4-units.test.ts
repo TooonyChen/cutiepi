@@ -319,6 +319,40 @@ test("triggers are checked when they are set, and kept on disk with their secret
 	completed.stop();
 });
 
+test("a trigger observer sees a committed coalesced view and cannot roll it back", async () => {
+	const file = join(dir, "triggers-observed.json");
+	const snapshots: Array<string | undefined> = [];
+	const logs: string[] = [];
+	const runner = new TriggerRunner({
+		store: new TriggerStore(file),
+		isRunning: () => false,
+		start: async () => {},
+		onChange() {
+			snapshots.push(new TriggerStore(file).get("observed")?.title);
+			throw new Error("listener is gone");
+		},
+		log(line) {
+			logs.push(line);
+			throw new Error("logger is gone too");
+		},
+	});
+	try {
+		const cron = { name: "observed", kind: "cron" as const, schedule: "0 9 31 12 *", brief: "Read sample notes." };
+		expect(runner.set({ ...cron, title: "Old" }).title).toBe("Old");
+		expect(runner.set({ ...cron, title: "Current" }).title).toBe("Current");
+		await Promise.resolve();
+		expect(snapshots).toEqual(["Current"]);
+		expect(logs[0]).toContain("listener is gone");
+		expect(runner.nextRunAt("observed")).toBeDefined();
+		expect(runner.remove("observed")).toBe(true);
+		expect(runner.remove("observed")).toBe(false);
+		await Promise.resolve();
+		expect(snapshots).toEqual(["Current", undefined]);
+	} finally {
+		runner.stop();
+	}
+});
+
 test("a trigger's title is one short line, kept on disk, cleared by a set without one, and absent from an older file", () => {
 	const { runner, file, make } = runnerWith();
 	const base = { name: "osaka", kind: "cron" as const, schedule: "0 8 * * *", brief: "每天早上查一次上海到大阪 12 月 20 日的机票价格。" };
