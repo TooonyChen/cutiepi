@@ -279,6 +279,50 @@ test("the person's own answer in the task's view reaches the session as their wo
 	expect(running().ledger.get(taskId)?.questions[0]).not.toHaveProperty("withPersonMessage");
 });
 
+test("two devices cannot answer a task question twice or send its stale answer to the next question", async () => {
+	script(() => undefined, (last) => {
+		if (last.role === "user") return call("ask", { question: "Use the blue theme in the local mock-up?" });
+		if (last.role === "tool" && last.text.includes("Use blue.")) return call("ask", { question: "Use the compact spacing in the mock-up?" });
+		if (last.role === "tool") return call("report", { summary: "Mock-up choices recorded." });
+		return undefined;
+	});
+	const taskId = await taskAsking();
+	const first = running().ledger.get(taskId)?.questions[0];
+	expect(first?.text).toBe("Use the blue theme in the local mock-up?");
+	const answerPath = (id: string) => `/tasks/${taskId}/questions/${id}/answer`;
+	const answer = (id: string, text: string) => api(answerPath(id), { json: { text } });
+	const unknown = await fetch(`http://127.0.0.1:${running().port}/api/v1${answerPath(first!.id)}`, {
+		method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "Not the owner's choice." }),
+	});
+	expect(unknown.status).toBe(401);
+
+	const raced = await Promise.all([answer(first!.id, "Use blue."), answer(first!.id, "Use blue.")]);
+	expect(raced.map((reply) => reply.status).sort()).toEqual([202, 409]);
+	expect(raced.find((reply) => reply.status === 202)?.body).toMatchObject({ delivered: true, outcome: "answered", questionId: first!.id });
+	expect(raced.find((reply) => reply.status === 409)?.body).toMatchObject({ delivered: false, code: "question_changed" });
+	await waitFor(() => running().ledger.get(taskId)?.questions.length === 2, "the next question");
+	const second = running().ledger.get(taskId)?.questions[1];
+	expect(second?.text).toBe("Use the compact spacing in the mock-up?");
+	expect(await answer(first!.id, "Device B still means the blue theme.")).toMatchObject({
+		status: 409, body: { delivered: false, code: "question_changed" },
+	});
+	expect(await api(`/tasks/${taskId}/continue`, { json: { text: "This draft was written before the spacing question." } })).toMatchObject({
+		status: 409, body: { delivered: false, code: "question_changed" },
+	});
+	expect(running().ledger.get(taskId)?.questions[1]?.answer).toBeUndefined();
+
+	expect(await answer(second!.id, "Use compact spacing.")).toMatchObject({
+		status: 202, body: { delivered: true, outcome: "answered", questionId: second!.id },
+	});
+	await waitFor(() => statusOf(taskId) === "done", "the task to finish");
+	expect(await answer(first!.id, "Do not reopen this.")).toMatchObject({ status: 409, body: { code: "question_changed" } });
+	expect(statusOf(taskId)).toBe("done");
+	expect(running().ledger.get(taskId)?.questions.map((q) => [q.answer, q.answeredBy])).toEqual([
+		["Use blue.", "person"],
+		["Use compact spacing.", "person"],
+	]);
+});
+
 test("the builder cuts a long person message, and keeps the requester's words apart from the person's", () => {
 	const long = "y".repeat(MAX_PERSON_MESSAGE_CHARS + 10);
 	const answer = renderAnswer({ by: "requester", text: "Fine.", personMessage: long });

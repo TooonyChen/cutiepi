@@ -1338,6 +1338,18 @@ app.taskReopenedToast:
   en: The task is open again
   zh: 任务重新打开了
 
+app.taskRefusedQuestionChanged:
+  en: "Answer not sent. The question changed or was already answered. Review the current question and start a new draft."
+  zh: "答案未发送。问题已改变或已有人回答。请查看当前问题后重新输入。"
+
+app.taskRefusedQuestionUnavailable:
+  en: "Answer not sent. Wait for the question to finish loading, then start a new draft."
+  zh: "答案未发送。请等问题加载完成后重新输入。"
+
+app.taskRefusedDraftUnsupported:
+  en: "Message not sent. Update the daemon to send messages safely from the task page."
+  zh: "消息未发送。请升级守护进程后再在任务页安全发送。"
+
 app.taskRefusedUnknown:
   en: There is no such task.
   zh: 没有这个任务。

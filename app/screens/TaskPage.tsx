@@ -486,6 +486,14 @@ export function TaskPage(props: {
   const tick = setInterval(() => now.set(Date.now()), 1000);
   cleanup(() => clearInterval(tick));
   const draft = signal("");
+  // Once someone starts writing, the text is tied to the question they saw (or to no question).
+  // Live updates from another device may replace that question before they press Send.
+  let draftQuestion: ReturnType<typeof openQuestion> | null;
+  function changeDraft(text: string) {
+    if (!text.trim()) draftQuestion = undefined;
+    else if (!draft().trim()) draftQuestion = question() ?? null;
+    draft.set(text);
+  }
   const focusKey = signal(0);
   const askStop = signal(false);
   /** The subtask the question before stopping one is about. */
@@ -497,7 +505,7 @@ export function TaskPage(props: {
   const voice = composerVoice({
     store,
     draft,
-    setDraft: (text) => draft.set(text),
+    setDraft: changeDraft,
     focus: () => focusKey.set(focusKey() + 1),
     ...(props.onOpenSettings ? { openSettings: () => props.onOpenSettings?.("voice") } : {}),
   });
@@ -595,15 +603,30 @@ export function TaskPage(props: {
   });
 
   const send = async (text: string) => {
-    draft.set("");
-    const asked = question();
-    const result = await conversation.send(text);
+    const current = question();
+    const asked = draftQuestion === undefined ? current ?? null : draftQuestion;
+    const restoreDraft = () => {
+      if (draft()) return;
+      draft.set(text);
+      draftQuestion = asked;
+    };
+    const refuseDraft = async (code: "question_changed" | "question_unavailable") => {
+      // PromptBar clears after invoking onSend. Put a refused draft back afterwards.
+      await Promise.resolve();
+      restoreDraft();
+      toast.error(s.taskRefusedFor(code, ""), { id: "task-message", testID: "task-refusal" });
+    };
+    if (asked && !asked.questionId) return refuseDraft("question_unavailable");
+    if (asked && current?.questionId !== asked.questionId) return refuseDraft("question_changed");
+    if (!asked && task()?.waiting) return refuseDraft(current ? "question_changed" : "question_unavailable");
+    changeDraft("");
+    const result = await conversation.send(text, asked?.questionId);
     if (result.ok) {
       if (result.outcome === "answered" && asked) answered.set(asked.n);
       toast.success(outcomeText(result), { id: "task-message", testID: "task-outcome" });
       return;
     }
-    if (!draft()) draft.set(text);
+    restoreDraft();
     if (!result.ok && result.code === "parent_not_running") parentEnded.set(true);
     toast.error(outcomeText(result), { id: "task-message", testID: "task-refusal" });
   };
@@ -751,7 +774,7 @@ export function TaskPage(props: {
                 onDictationToggle={voice.bar().onDictationToggle}
                 focusKey={focusKey()}
                 value={draft()}
-                onChange={(text) => draft.set(text)}
+                onChange={changeDraft}
                 onSend={(text) => void send(text)}
               />
               </If>

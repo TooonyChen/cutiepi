@@ -2,7 +2,7 @@
 // tasks, triggers, notes and the browser's live view. What changes while a client is
 // open is pushed over the WebSocket; this is what it asks for. No Pi imports here.
 
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -66,7 +66,7 @@ export interface ApiDeps {
 	/** A page of a task's conversation. Undefined when there is no such task. */
 	taskConversation(id: string, options: { limit: number; before?: number; after?: number }): { task: TaskView; live: boolean; entries: TaskEntryView[]; hasMore: boolean } | undefined;
 	/** The person's own words to a task: they answer its question, steer it, or reopen it. */
-	talkToTask(id: string, text: string): Promise<TalkResult>;
+	talkToTask(id: string, text: string, expectedQuestionId?: string | null): Promise<TalkResult>;
 	/**
 	 * The review of a finished task (M22), with the record of its steps. Undefined when there is no
 	 * such task, null when the task was not reviewed. Absent: no review route.
@@ -230,14 +230,17 @@ export function createApi(deps: ApiDeps): Hono {
 		const page = deps.taskConversation(c.req.param("id"), { limit, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) });
 		return page ? c.json(page) : c.json(fail("there is no such task"), 404);
 	});
-	api.post("/tasks/:id/messages", async (c) => {
+	const postTaskText = async (c: Context, id: string, expectedQuestionId?: string | null) => {
 		const body = (await c.req.json().catch(() => undefined)) as { text?: unknown } | undefined;
 		if (typeof body?.text !== "string" || body.text.trim() === "") return c.json(fail('send {"text": "..."}'), 400);
-		const result = await deps.talkToTask(c.req.param("id"), body.text);
+		const result = await deps.talkToTask(id, body.text, expectedQuestionId);
 		if ("outcome" in result) return c.json({ delivered: true, ...result }, 202);
 		const refusal = { delivered: false, code: result.refused, reason: TALK_REFUSAL_REASONS[result.refused] };
 		return result.refused === "unknown_task" ? c.json({ ...fail("there is no such task"), ...refusal }, 404) : c.json(refusal, 409);
-	});
+	};
+	api.post("/tasks/:id/messages", (c) => postTaskText(c, c.req.param("id")));
+	api.post("/tasks/:id/continue", (c) => postTaskText(c, c.req.param("id"), null));
+	api.post("/tasks/:id/questions/:questionId/answer", (c) => postTaskText(c, c.req.param("id"), c.req.param("questionId")));
 	api.get("/tasks/:id/review", (c) => {
 		const review = deps.taskReview?.(c.req.param("id"));
 		return review === undefined ? c.json(fail("there is no such task"), 404) : c.json({ review });

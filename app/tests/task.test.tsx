@@ -335,10 +335,44 @@ test("talking: an answer to the waiting question resolves its card and the task 
   await app.type("label:Prompt", "要带早餐");
   await app.submit("label:Prompt");
   await app.waitFor("text:已经回答了它的问题");
-  expect(calls(app)).toContain('POST /tasks/t2/messages {"text":"要带早餐"}');
+  expect(calls(app)).toContain('POST /tasks/t2/questions/q1/answer {"text":"要带早餐"}');
   await app.waitUntil(() => !app.shows("id:task-question"));
   await app.waitFor("label:正在做");
   expect(app.shows("text:回复任务")).toBe(true);
+});
+
+test("talking: a draft begun for an older question is never submitted to the new one", async () => {
+  const app = await open("./fixtures/AppTasks.fixture.tsx", wide);
+  await app.waitFor("id:question-chip-t2");
+  await app.press("id:question-chip-t2");
+  await app.waitFor("id:task-question");
+  await app.type("label:Prompt", "这条是给早餐问题的");
+  await app.press("id:ctl-next-question");
+  await app.waitFor("text:它问：需要无烟房吗？");
+  await app.submit("label:Prompt");
+  await app.waitFor("id:task-refusal");
+  expect(app.value("label:Prompt")).toBe("这条是给早餐问题的");
+  expect(calls(app)).not.toContain("POST /tasks/t2/");
+  await app.clear("label:Prompt");
+  await app.type("label:Prompt", "需要无烟房");
+  await app.submit("label:Prompt");
+  await app.waitFor("text:已经回答了它的问题");
+  expect(calls(app)).toContain('POST /tasks/t2/questions/q2/answer {"text":"需要无烟房"}');
+});
+
+test("talking: an older daemon does not send an answer as a generic message", async () => {
+  const app = await open("./fixtures/AppTasks.fixture.tsx", wide);
+  await app.waitFor("id:question-chip-t2");
+  await app.press("id:question-chip-t2");
+  await app.waitFor("id:task-question");
+  await app.press("id:ctl-old-answer-api");
+  await app.type("label:Prompt", "留在输入框里");
+  await app.submit("label:Prompt");
+  await app.waitFor("text:消息未发送。请升级守护进程后再在任务页安全发送。");
+  expect(calls(app)).toContain("POST /tasks/t2/questions/q1/answer");
+  expect(calls(app)).not.toContain("POST /tasks/t2/messages");
+  expect(app.value("label:Prompt")).toBe("留在输入框里");
+  expect(app.shows("id:task-question")).toBe(true);
 });
 
 test("talking: a message to a running task steers it and shows once", async () => {
@@ -348,7 +382,7 @@ test("talking: a message to a running task steers it and shows once", async () =
   await app.type("label:Prompt", "只看评分 8 分以上的");
   await app.submit("label:Prompt");
   await app.waitFor("text:已转告任务，它做完手上这一步就会看到。");
-  expect(calls(app)).toContain('POST /tasks/t4/messages {"text":"只看评分 8 分以上的"}');
+  expect(calls(app)).toContain('POST /tasks/t4/continue {"text":"只看评分 8 分以上的"}');
   await app.wait(300);
   expect(count(app, "只看评分 8 分以上的")).toBe(1);
   expect(app.value("label:Prompt")).toBe("");

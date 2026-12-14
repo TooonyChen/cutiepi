@@ -908,6 +908,12 @@ export const s = {
     switch (code) {
       case "unknown_task":
         return t("app.taskRefusedUnknown");
+      case "question_changed":
+        return t("app.taskRefusedQuestionChanged");
+      case "question_unavailable":
+        return t("app.taskRefusedQuestionUnavailable");
+      case "task_draft_unsupported":
+        return t("app.taskRefusedDraftUnsupported");
       case "parent_not_running":
         return t("app.taskRefusedParentNotRunning");
       case "task_not_live":

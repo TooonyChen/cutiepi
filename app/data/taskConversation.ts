@@ -235,24 +235,21 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
         loadingOlder.set(false);
       }
     },
-    async send(raw: string): Promise<TaskSendResult> {
+    async send(raw: string, questionId?: string): Promise<TaskSendResult> {
       const text = raw.trim();
       if (!text) return { ok: false, reason: "empty" };
       const key = `tp${++seq}`;
       pending.set([...pending(), { key, text }]);
       try {
-        const answer = await deps.api.postTaskMessage(id, text);
+        const answer = questionId === undefined ? await deps.api.postTaskContinuation(id, text) : await deps.api.postTaskAnswer(id, questionId, text);
         // The entry that shows it arrives on the socket; without one, the next catch-up brings it.
         return { ok: true, outcome: answer.outcome, ...(answer.questionId ? { questionId: answer.questionId } : {}) };
       } catch (err) {
         pending.set(pending().filter((p) => p.key !== key));
         if (err instanceof ApiError && err.status === 401) deps.fail(err);
         if (err instanceof ApiError) {
-          // A 404 without a code is a daemon that has no such route.
-          if (err.status === 404 && !err.code) {
-            deps.onTooOld();
-            return { ok: false, reason: err.message, tooOld: true };
-          }
+          // No fall back to messages: a legacy unscoped route can turn a stale draft into an answer.
+          if (err.status === 404 && !err.code) return { ok: false, code: "task_draft_unsupported", reason: err.message };
           return { ok: false, reason: err.message, ...(err.code ? { code: err.code } : {}) };
         }
         return { ok: false, reason: err instanceof Error ? err.message : String(err) };
