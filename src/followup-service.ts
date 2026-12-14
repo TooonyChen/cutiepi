@@ -48,6 +48,11 @@ export interface FollowupServiceDeps {
 	connectors?: () => { tools: string[]; extensions: ExtensionFactory[]; note: string } | undefined;
 	/** Replaces the daemon's secrets in what a check's record keeps, as in a task's conversation. */
 	redact: (text: string) => string;
+	/**
+	 * The time zone the person selected in the settings (the one of quiet hours). The daily cap's
+	 * day and the times in a check prompt and a finding follow it. Undefined: the daemon's clock.
+	 */
+	timezone?: () => string | undefined;
 	log: (line: string) => void;
 	now?: () => Date;
 }
@@ -65,7 +70,7 @@ export interface Followups {
 
 export function startFollowups(deps: FollowupServiceDeps): Followups {
 	const now = deps.now ?? (() => new Date());
-	const store = new FollowupStore(followupsFile(deps.dataDir), deps.log);
+	const store = new FollowupStore(followupsFile(deps.dataDir), deps.log, deps.timezone);
 	const presentations = new WeakMap<object, string>();
 
 	async function runCheck(items: Parameters<typeof renderFollowupCheck>[0], label: string, started: () => void): Promise<CheckRun> {
@@ -96,7 +101,7 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 				started();
 				return session;
 			},
-			prompt: renderFollowupCheck(items, localTime(now())),
+			prompt: renderFollowupCheck(items, localTime(now(), deps.timezone?.())),
 			timeoutMs: deps.limits.timeoutMs,
 			tokenBudget: deps.limits.tokenBudget,
 		});
@@ -129,6 +134,7 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 			presentations.set(presentation, key);
 			return deps.bus.send({ type: "result", followup: report, from: CHECKER_PEER_ID, to: deps.front().sessionId, presentation });
 		},
+		...(deps.timezone ? { timezone: deps.timezone } : {}),
 		now,
 		log: deps.log,
 	});

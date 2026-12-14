@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FollowupReport } from "./bus.ts";
+import { calendarDay } from "./timezone.ts";
 
 export type FollowupStatus = "active" | "done" | "cancelled";
 
@@ -215,10 +216,9 @@ export interface PendingFinding {
 	report: FollowupReport;
 }
 
-/** The local calendar day of a moment, as 2026-12-13. */
-export function localDay(date: Date): string {
-	const pad = (value: number) => String(value).padStart(2, "0");
-	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+/** The local calendar day of a moment, as 2026-12-13: in the named time zone when one is given, on the daemon's clock otherwise. */
+export function localDay(date: Date, timezone?: string): string {
+	return calendarDay(date, timezone);
 }
 
 /** What a verdict leads to, for the runtime to pass on. */
@@ -237,6 +237,8 @@ export class FollowupStore {
 	constructor(
 		private readonly file: string,
 		private readonly log: (line: string) => void = () => {},
+		/** The time zone the person selected, in which a day of the daily cap starts and ends. Undefined: the daemon's clock. */
+		private readonly timezone: () => string | undefined = () => undefined,
 	) {
 		if (!existsSync(file)) return;
 		try {
@@ -529,15 +531,20 @@ export class FollowupStore {
 		return check ? copyCheck(check) : undefined;
 	}
 
+	/** The person's calendar day at `now`: the day the daily cap counts. */
+	day(now: Date): string {
+		return localDay(now, this.timezone());
+	}
+
 	/** Check runs started on the local day of `now`. */
 	runsOn(now: Date): number {
 		const runs = this.data.runs;
-		return runs && runs.day === localDay(now) ? runs.count : 0;
+		return runs && runs.day === this.day(now) ? runs.count : 0;
 	}
 
 	/** Counts one check run against the daily cap. */
 	countRun(now: Date): void {
-		const day = localDay(now);
+		const day = this.day(now);
 		this.data.runs = { day, count: this.runsOn(now) + 1 };
 		this.save(false);
 	}

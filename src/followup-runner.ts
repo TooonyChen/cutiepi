@@ -5,7 +5,7 @@
 // verdict and tells the front session what is worth its attention. No Pi imports here.
 
 import type { FollowupReport, FollowupToCheck } from "./bus.ts";
-import { type CheckReason, type CheckTrace, type Followup, type FollowupStore, type HandedVerdict, localDay, sameWatch, type VerdictEffect } from "./followups.ts";
+import { type CheckReason, type CheckTrace, type Followup, type FollowupStore, type HandedVerdict, sameWatch, type VerdictEffect } from "./followups.ts";
 import { localTime } from "./triggers.ts";
 
 export interface FollowupLimits {
@@ -66,6 +66,8 @@ export interface FollowupRunnerDeps {
 	ready(): boolean;
 	/** False only when nothing reached a receiving endpoint. */
 	tell(report: FollowupReport, key: string): boolean;
+	/** The time zone the person selected, for the times a checker and the front session read. Undefined: the daemon's clock. */
+	timezone?: () => string | undefined;
 	now?: () => Date;
 	log?: (line: string) => void;
 }
@@ -122,7 +124,7 @@ export function planChecks(
 }
 
 /** An item as a check prompt carries it. */
-function toCheck(item: Followup, reason: CheckReason): FollowupToCheck {
+function toCheck(item: Followup, reason: CheckReason, timezone: string | undefined): FollowupToCheck {
 	return {
 		id: item.id,
 		title: item.title,
@@ -130,8 +132,8 @@ function toCheck(item: Followup, reason: CheckReason): FollowupToCheck {
 		check: item.check,
 		endWhen: item.endWhen,
 		reason,
-		...(item.lastObservation && item.lastObservedAt ? { last: { observation: item.lastObservation, at: localTime(new Date(item.lastObservedAt)) } } : {}),
-		recent: item.history.slice(-3).map((entry) => ({ at: localTime(new Date(entry.at)), verdict: entry.verdict, observation: entry.observation })),
+		...(item.lastObservation && item.lastObservedAt ? { last: { observation: item.lastObservation, at: localTime(new Date(item.lastObservedAt), timezone) } } : {}),
+		recent: item.history.slice(-3).map((entry) => ({ at: localTime(new Date(entry.at), timezone), verdict: entry.verdict, observation: entry.observation })),
 	};
 }
 
@@ -215,7 +217,7 @@ export class FollowupRunner {
 			return;
 		}
 		if (plan.wait === "person_talking" || plan.wait === "daily_cap") {
-			const key = plan.wait === "daily_cap" ? `cap ${localDay(now)}` : "talking";
+			const key = plan.wait === "daily_cap" ? `cap ${this.deps.store.day(now)}` : "talking";
 			if (this.lastWait !== key) {
 				this.lastWait = key;
 				this.deps.log?.(
@@ -302,7 +304,7 @@ export class FollowupRunner {
 		this.deps.log?.(`follow-ups: checking ${entries.map(({ item, reason }) => `${item.id} (${reason})`).join(", ")}`);
 		try {
 			const result = await this.deps.runCheck(
-				entries.map(({ item, reason }) => toCheck(item, reason)),
+				entries.map(({ item, reason }) => toCheck(item, reason, this.deps.timezone?.())),
 				label,
 				() => this.setChecking(ids, true),
 			);
@@ -337,14 +339,14 @@ export class FollowupRunner {
 				verdict: "unknown" as const,
 				observation: `The check ended without a verdict for this item (${result.ended}${result.detail ? `: ${result.detail}` : ""}).`,
 			};
-			this.deps.store.record(item.id, { ...outcome, reason, trace: result.trace }, now, this.deps.limits.unknownLimit, (effect) => finding(effect, now, outcome.observation));
+			this.deps.store.record(item.id, { ...outcome, reason, trace: result.trace }, now, this.deps.limits.unknownLimit, (effect) => finding(effect, now, outcome.observation, this.deps.timezone?.()));
 		}
 		this.flush();
 	}
 }
 
 /** What the front session is told about a verdict worth its attention. */
-function finding(effect: Exclude<VerdictEffect, { tell: "nothing" }>, now: Date, observation: string): FollowupReport {
+function finding(effect: Exclude<VerdictEffect, { tell: "nothing" }>, now: Date, observation: string, timezone: string | undefined): FollowupReport {
 	const latest = effect.item.history[effect.item.history.length - 1];
 	return {
 		id: effect.item.id,
@@ -352,11 +354,11 @@ function finding(effect: Exclude<VerdictEffect, { tell: "nothing" }>, now: Date,
 		goal: effect.item.goal,
 		endWhen: effect.item.endWhen,
 		outcome: effect.tell,
-		checkedAt: localTime(now),
+		checkedAt: localTime(now, timezone),
 		observation: latest?.observation ?? observation,
 		...(latest?.note ? { note: latest.note } : {}),
 		evidence: latest?.evidence ?? [],
-		...(effect.tell !== "unknown" && effect.previous ? { previous: { observation: effect.previous.observation, at: localTime(new Date(effect.previous.at)) } } : {}),
+		...(effect.tell !== "unknown" && effect.previous ? { previous: { observation: effect.previous.observation, at: localTime(new Date(effect.previous.at), timezone) } } : {}),
 		...(effect.tell === "unknown" ? { unknownCount: effect.item.unknownStreak } : {}),
 	};
 }

@@ -10,8 +10,9 @@ import { type FollowupReport, renderFollowupCheck, renderPeerMessage } from "../
 import { loadConfig } from "../src/config.ts";
 import type { HandedVerdict } from "../src/followup-checker.ts";
 import { type CheckRun, DEFAULT_FOLLOWUP_LIMITS, FollowupRunner, type FollowupLimits, MAX_ITEMS_PER_RUN, planChecks } from "../src/followup-runner.ts";
-import { type Followup, FollowupError, FollowupStore, followupView, HISTORY_LIMIT } from "../src/followups.ts";
-import { FOLLOWUP_LIST_TAG, renderFollowupList } from "../src/followup-tools.ts";
+import { type Followup, FollowupError, FollowupStore, followupView, HISTORY_LIMIT, localDay } from "../src/followups.ts";
+import { zonedInstant } from "../src/timezone.ts";
+import { createFollowupTools, FOLLOWUP_LIST_TAG, renderFollowupList } from "../src/followup-tools.ts";
 import { FRONT_SYSTEM_PROMPT } from "../src/front-prompt.ts";
 import { parseClientMessage, parseUserLine, renderServerMessage } from "../src/channel.ts";
 
@@ -135,6 +136,72 @@ test("the daily count of check runs is kept per local day and survives a restart
 	store.countRun(minutes(5));
 	expect(new FollowupStore(file).runsOn(minutes(10))).toBe(2);
 	expect(new FollowupStore(file).runsOn(new Date("2026-12-14T00:01:00"))).toBe(0);
+});
+
+test("the day of the daily cap is the person's: it turns at midnight in the selected time zone, not on the daemon's clock", () => {
+	// 23:30 on 13 December in Auckland (UTC+13), then half past midnight there. In UTC both are 13 December.
+	const late = new Date("2026-12-13T10:30:00Z");
+	const next = new Date("2026-12-13T11:30:00Z");
+	let zone: string | undefined = "Pacific/Auckland";
+	const store = new FollowupStore(file, () => {}, () => zone);
+	store.countRun(late);
+	store.countRun(late);
+	expect(store.day(late)).toBe("2026-12-13");
+	expect(store.day(next)).toBe("2026-12-14");
+	expect(store.runsOn(late)).toBe(2);
+	expect(store.runsOn(next)).toBe(0);
+	// Honolulu (UTC-10) is still on 13 December at both moments, and a day earlier at 09:00 UTC.
+	zone = "Pacific/Honolulu";
+	expect(store.day(next)).toBe("2026-12-13");
+	expect(store.day(new Date("2026-12-13T09:00:00Z"))).toBe("2026-12-12");
+	// Without a selected zone the daemon's clock is used, as before.
+	zone = undefined;
+	expect(store.day(T0)).toBe("2026-12-13");
+	expect(localDay(new Date("2026-03-08T07:30:00Z"), "America/New_York")).toBe("2026-03-08");
+});
+
+test("a date and time without an offset is the wall clock of the person's zone, across summer time; one with an offset is that instant", () => {
+	expect(zonedInstant("2026-12-14T09:00", "Pacific/Auckland")?.toISOString()).toBe("2026-12-13T20:00:00.000Z");
+	expect(zonedInstant("2026-07-14T09:00", "Pacific/Auckland")?.toISOString()).toBe("2026-07-13T21:00:00.000Z");
+	// New York: the day before and the day after the clocks go forward on 8 March 2026.
+	expect(zonedInstant("2026-03-07T09:00:30", "America/New_York")?.toISOString()).toBe("2026-03-07T14:00:30.000Z");
+	expect(zonedInstant("2026-03-08 09:00", "America/New_York")?.toISOString()).toBe("2026-03-08T13:00:00.000Z");
+	// 02:30 does not exist that night: it lands after the change, never a day off.
+	expect(zonedInstant("2026-03-08T02:30", "America/New_York")?.toISOString()).toBe("2026-03-08T07:30:00.000Z");
+	expect(zonedInstant("2026-12-14T09:00Z", "Pacific/Auckland")?.toISOString()).toBe("2026-12-14T09:00:00.000Z");
+	expect(zonedInstant("2026-12-14T09:00+08:00", "Pacific/Auckland")?.toISOString()).toBe("2026-12-14T01:00:00.000Z");
+	// No zone known: the daemon's clock, as before.
+	expect(zonedInstant("2026-12-14T09:00", undefined)?.getTime()).toBe(new Date("2026-12-14T09:00").getTime());
+	expect(zonedInstant("tomorrow", "Pacific/Auckland")).toBeUndefined();
+	expect(zonedInstant("2026-13-40T09:00", "Pacific/Auckland")).toBeUndefined();
+});
+
+test("the front session's follow-up tools read and show times on the person's clock, and say so when only the daemon's is known", async () => {
+	const store = new FollowupStore(file);
+	let zone: string | undefined = "Pacific/Auckland";
+	const tools = new Map<string, { execute: (...args: unknown[]) => Promise<{ content: Array<{ text: string }> }> }>();
+	createFollowupTools(() => store, () => new Date("2026-12-13T10:30:00Z"), () => zone)({ registerTool: (tool: { name: string }) => tools.set(tool.name, tool as never) } as never);
+	const run = async (name: string, params: Record<string, unknown>) =>
+		(await tools.get(name)?.execute("call-1", params, undefined, undefined, { sessionManager: { getSessionId: () => "front-1" } }))?.content[0]?.text ?? "";
+
+	// "Tomorrow at nine" for a person in Auckland, whatever clock the daemon's computer has.
+	const added = await run("followup_add", { title: "Osaka fare", goal: "The fare.", check: "https://example.com", end_when: "Below 2000.", first_check: "2026-12-14T09:00" });
+	expect(store.get("f1")?.nextDueAt).toBe("2026-12-13T20:00:00.000Z");
+	expect(added).toContain("first at 2026-12-14T09:00 (Monday, Pacific/Auckland, GMT+13)");
+	expect(added).toContain("It is now 2026-12-13T23:30 (Sunday, Pacific/Auckland, GMT+13).");
+	const changedTo = await run("followup_change", { id: "f1", next_check: "2026-12-15T07:15" });
+	expect(store.get("f1")?.nextDueAt).toBe("2026-12-14T18:15:00.000Z");
+	expect(changedTo).toContain("Next check 2026-12-15T07:15 (Tuesday, Pacific/Auckland, GMT+13).");
+	const listed = await run("followups", {});
+	expect(listed.startsWith("now: 2026-12-13T23:30 (Sunday, Pacific/Auckland, GMT+13)\n")).toBe(true);
+	expect(listed).toContain("next check 2026-12-15T07:15 (Tuesday, Pacific/Auckland, GMT+13)");
+	await expect(run("followup_change", { id: "f1", next_check: "next week" })).rejects.toThrow(/is not a date and time/);
+
+	// No device zone and none selected: the daemon's clock, labelled as the trigger tools label it.
+	zone = undefined;
+	expect(await run("followups", {})).toContain(" [daemon clock]\n");
+	await run("followup_change", { id: "f1", next_check: "2026-12-16T08:00" });
+	expect(store.get("f1")?.nextDueAt).toBe(new Date("2026-12-16T08:00").toISOString());
 });
 
 // ---------- when checks run ----------

@@ -531,6 +531,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		// Read-only connector tools of the connectors assigned to the checker, read when a check starts.
 		connectors: () => connectors.sessions.checker(),
 		redact,
+		// The day of the daily cap, and the times a checker and a finding carry, are on the clock selected for quiet hours.
+		timezone: () => settings.effective.quietHoursTimezone ?? undefined,
 		log,
 	});
 
@@ -643,7 +645,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				peer.extension,
 				createMemoryTools({ notes, index, sessionsDir: paths.sessionsDir, seededFromSession: latest?.session, log }),
 				createTriggerTools(() => triggers, () => new Date(), () => browserTimezone),
-				createFollowupTools(() => followups.store),
+				// The clock of the device that started the turn, as for triggers, or else the zone selected in the settings.
+				createFollowupTools(() => followups.store, () => new Date(), () => browserTimezone ?? settings.effective.quietHoursTimezone ?? undefined),
 				// Names and descriptions of the skills, read-only: the front session writes none.
 				createSkillsTool(skillViews),
 				createWebTools({

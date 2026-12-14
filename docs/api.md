@@ -447,7 +447,7 @@ When checks run, all decided by the daemon:
 - Also, once the person has not written in the main conversation for `CUTIEPI_FOLLOWUP_IDLE_S` (3 hours by default), every active item not checked since their last message.
 - Never while the person is talking to the assistant: while the assistant is in a turn, or within `CUTIEPI_FOLLOWUP_RECENT_S` (5 minutes) of the person's last message. Checks wait until then.
 - Items due at the same time are checked by one session, at most 8 per session.
-- At most `CUTIEPI_FOLLOWUP_DAILY_RUNS` check runs per local day (24 by default). After that, due items wait until the next day, and the daemon's log says so.
+- At most `CUTIEPI_FOLLOWUP_DAILY_RUNS` check runs per local day (24 by default). After that, due items wait until the next day, and the daemon's log says so. The day is the one of the time zone selected for quiet hours (`quietHoursTimezone` in the settings), or the daemon's clock when none is selected.
 - Quiet hours do not stop checks. They hold what the assistant says about a finding, as for any message nobody asked for in that moment, and the outbox drops a repeat.
 
 ### Memory
