@@ -160,7 +160,8 @@ export class Outbox {
 		const now = this.now();
 		const hash = hashOf(text);
 		let outcome: SubmitOutcome = "queued";
-		const entry: Pending = { id: this.data.nextId++, text, hash, createdAt: now.toISOString(), attempts: 0 };
+		const entry: Pending = { id: this.data.nextId, text, hash, createdAt: now.toISOString(), attempts: 0 };
+		let pending = this.data.pending;
 
 		if (!message.urgent) {
 			const since = (iso: string) => now.getTime() - new Date(iso).getTime();
@@ -175,6 +176,8 @@ export class Outbox {
 				(this.data.sent.some((sent) => sent.key === key && since(sent.at) < (message.keyWindowMs ?? 0)) ||
 					this.data.pending.some((other) => other.key === key && !other.notBefore));
 			if (sameText || sameKey) {
+				// Keep numbering of intentional duplicates unchanged.
+				this.data.nextId++;
 				this.deps.log?.(`outbox: dropped a duplicate${key ? ` about ${key}` : ""}`);
 				return "duplicate";
 			}
@@ -183,12 +186,12 @@ export class Outbox {
 				entry.notBefore = until.toISOString();
 				outcome = "held";
 				// Only the newest word on a subject is worth reading in the morning.
-				if (heldForKey) this.data.pending = this.data.pending.filter((other) => other !== heldForKey);
+				if (heldForKey) pending = pending.filter((other) => other !== heldForKey);
 			}
 		}
 
-		this.data.pending.push(entry);
-		this.save();
+		// Publish the new queue only after its write commits; retain existing entry identities.
+		this.save({ ...this.data, nextId: entry.id + 1, pending: [...pending, entry] });
 		void this.flush();
 		return outcome;
 	}
@@ -261,9 +264,10 @@ export class Outbox {
 		}
 	}
 
-	private save(): void {
+	private save(next = this.data): void {
 		const temporary = `${this.deps.file}.tmp`;
-		writeFileSync(temporary, `${JSON.stringify(this.data, null, 2)}\n`, { mode: 0o600 });
+		writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
 		renameSync(temporary, this.deps.file);
+		this.data = next;
 	}
 }
