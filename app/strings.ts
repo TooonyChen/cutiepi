@@ -114,6 +114,18 @@ export const s = {
   get sending() {
     return t("app.sending");
   },
+  get messageNotSent() {
+    return t("app.messageNotSent");
+  },
+  get deliveryUnconfirmed() {
+    return t("app.deliveryUnconfirmed");
+  },
+  get restoreDraft() {
+    return t("app.restoreDraft");
+  },
+  get discardDraft() {
+    return t("app.discardDraft");
+  },
   get brief() {
     return t("app.brief");
   },

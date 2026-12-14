@@ -2,7 +2,7 @@
 // and the text handling of the channels.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseUserLine, renderServerMessage } from "../src/channel.ts";
@@ -151,7 +151,7 @@ test("a firing starts work only when the last one is finished and far enough bac
 	expect(firingDecision({ minIntervalS: 0, lastFiredAt: "2026-03-10T10:00:00Z" }, now, false)).toBe("fire");
 });
 
-function runnerWith(options: { running?: () => boolean; fail?: boolean; now?: () => Date } = {}) {
+function runnerWith(options: { running?: () => boolean; fail?: boolean; now?: () => Date; start?: (trigger: Trigger) => Promise<void> } = {}) {
 	const started: { name: string; payload: string | undefined }[] = [];
 	const file = join(dir, "triggers.json");
 	const make = () =>
@@ -162,6 +162,7 @@ function runnerWith(options: { running?: () => boolean; fail?: boolean; now?: ()
 			async start(trigger: Trigger, payload) {
 				if (options.fail) throw new Error("no free session");
 				started.push({ name: trigger.name, payload });
+				if (options.start) await options.start(trigger);
 			},
 		});
 	return { started, file, make, runner: make() };
@@ -325,6 +326,152 @@ test("a one-off trigger fires at its time and is gone afterwards, also when the 
 	expect(started[1]?.name).toBe("missed");
 	expect(afterRestart.list()).toEqual([]);
 	afterRestart.stop();
+});
+
+test("an awaiting one-off cannot delete the reminder that replaced it, including after restart", async () => {
+	const release = Promise.withResolvers<void>();
+	const { runner, started, make } = runnerWith({ start: async (trigger) => {
+		if (trigger.brief === "Original reminder.") await release.promise;
+	} });
+	const name = "reminder";
+	const future = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+	runner.set({ name, kind: "at", schedule: future(1), brief: "Original reminder." });
+	const old = runner.fire(name);
+	expect(started).toHaveLength(1);
+	const replacement = runner.set({ name, kind: "at", schedule: future(2), brief: "Replacement reminder." });
+	release.resolve();
+	expect(await old).toBe("started");
+	runner.stop();
+
+	const restarted = make();
+	try {
+		expect(restarted.list()).toEqual([replacement]);
+		expect(await restarted.fire(name)).toBe("started");
+		expect(started).toHaveLength(2);
+		expect(restarted.list()).toEqual([]);
+	} finally {
+		restarted.stop();
+	}
+});
+
+test("editing an overdue one-off at startup does not fire its new schedule early", async () => {
+	const { runner, file, make, started } = runnerWith();
+	runner.stop();
+	const name = "missed";
+	writeFileSync(file, JSON.stringify({ triggers: [{ name, kind: "at", schedule: "2020-01-01T09:00", brief: "Old reminder." }] }));
+	const restarted = make(); // The overdue callback is queued, not running yet.
+	try {
+		const schedule = new Date(Date.now() + 86_400_000).toISOString();
+		const replacement = restarted.set({ name, kind: "at", schedule, brief: "Tomorrow instead." });
+		await Bun.sleep(20); // The old zero-delay startup callback has had a chance to run.
+		expect(started).toEqual([]);
+		expect(restarted.list()).toEqual([replacement]);
+		expect(new TriggerStore(file).list()).toEqual([replacement]);
+	} finally {
+		restarted.stop();
+	}
+});
+
+test("a trigger replacement refused by disk leaves the original config and its scheduler live", () => {
+	const { runner, file } = runnerWith({ now: () => new Date("2026-12-12T00:00:00Z") });
+	const original = { name: "morning", kind: "cron" as const, schedule: "0 9 * * *", timezone: "UTC", brief: "Original task." };
+	const replacement = { ...original, schedule: "0 11 * * *", brief: "Revised task." };
+	try {
+		const saved = runner.set(original);
+		mkdirSync(`${file}.tmp`);
+		try {
+			expect(() => runner.set(replacement)).toThrow();
+		} finally {
+			rmdirSync(`${file}.tmp`);
+		}
+		const live = runner.list();
+		expect(runner.nextRunAt(saved.name)).toBe("2026-12-12T09:00:00.000Z");
+		expect(new TriggerStore(file).get(saved.name)).toEqual(saved);
+		runner.set({ name: "other", kind: "webhook", brief: "Unrelated task." });
+		expect(new TriggerStore(file).get(saved.name)).toEqual(saved);
+		expect(live).toEqual([saved]);
+
+		const accepted = runner.set(replacement);
+		expect(runner.nextRunAt(saved.name)).toBe("2026-12-12T11:00:00.000Z");
+		expect(new TriggerStore(file).get(saved.name)).toEqual(accepted);
+	} finally {
+		runner.stop();
+	}
+});
+
+test("a trigger removal refused by disk leaves its config and timer in place and can be retried", () => {
+	const { runner, file } = runnerWith({ now: () => new Date("2026-12-12T00:00:00Z") });
+	try {
+		const saved = runner.set({ name: "morning", kind: "cron", schedule: "0 9 * * *", timezone: "UTC", brief: "Original task." });
+		mkdirSync(`${file}.tmp`);
+		try {
+			expect(() => runner.remove(saved.name)).toThrow();
+		} finally {
+			rmdirSync(`${file}.tmp`);
+		}
+		expect(runner.nextRunAt(saved.name)).toBe("2026-12-12T09:00:00.000Z");
+		expect(runner.list()).toEqual([saved]);
+		expect(new TriggerStore(file).get(saved.name)).toEqual(saved);
+		runner.set({ name: "other", kind: "webhook", brief: "Unrelated task." });
+		expect(new TriggerStore(file).get(saved.name)).toEqual(saved);
+
+		expect(runner.remove(saved.name)).toBe(true);
+		expect(runner.nextRunAt(saved.name)).toBeUndefined();
+		expect(runner.list().map(({ name }) => name)).toEqual(["other"]);
+		expect(new TriggerStore(file).get(saved.name)).toBeUndefined();
+	} finally {
+		runner.stop();
+	}
+});
+
+test("a firing that cannot save its counters changes neither the live trigger nor work", async () => {
+	let running = false;
+	const { runner, file, started } = runnerWith({ running: () => running });
+	try {
+		const saved = runner.set({ name: "hook", kind: "webhook", minIntervalS: 0, brief: "Look." });
+		mkdirSync(`${file}.tmp`);
+		try {
+			await expect(runner.fire(saved.name)).rejects.toThrow();
+			running = true;
+			await expect(runner.fire(saved.name)).rejects.toThrow();
+		} finally {
+			rmdirSync(`${file}.tmp`);
+		}
+		expect(started).toEqual([]);
+		expect(new TriggerStore(file).get(saved.name)).toEqual(saved);
+		expect(runner.list()).toEqual([saved]);
+
+		expect(await runner.fire(saved.name)).toBe("dropped: still running");
+		running = false;
+		expect(await runner.fire(saved.name)).toBe("started");
+		expect(started).toHaveLength(1);
+		expect(new TriggerStore(file).get(saved.name)).toMatchObject({ fired: 1, dropped: 1 });
+	} finally {
+		runner.stop();
+	}
+});
+
+test("a queued startup callback uses the saved reminder, not a rejected edit", async () => {
+	const briefs: string[] = [];
+	const { runner, file, make } = runnerWith({ start: async (trigger) => { briefs.push(trigger.brief); } });
+	runner.stop();
+	const name = "missed";
+	writeFileSync(file, JSON.stringify({ triggers: [{ name, kind: "at", schedule: "2020-01-01T09:00", brief: "Saved reminder." }] }));
+	const restarted = make();
+	try {
+		mkdirSync(`${file}.tmp`);
+		try {
+			const schedule = new Date(Date.now() + 86_400_000).toISOString();
+			expect(() => restarted.set({ name, kind: "at", schedule, brief: "Rejected reminder." })).toThrow();
+		} finally {
+			rmdirSync(`${file}.tmp`);
+		}
+		await waitFor(() => briefs.length === 1, "the saved overdue reminder to fire", 5000);
+		expect(briefs).toEqual(["Saved reminder."]);
+		expect(new TriggerStore(file).list()).toEqual([]);
+	} finally {
+		restarted.stop();
+	}
 });
 
 test("the brief of a triggered task carries the payload as data, and leaves the notes to the task prompt", () => {
