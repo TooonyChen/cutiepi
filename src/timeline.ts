@@ -18,6 +18,7 @@ export interface TimelineEntry {
 export class Timeline {
 	private readonly entries: TimelineEntry[] = [];
 	private readonly byKey = new Map<string, TimelineEntry>();
+	private needsSeparator = false;
 
 	constructor(
 		private readonly file: string,
@@ -25,7 +26,10 @@ export class Timeline {
 	) {
 		mkdirSync(dirname(file), { recursive: true });
 		if (!existsSync(file)) return;
-		for (const line of readFileSync(file, "utf8").split("\n")) {
+		const saved = readFileSync(file, "utf8");
+		// Keep a tail without a newline separate from the next successful append.
+		this.needsSeparator = saved.length > 0 && !saved.endsWith("\n");
+		for (const line of saved.split("\n")) {
 			if (!line.trim()) continue;
 			try {
 				const entry = JSON.parse(line) as TimelineEntry;
@@ -45,7 +49,11 @@ export class Timeline {
 		const known = entry.key ? this.byKey.get(entry.key) : undefined;
 		if (known) return known;
 		const added: TimelineEntry = { id: this.lastId + 1, at: this.now().toISOString(), role: entry.role, text: entry.text, ...(entry.key ? { key: entry.key } : {}) };
-		appendFileSync(this.file, `${JSON.stringify(added)}\n`, { mode: 0o600 });
+		const separator = this.needsSeparator ? "\n" : "";
+		// If this write throws after writing a prefix, the next attempt also starts a new line.
+		this.needsSeparator = true;
+		appendFileSync(this.file, `${separator}${JSON.stringify(added)}\n`, { mode: 0o600 });
+		this.needsSeparator = false;
 		this.entries.push(added);
 		if (added.key) this.byKey.set(added.key, added);
 		return added;
