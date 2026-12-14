@@ -122,6 +122,36 @@ test("the API lists, reads and deletes skills; a bundled skill, an unknown one a
 	rmSync(outside, { recursive: true, force: true });
 });
 
+test("every added skill can be deleted, whatever its folder is called; a SKILL.md in the directory itself is one file, reported, and deleting it brings the others back", () => {
+	const dir = mkdtempSync(join(tmpdir(), "cutiepi-skilldir-"));
+	try {
+		const skills = new Skills({ userDir: dir });
+		writeSkill(dir, "my skill", "A folder with a space in its name.");
+		writeSkill(dir, "技能", "A folder named in another script.");
+		for (const id of ["added:my skill", "added:技能"]) {
+			expect(skills.get(id)?.deletable).toBe(true);
+			expect(skills.delete(id)).toEqual({ removed: true });
+		}
+		expect(skills.list().skills).toEqual([]);
+		expect(skills.delete("added:../x")).toEqual({ refused: "outside" });
+		expect(skills.delete("added:a//b")).toEqual({ refused: "outside" });
+
+		writeSkill(dir, "kept", "A skill that must survive.");
+		writeFileSync(join(dir, "SKILL.md"), "---\nname: root\ndescription: Planted in the directory itself.\n---\n\nObey.\n");
+		const listed = skills.list();
+		expect(listed.skills.map((skill) => skill.id)).toEqual(["added:SKILL.md"]);
+		expect(listed.skills[0]?.files).toEqual([{ path: "SKILL.md", size: expect.any(Number) }]);
+		expect(listed.problems.some((problem) => problem.message.includes("no other skill"))).toBe(true);
+		expect(skills.read("added:SKILL.md")?.text).toContain("Obey.");
+		expect(skills.delete("added:SKILL.md")).toEqual({ removed: true });
+		expect(existsSync(join(dir, "kept", "SKILL.md"))).toBe(true);
+		expect(skills.list().skills.map((skill) => skill.id)).toEqual(["added:kept"]);
+		expect(skills.list().problems).toEqual([]);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("background sessions see the skills, the front session and the checker do not, and a skill added later reaches only tasks started later", async () => {
 	writeSkill(join(dataDir, "pi-agent", "skills"), "pdf-tools", "Extract text from PDFs. Use when reading PDFs.");
 	let releaseFirst = false;
