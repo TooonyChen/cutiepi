@@ -92,7 +92,7 @@ From the client:
 
 The history is what the user saw. It is not emptied when the assistant's conversation is replaced, and it holds a message from the moment the assistant said it, also when no client was connected.
 
-`POST /api/v1/messages` with `{"text": "…"}` says something to the assistant. The answer is 202 with the recorded message. The reply arrives on the WebSocket and in the history.
+`POST /api/v1/messages` with `{"text": "…"}` says something to the assistant. The answer is 202 with the recorded message. The reply arrives on the WebSocket and in the history. Both this request and the WebSocket `user_message` may include an optional named IANA `timezone` field (the browser or device’s current time zone). It applies only to the live user turn it can be tied to; it is not conversation text, a daemon setting, or a replacement for saved time zones. Missing, invalid, or unbound (including queued steering) values fall back to the daemon clock. New recurring triggers use the initiating device when the assistant does not specify a zone; existing schedules and one-off time parsing are unchanged.
 
 ### Tasks
 

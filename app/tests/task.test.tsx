@@ -134,7 +134,7 @@ test("ways in: the main conversation's 回复 still answers through the assistan
   await app.press("回复");
   await app.type("label:Prompt", "要带早餐");
   await app.submit("label:Prompt");
-  await app.waitUntil(() => calls(app).includes('WS {"type":"user_message","text":"要带早餐"}'));
+  await app.waitUntil(() => calls(app).includes('WS {"type":"user_message","text":"要带早餐"'));
   expect(calls(app)).not.toContain("POST /tasks/t2/messages");
   expect(app.shows("id:task-page")).toBe(false);
 });

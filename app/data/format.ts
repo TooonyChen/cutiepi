@@ -49,6 +49,16 @@ export function duration(fromIso: string, toIso: string): string {
 }
 
 
+/** The current browser/device zone. Do not infer it from an offset or a locale. */
+export function deviceTimezone(): string | undefined {
+  try {
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return typeof zone === "string" && /^[A-Za-z]/.test(zone) ? zone : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Format an instant supplied by the daemon, not a prediction from the cron pattern. */
 export function nextRunTime(at: string, timezone: string | undefined): string {
   const date = new Date(at);

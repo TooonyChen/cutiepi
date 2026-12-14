@@ -5,6 +5,7 @@
 // drive it without a network or real time. No UI here.
 
 import { batch, computed, signal } from "nsh";
+import { deviceTimezone } from "./format";
 import { type Api, ApiError } from "./api";
 import { createConnectors } from "./connectors";
 import { createDaemonSettings } from "./daemonSettings";
@@ -532,10 +533,11 @@ export function createStore(options: StoreOptions) {
     const text = raw.trim();
     if (!text) return false;
     const key = `p${++pendingSeq}`;
+    const timezone = deviceTimezone();
     const activeSocket = open ? socket : null;
     pending.set([...pending(), { key, text, at: new Date(clock.now()).toISOString(), delivery: activeSocket ? "socket" : "http" }]);
     if (activeSocket) {
-      const event: ClientEvent = { type: "user_message", text };
+      const event: ClientEvent = { type: "user_message", text, ...(timezone ? { timezone } : {}) };
       try {
         activeSocket.send(JSON.stringify(event));
       } catch (error) {
@@ -544,7 +546,7 @@ export function createStore(options: StoreOptions) {
       }
     } else {
       // Bind the receipt to this request, not to a same-text broadcast from another device.
-      void api.postMessage(text)
+      void api.postMessage(text, timezone)
         .then((answer) => {
           const message = answer?.message;
           if (!message || message.role !== "user" || !Number.isSafeInteger(message.id) || message.id < 1 || message.text !== text ||
