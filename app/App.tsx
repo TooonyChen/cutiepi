@@ -3,7 +3,7 @@
 // Gallery.tsx.
 
 import { View, mount, signal } from "nsh";
-import { type Connection, ApiError, createApi } from "./data/api";
+import { type Connection, ApiError, createApi, normalizeAddress } from "./data/api";
 import { type PrefsStore, loadPrefs } from "./data/prefs";
 import { defaultAddress, forgetConnection, loadConnection, saveConnection } from "./data/settings";
 import { type Store, createStore } from "./data/store";
@@ -46,7 +46,16 @@ function App() {
     const result = await check(next);
     if (!result.ok) return result;
     await saveConnection(next);
-    active()?.store.stop();
+    const current = active();
+    if (current && normalizeAddress(current.connection.address) === normalizeAddress(next.address) && current.connection.token === next.token) {
+      // Verifying unchanged credentials should not replace the open conversation and its draft.
+      if (current.store.connection() === "unauthorized") {
+        current.store.stop();
+        current.store.start();
+      }
+      return result;
+    }
+    current?.store.stop();
     active.set({ connection: next, store: makeStore(next) });
     return result;
   };

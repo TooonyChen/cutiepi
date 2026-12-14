@@ -75,3 +75,16 @@ test("rejected Settings connection keeps the draft; successful save remounts onl
     [v1(first.address,"messages"), original], [v1(second.address,"messages"), next],
   ]);
 });
+
+test("validating the unchanged connection keeps its restored composer draft", async () => {
+  const app = await seed();
+  await app.press("Restore draft");
+  await settings(app);
+  const before = app.requests().filter((r) => r.method === "GET" && r.url === v1(first.address, "status")).length;
+  await app.press("id:settings-connection-save");
+  await app.waitUntil(() => app.requests().filter((r) => r.method === "GET" && r.url === v1(first.address, "status")).length > before);
+  await app.waitUntil(() => !app.shows("id:settings-close") || app.shows("text:Saved"));
+  if (app.shows("id:settings-close")) await app.press("id:settings-close");
+  expect(app.value("label:Prompt")).toBe(original);
+  expect(app.requests().filter((r) => r.method === "POST")).toHaveLength(1);
+});
