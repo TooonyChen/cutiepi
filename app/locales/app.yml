@@ -202,6 +202,22 @@ app.sending:
   en: Sending
   zh: 发送中
 
+app.messageNotSent:
+  en: Message not sent.
+  zh: 消息未发送。
+
+app.deliveryUnconfirmed:
+  en: Delivery not confirmed. Check the conversation before sending again.
+  zh: 发送结果未确认。请先查看对话，再决定是否重发。
+
+app.restoreDraft:
+  en: Restore draft
+  zh: 恢复草稿
+
+app.discardDraft:
+  en: Discard draft
+  zh: 丢弃草稿
+
 app.taskRunning:
   en: "Working on %{title}"
   zh: "正在%{title}"

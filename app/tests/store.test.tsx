@@ -8,7 +8,7 @@ import type { Message, ServerEvent, TaskView, TriggerView } from "../data/types"
 const at = (n: number) => `2026-12-12T09:00:${String(n).padStart(2, "0")}.000Z`;
 const msg = (id: number, role: Message["role"], text: string): Message => ({ id, at: at(id % 60), role, text });
 
-function fakeDaemon() {
+function fakeDaemon(post?: HttpFetch) {
   const history: Message[] = [];
   const requests: string[] = [];
   const tasks: TaskView[] = [];
@@ -35,6 +35,7 @@ function fakeDaemon() {
     if (path === "/messages" && request.method === "POST") {
       const text = (JSON.parse(request.body ?? "{}") as { text: string }).text;
       posted.push(text);
+      if (post) return post(url, request);
       const m = msg(history.length + 1, "user", text);
       history.push(m);
       return json(202, { message: m });
@@ -118,8 +119,8 @@ const flush = async () => {
   for (let i = 0; i < 10; i++) await new Promise<void>((r) => setTimeout(r, 0));
 };
 
-function setup(token = "secret") {
-  const daemon = fakeDaemon();
+function setup(token = "secret", post?: HttpFetch) {
+  const daemon = fakeDaemon(post);
   const clock = fakeClock();
   const sockets = fakeSockets();
   const store = createStore({
@@ -241,6 +242,47 @@ test("while disconnected, a message goes over HTTP", async () => {
   expect(daemon.posted).toEqual(["还在吗"]);
   expect(store.pending()).toEqual([]);
   expect(store.messages().map((m) => m.text)).toEqual(["还在吗"]);
+});
+
+test("an identical message from another client cannot settle an HTTP draft or its late failure", async () => {
+  let loseResponse = () => {};
+  const held = new Promise<void>((resolve) => (loseResponse = resolve));
+  const { daemon, clock, sockets, store } = setup("secret", async () => {
+    await held;
+    throw new Error("connection reset");
+  });
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  sockets.last().handlers.onClose();
+  store.send("A draft from this client");
+  clock.advance(500);
+  daemon.history.push(msg(1, "user", "A draft from this client"));
+  daemon.history.push(msg(2, "assistant", "An answer from another conversation turn"));
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 2 });
+  await flush();
+  expect(store.pending().map((p) => p.text)).toEqual(["A draft from this client"]);
+  loseResponse();
+  await flush();
+  expect(store.pending().map((p) => [p.text, p.delivery])).toEqual([["A draft from this client", "unconfirmed"]]);
+  expect(store.replying()).toBe(false);
+  expect(daemon.posted).toEqual(["A draft from this client"]);
+});
+
+test("a refused HTTP send remains available and is labelled not sent", async () => {
+  const { daemon, sockets, store } = setup("secret", async () => ({
+    status: 400,
+    text: async () => JSON.stringify({ error: "could not accept the message" }),
+  }));
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  sockets.last().handlers.onClose();
+  store.send("Retain the refused text");
+  await flush();
+  expect(store.pending().map((p) => [p.text, p.delivery])).toEqual([["Retain the refused text", "not_sent"]]);
+  expect(store.replying()).toBe(false);
+  expect(daemon.posted).toEqual(["Retain the refused text"]);
 });
 
 test("task events update the list, and a waiting task loads its question", async () => {
@@ -367,4 +409,56 @@ test("elapsed trigger times backed by a slow daemon are retried without a busy l
   expect(clock.timers).toHaveLength(0);
   unwatch();
   store.stop();
+});
+
+test("a successful HTTP status without a valid receipt timestamp leaves the draft unconfirmed", async () => {
+  for (const timestamp of [undefined, "not a date", 1780000000]) {
+    const text = "A retained draft with no usable server receipt";
+    const { daemon, sockets, store } = setup("secret", async () => ({
+      status: 202,
+      text: async () => JSON.stringify({ message: { ...msg(1, "user", text), at: timestamp } }),
+    }));
+    store.start();
+    sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+    await flush();
+    sockets.last().handlers.onClose();
+    store.send(text);
+    await flush();
+    expect(store.pending().map((p) => [p.text, p.delivery])).toEqual([[text, "unconfirmed"]]);
+    expect(store.messages()).toEqual([]);
+    expect(daemon.posted).toEqual([text]);
+  }
+});
+
+test("a message rejected by the daemon size limit stays available and is explicitly not sent", async () => {
+  const text = "A retained draft rejected before the daemon recorded it";
+  const { daemon, sockets, store } = setup("secret", async () => ({
+    status: 413,
+    text: async () => JSON.stringify({ error: "the request is too large" }),
+  }));
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  sockets.last().handlers.onClose();
+  store.send(text);
+  await flush();
+  expect(store.pending().map((p) => [p.text, p.delivery])).toEqual([[text, "not_sent"]]);
+  expect(store.messages()).toEqual([]);
+  expect(daemon.posted).toEqual([text]);
+});
+
+test("a restarted store uses HTTP until the replacement socket is ready", async () => {
+  const { daemon, sockets, store } = setup();
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  store.stop();
+  store.start();
+  // The intentional close does not deliver a close event, and the new socket hasn't sent ready.
+  const text = "Chat started before the new socket is ready";
+  expect(store.send(text)).toBe(true);
+  await flush();
+  expect(sockets.last().sent).toEqual([]);
+  expect(daemon.posted).toEqual([text]);
+  expect(store.pending()).toEqual([]);
 });

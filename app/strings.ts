@@ -113,6 +113,18 @@ export const s = {
   get sending() {
     return t("app.sending");
   },
+  get messageNotSent() {
+    return t("app.messageNotSent");
+  },
+  get deliveryUnconfirmed() {
+    return t("app.deliveryUnconfirmed");
+  },
+  get restoreDraft() {
+    return t("app.restoreDraft");
+  },
+  get discardDraft() {
+    return t("app.discardDraft");
+  },
   taskRunning: (title: string) => t("app.taskRunning", { title }),
   taskWaitingLine: (title: string) => t("app.taskWaitingLine", { title }),
   taskDone: (title: string) => t("app.taskDone", { title }),

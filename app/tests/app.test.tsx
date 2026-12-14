@@ -25,6 +25,29 @@ test("conversation: history with day separators, an error row, and a message tha
   expect(app.texts().filter((t) => t === "明天几点出发")).toHaveLength(1);
 });
 
+test("conversation: a lost HTTP response keeps the draft through reconnect without replacing newly typed text", async () => {
+  const app = await open("./fixtures/ChatReconnect.fixture.tsx", { ...wide, width: 390, height: 844, locale: "en-US" });
+  await app.waitFor("text:Connection: open; POSTs: 0; error: none");
+  await app.press("Disconnect fixture");
+  await app.type("label:Prompt", "A longer draft I don't want to retype.");
+  await app.submit("label:Prompt");
+  await app.waitFor("text:Connection: reconnecting; POSTs: 1; error: none");
+  await app.type("label:Prompt", "Something new I am writing");
+  await app.press("Reconnect fixture");
+  await app.waitFor("text:Connection: open; POSTs: 1; error: none");
+  await app.press("Lose HTTP response");
+  await app.waitFor("text:Connection: open; POSTs: 1; error: connection reset");
+
+  expect(app.texts()).toContain("A longer draft I don't want to retype.");
+  expect(app.value("label:Prompt")).toBe("Something new I am writing");
+  const notice = "Delivery not confirmed. Check the conversation before sending again.";
+  expect(app.texts()).toContain(notice);
+  await app.clear("label:Prompt");
+  await app.press("Restore draft");
+  expect(app.value("label:Prompt")).toBe("A longer draft I don't want to retype.");
+  expect(app.texts()).not.toContain(notice);
+});
+
 test("conversation: tasks as status lines, a waiting task's question card, and stopping it", async () => {
   const app = await open("./fixtures/AppChat.fixture.tsx", wide);
   await app.waitFor("text:做完了：整理待办");

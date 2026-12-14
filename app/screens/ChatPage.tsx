@@ -16,7 +16,7 @@ import { RecommendationCard, type RecommendationOption } from "../components/Rec
 import { ThinkingState, type TraceRow } from "../components/ThinkingState";
 import { dayKey, dayLabel, duration } from "../data/format";
 import { taskLabel } from "../data/names";
-import type { PendingMessage, Store } from "../data/store";
+import { isRecoverableDraft, type PendingMessage, type Store } from "../data/store";
 import { arrangeThread, type ThreadEntry } from "../data/thread";
 import type { TaskDetail, TaskView, TriggerView } from "../data/types";
 import { s } from "../strings";
@@ -178,6 +178,15 @@ export function ChatPage(props: { store: Store; onOpenSettings?: (section: Setti
   const tick = setInterval(() => now.set(Date.now()), 30_000);
   cleanup(() => clearInterval(tick));
   const focusKey = signal(0);
+  const draft = store.composerDraft;
+  const restoreDraft = (key: string) => {
+    // Never replace a new draft the person started while the old request was pending.
+    if (draft().length !== 0) return;
+    const text = store.takeDraft(key);
+    if (text === undefined) return;
+    draft.set(text);
+    focusKey.set(focusKey() + 1);
+  };
 
   const blocks = (): Block[] => {
     const entries = arrangeThread(store.messages(), store.tasks(), store.hasOlder());
@@ -221,6 +230,8 @@ export function ChatPage(props: { store: Store; onOpenSettings?: (section: Setti
           hideAttach
           hideDictation
           focusKey={focusKey()}
+          value={draft()}
+          onChange={(text) => draft.set(text)}
           onSend={(text) => store.send(text)}
         />
       }
@@ -264,7 +275,22 @@ export function ChatPage(props: { store: Store; onOpenSettings?: (section: Setti
         )}
       </Each>
       <Each of={store.pending()} key={(p: PendingMessage) => p.key}>
-        {(p) => <UserMessage text={p().text} pending />}
+        {(p) => (
+          <View class="gap-1">
+            <UserMessage text={p().text} pending />
+            <If when={isRecoverableDraft(p())}>
+              <Turn>
+                <View class="items-end gap-1 pl-10 sm:pl-24">
+                  <Text class="text-[11.5px] text-ink-2">{p().delivery === "not_sent" ? s.messageNotSent : s.deliveryUnconfirmed}</Text>
+                  <View class="flex-row gap-1">
+                    <Button size="xs" variant="quiet" label={s.restoreDraft} disabled={draft().length !== 0} onPress={() => restoreDraft(p().key)} />
+                    <Button size="xs" variant="quiet" label={s.discardDraft} onPress={() => store.takeDraft(p().key)} />
+                  </View>
+                </View>
+              </Turn>
+            </If>
+          </View>
+        )}
       </Each>
       <If when={store.streaming() !== null}>
         <AssistantMessage>
