@@ -539,10 +539,12 @@ test("a parent cancelled while its delegate creates the session leaves no subtas
 	});
 	const { d, client } = await start();
 	await client.say("DO: Whole job.");
-	await waitFor(() => requestsOf("t1").length === 1, "the parent to work");
-	// The delegate call has taken the subtask's id and is creating its session: the subtask is not in the ledger yet.
+	// Watched closely from the start: the moment the delegate call has taken the subtask's id it is creating
+	// the session, and the subtask is not in the ledger yet.
 	const nextTask = () => (d.ledger as unknown as { data: { nextTask: number } }).data.nextTask;
-	for (let i = 0; i < 5000 && nextTask() < 3; i++) await new Promise((resolve) => setImmediate(resolve));
+	const deadline = Date.now() + 20_000;
+	while (nextTask() < 3 && Date.now() < deadline) await new Promise((resolve) => setImmediate(resolve));
+	expect(nextTask()).toBe(3);
 	const created = d.ledger.get("t2") !== undefined;
 	await d.supervisor.kill("t1", "cancelled by the user");
 	await waitFor(() => d.supervisor.liveSessions === 0, "every session to stop");
