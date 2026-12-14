@@ -54,12 +54,16 @@ export const realScheduler: Scheduler = {
   now: () => Date.now(),
 };
 
-/** A message the user sent that the daemon has not echoed yet. */
+/** A local message awaiting confirmation, or text kept for the person to recover. */
 export interface PendingMessage {
   key: string;
   text: string;
   at: string;
+  delivery: "socket" | "http" | "not_sent" | "unconfirmed";
 }
+
+export const isRecoverableDraft = (message: PendingMessage): boolean =>
+  message.delivery === "not_sent" || message.delivery === "unconfirmed";
 
 export interface StoreOptions {
   api: Api;
@@ -124,8 +128,8 @@ export function createStore(options: StoreOptions) {
     return list.length ? (list[list.length - 1] as Message).id : 0;
   };
 
-  /** Adds messages, dropping ids already shown, and settles echoed user messages. */
-  function merge(incoming: Message[]) {
+  /** Adds messages, dropping ids already shown; only legacy socket sends use text echoes. */
+  function merge(incoming: Message[], settleSocket = true) {
     if (incoming.length === 0) return;
     batch(() => {
       const known = new Map(messages().map((m) => [m.id, m]));
@@ -133,8 +137,8 @@ export function createStore(options: StoreOptions) {
       for (const m of incoming) {
         if (known.has(m.id)) continue;
         known.set(m.id, m);
-        if (m.role === "user") {
-          const i = waiting.findIndex((p) => p.text === m.text);
+        if (settleSocket && m.role === "user") {
+          const i = waiting.findIndex((p) => p.delivery === "socket" && p.text === m.text);
           if (i >= 0) waiting = [...waiting.slice(0, i), ...waiting.slice(i + 1)];
         }
       }
@@ -338,21 +342,41 @@ export function createStore(options: StoreOptions) {
     const text = raw.trim();
     if (!text) return false;
     const key = `p${++pendingSeq}`;
-    pending.set([...pending(), { key, text, at: new Date(clock.now()).toISOString() }]);
-    const event: ClientEvent = { type: "user_message", text };
-    if (socket && open) {
-      socket.send(JSON.stringify(event));
+    const activeSocket = open ? socket : null;
+    pending.set([...pending(), { key, text, at: new Date(clock.now()).toISOString(), delivery: activeSocket ? "socket" : "http" }]);
+    if (activeSocket) {
+      const event: ClientEvent = { type: "user_message", text };
+      activeSocket.send(JSON.stringify(event));
     } else {
-      // Not connected: the HTTP API records it, and the reply comes once the socket is back.
-      api.postMessage(text).then(
-        (answer) => merge([answer.message]),
-        (error: unknown) => {
-          pending.set(pending().filter((p) => p.key !== key));
+      // Bind the receipt to this request, not to a same-text broadcast from another device.
+      void api.postMessage(text)
+        .then((answer) => {
+          const message = answer?.message;
+          if (!message || message.role !== "user" || !Number.isSafeInteger(message.id) || message.id < 1 || message.text !== text) {
+            throw new Error("No valid message receipt was received.");
+          }
+          batch(() => {
+            pending.set(pending().filter((p) => p.key !== key));
+            merge([message], false);
+          });
+        })
+        .catch((error: unknown) => {
+          // The daemon explicitly rejects invalid or unauthorized requests before recording them.
+          const refused = error instanceof ApiError && [400, 401, 403].includes(error.status);
+          // A network failure can also lose only the response. Keep the draft, never retry it automatically.
+          pending.set(pending().map((p) => (p.key === key ? { ...p, delivery: refused ? "not_sent" : "unconfirmed" } : p)));
           fail(error);
-        },
-      );
+        });
     }
     return true;
+  }
+
+  /** Moves just this failed send out of the list when the person restores or discards it. */
+  function takeDraft(key: string): string | undefined {
+    const message = pending().find((p) => p.key === key && isRecoverableDraft(p));
+    if (!message) return undefined;
+    pending.set(pending().filter((p) => p.key !== key));
+    return message.text;
   }
 
   async function loadOlder() {
@@ -394,7 +418,7 @@ export function createStore(options: StoreOptions) {
   const waitingTasks = computed(() => tasks().filter((t) => t.status === "running" && t.waiting));
   /** The assistant owes a reply: something was sent and not answered yet, or a reply is being written. */
   const replying = computed(() => {
-    if (streaming() !== null || pending().length > 0) return true;
+    if (streaming() !== null || pending().some((p) => !isRecoverableDraft(p))) return true;
     const list = messages();
     return list.length > 0 && (list[list.length - 1] as Message).role === "user";
   });
@@ -437,6 +461,7 @@ export function createStore(options: StoreOptions) {
       socket = null;
     },
     send,
+    takeDraft,
     loadOlder,
     loadTask,
     refreshTasks,
