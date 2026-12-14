@@ -129,6 +129,11 @@ export interface FollowupInput {
 
 export type FollowupPatch = Partial<Pick<FollowupInput, "title" | "goal" | "check" | "endWhen" | "everyMinutes" | "firstCheckAt">>;
 
+/** Whether a finding about one definition still describes the other. Display and timing aren't part of the watched facts. */
+export function sameWatch(a: Followup, b: Followup): boolean {
+	return a.goal === b.goal && a.check === b.check && a.endWhen === b.endWhen;
+}
+
 export class FollowupError extends Error {}
 
 /** Checks kept per item. Enough to see a trend, small enough to read in one look. */
@@ -223,11 +228,15 @@ export class FollowupStore {
 			const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<StoreFile>;
 			const items = Array.isArray(parsed.items) ? parsed.items.filter(isFollowup) : [];
 			const highest = items.reduce((max, item) => Math.max(max, Number(item.id.slice(1)) || 0), 0);
+			// Older daemons could leave a queued finding for a cancelled watch.
+			const cancelled = new Set(items.filter((item) => item.status === "cancelled").map((item) => item.id));
 			this.data = {
 				nextId: Math.max(typeof parsed.nextId === "number" ? parsed.nextId : 1, highest + 1),
 				items,
 				...(parsed.runs && typeof parsed.runs.day === "string" && typeof parsed.runs.count === "number" ? { runs: parsed.runs } : {}),
-				findings: Array.isArray(parsed.findings) ? parsed.findings.filter((finding) => typeof finding?.key === "string" && typeof finding.report?.id === "string") : [],
+				findings: Array.isArray(parsed.findings)
+					? parsed.findings.filter((finding) => typeof finding?.key === "string" && typeof finding.report?.id === "string" && !cancelled.has(finding.report.id))
+					: [],
 			};
 		} catch (error) {
 			const aside = `${file}.unreadable-${Date.now()}`;
@@ -281,6 +290,7 @@ export class FollowupStore {
 	/** Changes what an active item watches or how often. What it found so far stays. */
 	change(id: string, patch: FollowupPatch, now: Date): Followup {
 		const item = this.active(id);
+		const before = { ...item };
 		if (patch.title !== undefined) item.title = title(patch.title);
 		if (patch.goal !== undefined) item.goal = field("goal", patch.goal, FIELD_MAX);
 		if (patch.check !== undefined) item.check = field("check", patch.check, FIELD_MAX);
@@ -301,6 +311,14 @@ export class FollowupStore {
 			item.unknownStreak = 0;
 			item.unknownReported = false;
 		}
+		// Keep the recorded history, but don't hand the assistant a finding about a different watch.
+		if (!sameWatch(before, item)) {
+			// A warning we withdraw before handoff must not count as already delivered.
+			if (this.data.findings?.some(({ report }) => report.id === id && report.outcome === "unknown")) item.unknownReported = false;
+			this.dropFindings(id);
+		} else if (item.title !== before.title && this.data.findings) {
+			this.data.findings = this.data.findings.map((finding) => (finding.report.id === id ? { ...finding, report: { ...finding.report, title: item.title } } : finding));
+		}
 		item.updatedAt = now.toISOString();
 		this.save();
 		return copy(item);
@@ -314,6 +332,9 @@ export class FollowupStore {
 		item.endedAt = now.toISOString();
 		item.endReason = cut(reason || (status === "done" ? "done" : "cancelled"), NOTE_MAX);
 		item.updatedAt = item.endedAt;
+		// A person who stopped watching doesn't need a finding still waiting for handoff.
+		// A check's legitimate completion finding is recorded as "done", not cancelled.
+		if (status === "cancelled") this.dropFindings(id);
 		this.save();
 		return copy(item);
 	}
@@ -323,9 +344,13 @@ export class FollowupStore {
 		this.data.items = this.data.items.filter((item) => item.id !== id);
 		if (this.data.items.length === before) return false;
 		// Nobody wants to hear about an item that was deleted.
-		this.data.findings = (this.data.findings ?? []).filter((finding) => finding.report.id !== id);
+		this.dropFindings(id);
 		this.save();
 		return true;
+	}
+
+	private dropFindings(id: string): void {
+		if (this.data.findings) this.data.findings = this.data.findings.filter((finding) => finding.report.id !== id);
 	}
 
 	/**

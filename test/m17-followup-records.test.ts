@@ -3,7 +3,7 @@
 // and never shown to a model; an item that cannot be checked backs off.
 
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FollowupReport } from "../src/bus.ts";
@@ -133,6 +133,94 @@ test("a finding the front session could not take stays in the store; a deleted i
 	expect(new FollowupStore(file).pendingFindings()).toEqual([]);
 });
 
+for (const patch of [
+	{ goal: "Watch the return flight instead." },
+	{ check: "https://example.com/fares/return" },
+	{ endWhen: "Only end once the user has booked." },
+]) {
+	test(`changing a watch's ${Object.keys(patch)[0]} drops only its queued finding before restart`, async () => {
+		const store = new FollowupStore(file);
+		store.add(input(), T0);
+		store.add(input({ title: "Another watch" }), T0);
+		const before = runner(store, {
+			busy: () => true,
+			run: {
+				ended: "finished",
+				verdicts: new Map([...changedRun.verdicts, ["f2", { verdict: "done", observation: "The other watch completed." }]]),
+			},
+		});
+		for (const id of ["f1", "f2"]) {
+			expect(before.running.runNow(id)).toEqual({ started: true });
+			await before.running.idle();
+		}
+		expect(store.pendingFindings().map(({ key }) => key)).toEqual(["f1#1", "f2#1"]);
+		store.change("f1", patch, minutes(131));
+
+		const reopened = new FollowupStore(file);
+		expect(reopened.get("f1")).toMatchObject({ ...patch, status: "active", history: [{ verdict: "changed" }] });
+		const after = runner(reopened);
+		after.running.start();
+		expect(after.told.map(({ id, outcome }) => [id, outcome])).toEqual([["f2", "done"]]);
+		expect(new FollowupStore(file).pendingFindings()).toEqual([]);
+		after.running.flush();
+		expect(after.told).toHaveLength(1);
+	});
+}
+
+test("renaming or rescheduling a watch retains its queued finding under the new title", async () => {
+	const store = new FollowupStore(file);
+	const item = store.add(input(), T0);
+	const before = runner(store, { busy: () => true });
+	before.running.runNow(item.id);
+	await before.running.idle();
+	store.change(item.id, { title: "Osaka ticket", firstCheckAt: minutes(500) }, minutes(131));
+
+	const after = runner(new FollowupStore(file));
+	after.running.start();
+	expect(after.told).toEqual([expect.objectContaining({ id: item.id, title: "Osaka ticket", observation: "1890 yuan" })]);
+	expect(new FollowupStore(file).pendingFindings()).toEqual([]);
+});
+
+test("the first failure of an edited watch can replace a pending warning the assistant never received", async () => {
+	const store = new FollowupStore(file);
+	const item = store.add(input(), T0);
+	const unknownRun: CheckRun = {
+		ended: "finished",
+		verdicts: new Map([[item.id, { verdict: "unknown", observation: "The site isn't answering." }]]),
+	};
+	const before = runner(store, { busy: () => true, run: unknownRun });
+	for (let i = 0; i < DEFAULT_FOLLOWUP_LIMITS.unknownLimit; i++) {
+		expect(before.running.runNow(item.id)).toEqual({ started: true });
+		await before.running.idle();
+	}
+	expect(store.pendingFindings()).toEqual([expect.objectContaining({ report: expect.objectContaining({ outcome: "unknown" }) })]);
+	store.change(item.id, { goal: "Watch the return flight instead." }, minutes(131));
+	const reopened = new FollowupStore(file);
+	expect(reopened.pendingFindings()).toEqual([]);
+	const after = runner(reopened, { run: unknownRun });
+	expect(after.running.runNow(item.id)).toEqual({ started: true });
+	await after.running.idle();
+	expect(after.told).toEqual([expect.objectContaining({ id: item.id, outcome: "unknown", goal: "Watch the return flight instead." })]);
+});
+
+test("reopening a legacy file with a cancelled watch does not hand off its old finding", async () => {
+	const store = new FollowupStore(file);
+	const item = store.add(input(), T0);
+	const before = runner(store, { busy: () => true });
+	before.running.runNow(item.id);
+	await before.running.idle();
+	const legacy = JSON.parse(readFileSync(file, "utf8"));
+	expect(legacy.findings).toHaveLength(1);
+	legacy.items[0].status = "cancelled"; // Older files left the now-obsolete finding in the queue.
+	writeFileSync(file, JSON.stringify(legacy));
+
+	const reopened = new FollowupStore(file);
+	const after = runner(reopened);
+	after.running.start();
+	expect(after.told).toEqual([]);
+	expect(reopened.get(item.id)).toMatchObject({ status: "cancelled", history: [{ verdict: "changed" }] });
+});
+
 // ---------- backing off ----------
 
 test("past the unknown limit each further unknown doubles the interval, up to a week; a known verdict restores it", () => {
@@ -256,6 +344,50 @@ test("a finding that waits for a busy front session reaches it after a restart, 
 	await Bun.sleep(300);
 	expect(frontWakes()).toBe(1);
 	expect(third.followups.runner.pendingReports).toBe(0);
+});
+
+test("ending a watch via the API suppresses its queued message without suppressing another watch", async () => {
+	const release = Promise.withResolvers<void>();
+	llm.setResponder((request) => {
+		const last = lastMessageOf(request);
+		if (isChecker(request)) {
+			const id = /<item id="(f\d+)"/.exec(last.text)?.[1];
+			return id
+				? call("followup_verdict", { id, verdict: "changed", observation: `finding for ${id}`, note: `A change on ${id}.`, evidence: [`https://example.com/${id}`] })
+				: { text: "done" };
+		}
+		if (last.text === "wait for me") return { text: "Ready.", waitUntil: release.promise };
+		const id = /followup="(f\d+)"/.exec(last.text)?.[1];
+		return { text: id ? `FRONT: finding for ${id}` : "FRONT: ok" };
+	});
+	// Explicitly disable quiet hours for this notification test.
+	const running = await start({ quietHours: "off" });
+	const first = addItem(running);
+	const second = addItem(running);
+	const token = channelToken(dir);
+	const client = await connect(running.port, token);
+	try {
+		client.send({ type: "user_message", text: "wait for me" });
+		await waitFor(() => running.frontBusy, "the front session to be busy");
+		for (const id of [first.id, second.id]) {
+			expect(running.followups.runner.runNow(id)).toEqual({ started: true });
+			await running.followups.runner.idle();
+		}
+		expect(running.followups.runner.pendingReports).toBe(2);
+		const response = await fetch(`http://127.0.0.1:${running.port}/api/v1/followups/${first.id}/end`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${token}` },
+		});
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ followup: { id: first.id, status: "cancelled", history: [{ verdict: "changed" }] } });
+		release.resolve();
+		await waitFor(() => client.said().includes(`FRONT: finding for ${second.id}`), "the other watch's finding");
+		expect(client.said()).not.toContain(`FRONT: finding for ${first.id}`);
+		expect(llm.requests.filter(isFront).some((request) => lastMessageOf(request).text.includes(`followup="${first.id}"`))).toBe(false);
+	} finally {
+		release.resolve();
+		client.close();
+	}
 });
 
 test("each check keeps a record of its tool calls, cut and redacted, readable through the API and never given to a model", async () => {
