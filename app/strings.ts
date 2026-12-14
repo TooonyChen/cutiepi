@@ -288,6 +288,15 @@ export const s = {
   get noResultsHint() {
     return t("app.noResultsHint");
   },
+  get memorySearchFailed() {
+    return t("app.memorySearchFailed");
+  },
+  get memorySearchFailedHint() {
+    return t("app.memorySearchFailedHint");
+  },
+  get memorySearchRetry() {
+    return t("app.memorySearchRetry");
+  },
   get notes() {
     return t("app.notes");
   },

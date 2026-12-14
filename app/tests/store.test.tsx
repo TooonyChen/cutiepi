@@ -337,6 +337,95 @@ test("memory search waits for typing to pause and keeps the latest answer", asyn
   expect(store.searchResults()).toBe(null);
 });
 
+test("memory search keeps failures separate from a real empty result and retries only on request", async () => {
+  const clock = fakeClock();
+  const sockets = fakeSockets();
+  const queries: string[] = [];
+  const store = createStore({
+    api: createApi({ address: "127.0.0.1:4717", token: "secret" }, async (url) => {
+      const query = new URL(url).searchParams.get("q");
+      if (query) queries.push(query);
+      if (queries.length === 1) throw new Error("private endpoint diagnostic");
+      return { status: 200, text: async () => JSON.stringify({ results: [] }) };
+    }),
+    openSocket: sockets.open,
+    scheduler: clock.scheduler,
+    searchDebounceMs: 300,
+  });
+  store.search("  passport ");
+  clock.advance(300);
+  await flush();
+  expect(store.searching()).toBe(false);
+  expect(store.searchFailed()).toBe(true);
+  expect(store.searchResults()).toBe(null);
+  expect(store.lastError()).toBe(null);
+  expect(store.searchQuery()).toBe("  passport ");
+  clock.advance(60_000);
+  expect(queries).toEqual(["passport"]);
+
+  store.retrySearch();
+  expect(store.searching()).toBe(true);
+  expect(store.searchFailed()).toBe(false);
+  await flush();
+  expect(queries).toEqual(["passport", "passport"]);
+  expect(store.searching()).toBe(false);
+  expect(store.searchFailed()).toBe(false);
+  expect(store.searchResults()).toEqual([]);
+  store.retrySearch();
+  expect(queries).toEqual(["passport", "passport"]);
+});
+
+test("an older memory search cannot end a newer debounce or reject its connection", async () => {
+  const daemon = fakeDaemon();
+  const clock = fakeClock();
+  const sockets = fakeSockets();
+  type Response = Awaited<ReturnType<HttpFetch>>;
+  let settleOld = (_value: Response) => {};
+  let settleAfterClear = (_value: Response) => {};
+  const old = new Promise<Response>((resolve) => { settleOld = resolve; });
+  const afterClear = new Promise<Response>((resolve) => { settleAfterClear = resolve; });
+  function refused(): Response {
+    return { status: 401, text: async () => JSON.stringify({ error: "stale private authorization diagnostic" }) };
+  }
+  const store = createStore({
+    api: createApi({ address: "127.0.0.1:4717", token: "secret" }, (url, request) => {
+      const query = new URL(url).searchParams.get("q");
+      if (query === "old") return old;
+      if (query === "clear") return afterClear;
+      return daemon.fetchImpl(url, request);
+    }),
+    openSocket: sockets.open,
+    scheduler: clock.scheduler,
+    searchDebounceMs: 300,
+  });
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  store.search("old");
+  clock.advance(300);
+  store.search("new");
+  settleOld(refused());
+  await flush();
+  expect(store.searching()).toBe(true);
+  expect(store.searchFailed()).toBe(false);
+  expect(store.searchResults()).toBe(null);
+  expect(store.connection()).toBe("open");
+
+  clock.advance(300);
+  await flush();
+  expect(store.searchResults()?.[0]?.text).toBe("hit new");
+  expect(store.searching()).toBe(false);
+  store.search("clear");
+  clock.advance(300);
+  store.search("");
+  settleAfterClear(refused());
+  await flush();
+  expect(store.searching()).toBe(false);
+  expect(store.searchFailed()).toBe(false);
+  expect(store.searchResults()).toBe(null);
+  expect(store.connection()).toBe("open");
+});
+
 test("a refused new conversation gives the daemon's code to the screen", async () => {
   const { sockets, store } = setup();
   store.start();

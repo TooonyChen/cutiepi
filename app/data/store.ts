@@ -108,6 +108,7 @@ export function createStore(options: StoreOptions) {
   const searchQuery = signal("");
   const searching = signal(false);
   const searchResults = signal<SearchHit[] | null>(null);
+  const searchFailed = signal(false);
   /** The front session now, as the socket last said. */
   const sessionId = signal<string | null>(null);
 
@@ -420,24 +421,41 @@ export function createStore(options: StoreOptions) {
     }
   }
 
-  async function runSearch(query: string) {
-    const seq = ++searchSeq;
-    if (!query.trim()) {
-      searching.set(false);
-      searchResults.set(null);
-      return;
-    }
-    searching.set(true);
+  async function runSearch(query: string, seq: number) {
     try {
       // The daemon searches only the conversation the person had (docs/api.md).
-      const { results } = await api.search(query.trim());
+      const { results } = await api.search(query);
       if (seq === searchSeq) searchResults.set(results);
     } catch (error) {
-      if (seq === searchSeq) searchResults.set([]);
-      fail(error);
+      if (seq !== searchSeq) return;
+      // A search refusal is not an empty result, and its raw diagnostic is not UI copy.
+      if (error instanceof ApiError && error.status === 401) fail(error);
+      searchFailed.set(true);
     } finally {
       if (seq === searchSeq) searching.set(false);
     }
+  }
+
+  function scheduleSearch(query: string, immediately = false) {
+    // Invalidate the old request as soon as the query changes, not after the debounce.
+    const seq = ++searchSeq;
+    const trimmed = query.trim();
+    if (searchTimer !== undefined) clock.clearTimeout(searchTimer);
+    searchTimer = undefined;
+    batch(() => {
+      searchQuery.set(query);
+      searchResults.set(null);
+      searchFailed.set(false);
+      searching.set(trimmed.length > 0);
+    });
+    if (!trimmed) return;
+    const start = () => {
+      if (seq !== searchSeq) return;
+      searchTimer = undefined;
+      void runSearch(trimmed, seq);
+    };
+    if (immediately) start();
+    else searchTimer = clock.setTimeout(start, options.searchDebounceMs ?? 400);
   }
 
   const waitingTasks = computed(() => tasks().filter((t) => t.status === "running" && t.waiting));
@@ -468,6 +486,7 @@ export function createStore(options: StoreOptions) {
     searchQuery,
     searching,
     searchResults,
+    searchFailed,
     waitingTasks,
     replying,
     /** The daemon's settings: models, history search, Telegram, quiet hours. */
@@ -582,14 +601,10 @@ export function createStore(options: StoreOptions) {
     },
     /** Sets the memory query; the search runs once typing pauses. */
     search(query: string) {
-      searchQuery.set(query);
-      if (searchTimer !== undefined) clock.clearTimeout(searchTimer);
-      if (!query.trim()) {
-        void runSearch("");
-        return;
-      }
-      searching.set(true);
-      searchTimer = clock.setTimeout(() => void runSearch(query), options.searchDebounceMs ?? 400);
+      scheduleSearch(query);
+    },
+    retrySearch() {
+      if (searchFailed()) scheduleSearch(searchQuery(), true);
     },
     async memoryMessages(session: string, from: number, to?: number): Promise<RawMessage[]> {
       try {

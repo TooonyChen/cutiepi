@@ -122,6 +122,31 @@ test("memory: search shows candidates, then the raw messages behind one; notes a
   await app.waitFor("text:我护照明年 3 月就到期了。");
 });
 
+test("memory: failures offer a localized manual retry; an empty result is still distinct", async () => {
+  for (const [locale, search, error, nothing] of [
+    ["en-US", "Search memory", "Couldn’t search memory", "Nothing related found"],
+    ["zh-CN", "搜索记忆", "无法搜索记忆", "没找到相关的内容"],
+  ] as const) {
+    const app = await open("./fixtures/MemorySearchError.fixture.tsx", { ...wide, locale });
+    await app.type(`label:${search}`, "passport");
+    await app.waitFor("id:memory-search-error");
+    expect(app.texts()).toContain(error);
+    expect(app.shows("id:memory-no-results")).toBe(false);
+    expect(app.texts().join(" ")).not.toContain("fixture-private-provider-diagnostic");
+    expect(app.value(`label:${search}`)).toBe("passport");
+
+    await app.press("id:memory-search-retry");
+    await app.waitFor("text:护照 2027 年 3 月到期");
+    expect(app.shows("id:memory-search-error")).toBe(false);
+    expect(app.value(`label:${search}`)).toBe("passport");
+    await app.clear(`label:${search}`);
+    await app.type(`label:${search}`, "月球");
+    await app.waitFor("id:memory-no-results");
+    expect(app.texts()).toContain(nothing);
+    expect(app.shows("id:memory-search-error")).toBe(false);
+  }
+});
+
 test("conversation: a task shows after the reply that handed it off, its card after the relayed question", async () => {
   const app = await open("./fixtures/AppChat.fixture.tsx", wide);
   await app.waitFor("text:要订带早餐的房间吗？");
