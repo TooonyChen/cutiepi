@@ -55,7 +55,7 @@ shadcn-nsh; never write a component of our own.**
 | `Gallery.tsx`, `gallery/data.ts` | The component gallery, a second entry |
 | `dev/daemon.ts` | A daemon to develop against (below) |
 | `tests/` | Headless tests and the fixture entries they open |
-| `docs/screenshots/` | `app-<screen>-<width>.png` (dark unless named light) and the gallery |
+| `docs/screenshots/` | `app-<screen>-<width>.png` (dark unless named light, Chinese unless named en), `phones-en.png` (two phone shots side by side) and the gallery |
 
 ## Run the app
 
@@ -66,6 +66,7 @@ talk to (or use the real one):
 bun run app/dev/daemon.ts                 # prints the address and the token
 bun run app/dev/daemon.ts --browser       # also a real browser and its live view (Camoufox and voxl)
 bun run app/dev/daemon.ts --app app/.nsh/out/cutiepi   # also serves the web build at its own address
+bun run app/dev/daemon.ts --lang en       # the scripted model, triggers and notes in English
 ```
 
 and from `app/`:
@@ -90,10 +91,13 @@ the fake model of `test/support/fake-llm.ts` scripted so the app has something t
 | Say | What happens |
 |---|---|
 | anything | a short Markdown reply after a moment |
-| something with 任务 | the front session delegates; the background session writes a result and reports |
-| something with 提问 | the background session asks "要订带早餐的房间吗？" and waits; your next message answers it |
-| something with 浏览器 (with `--browser`) | the background session opens a local login page in the real browser, then asks "要现在登录 X 吗？", so the browser stays in its hands until you answer |
+| something with 任务 or the word task | the front session delegates; the background session writes a result and reports |
+| something with 提问 or the word ask | the background session asks "要订带早餐的房间吗？" ("Should I book a room with breakfast?") and waits; your next message answers it |
+| something with 浏览器 or the word browser (with `--browser`) | the background session opens a local login page in the real browser, then asks "要现在登录 X 吗？", so the browser stays in its hands until you answer |
 | 整理上下文 (or `POST /session/new`) | the handoff writer answers with a title and two points with pointers, which the memory page shows and searches |
+
+With `--lang en` everything the script says, the login page, the two triggers and the notes are in English, for
+English screenshots; the words above start the same tasks in either language.
 
 获取模型 lists three models with what a real gateway says about them: `fake-chat` (low, medium, high, ultra),
 `fake-chat-2` (none, low, high) and `fake-small` (no thinking levels), with their context windows and output limits.

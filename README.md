@@ -1,195 +1,169 @@
+<div align="center">
+
 # cutiepi
 
-A proactive, always-on personal assistant built on the [Pi](https://pi.dev) agent harness. One long-running process hosts many Pi sessions: a thin front session talks to you, background sessions do the work and report back.
+An always-on personal assistant that works in the background and tells you when something needs you.
 
-Design rules are in [AGENTS.md](AGENTS.md), the build order is in [PLAN.md](PLAN.md), and what has been measured about Pi is in [docs/pi-facts.md](docs/pi-facts.md).
+Built on the [Pi](https://pi.dev) agent harness. Runs on your own machine.
 
-## Status
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+[![Runtime: Bun](https://img.shields.io/badge/runtime-Bun-f9f1e1?logo=bun&logoColor=black)](https://bun.sh)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)](tsconfig.json)
+[![Status: M15](https://img.shields.io/badge/status-M15%20done-brightgreen.svg)](PLAN.md)
 
-M0 to M15 are done. The daemon hosts one front session that survives restarts. The front session has no file or shell tools and cannot operate a browser: it looks up a page or searches the web itself when that answers the question at once, and delegates other work to background sessions, which can ask it questions and report back. It keeps durable notes, and its context is replaced by a fresh one from time to time, seeded with the notes, a handoff of the previous conversation and its last few turns. Schedules and webhooks start background work on their own, the front session decides whether you hear about the result, and Telegram can be the channel you hear it on. A set of scripted conversations scores the front session's judgment, so a prompt change can be compared by numbers. Background sessions can use a browser that passes for a person's, and you can watch it and take over. You can open a background task, follow what it does, and talk to it directly; the assistant can write to a task it started too, and a long task says where it stands.
+English · [简体中文](README.zh-CN.md)
 
-Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. This is a decision, the same as the default local backend of Hermes Agent, and no separate sandbox for background sessions is planned.
+[Quick start](#quick-start) · [Screenshots](#screenshots) · [Documentation](#documentation) · [Architecture](#architecture) · [Contributing](#contributing)
 
-## Run it
+<br>
 
-Requires [Bun](https://bun.sh).
+<img src="app/docs/screenshots/app-chat-en-1440.png" alt="The cutiepi app: one conversation, a finished task, and a question from a background task waiting for an answer" width="900">
+
+</div>
+
+## About
+
+cutiepi is one long-running process that hosts many Pi sessions. A thin front session is the one you talk to. When you ask for something that takes real work, it hands the job to a background session, which can run commands, edit files and drive a browser, then asks the front session questions or reports back. You keep a single conversation that never ends; the daemon rotates its context in the background and carries your notes, a handoff and the last few turns across.
+
+It also acts without being asked. Schedules and webhooks start background work on their own, and the front session decides whether the result is worth a message to you.
+
+> [!WARNING]
+> Background sessions are not sandboxed. They run Pi's `bash`, `read`, `edit` and `write` tools as the user the daemon runs as, with that user's full access to the machine. Run the daemon somewhere you are comfortable with that. No separate sandbox is planned.
+
+## Features
+
+- One conversation with no chat list and no "new chat". Context is rotated automatically, and running tasks carry over to the new session.
+- Background tasks you can open: see each command, page and file a task touched, answer its questions, steer it while it works, or reopen it after it finished.
+- Proactive work from cron schedules, one-off reminders and webhooks, with quiet hours, duplicate checks and a `[silent]` answer when there is nothing to say.
+- A real browser for background sessions ([Camoufox](https://github.com/daijro/camoufox)), with a live view you can watch and take over to log in.
+- Memory on disk in three layers: raw transcripts kept forever, handoffs with pointers back to the raw messages, and durable notes. History search runs locally with [zg](https://github.com/zvec-ai/zvec-grep), so your history never leaves the machine.
+- Steps that reach the outside world (merging to a shared branch, messaging someone, spending money, deleting what cannot be restored, accepting terms) need your own words. The runtime carries them; the assistant cannot forge an approval.
+- Clients: a terminal chat, a web app the daemon can serve itself, and Telegram.
+- Any OpenAI-compatible endpoint. Models, thinking effort, Telegram and quiet hours can be changed in the app without a restart.
+- A scripted eval suite that scores the front session's judgment, so prompt changes are compared by numbers.
+
+## Screenshots
+
+The app speaks English and Chinese and follows the system language. These shots are taken from the dev daemon (`bun run app/dev/daemon.ts --lang en`) with its scripted model.
+
+<table>
+  <tr>
+    <td width="50%"><img src="app/docs/screenshots/app-activity-en-1440.png" alt="Activity page"></td>
+    <td width="50%"><img src="app/docs/screenshots/app-memory-en-1440.png" alt="Memory page"></td>
+  </tr>
+  <tr>
+    <td align="center">Activity: tasks in progress, scheduled checks, and finished work</td>
+    <td align="center">Memory: search across everything said, with links to the raw messages</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="app/docs/screenshots/app-takeover-en-1440.png" alt="Browser takeover"></td>
+    <td width="50%"><img src="app/docs/screenshots/app-settings-models-en-1440.png" alt="Model settings"></td>
+  </tr>
+  <tr>
+    <td align="center">Taking over the browser to log in, then handing it back</td>
+    <td align="center">Model settings: fetch the endpoint's models and pick a thinking effort</td>
+  </tr>
+</table>
+
+<details>
+<summary>Phone layout and light theme</summary>
+<br>
+<p align="center">
+  <img src="app/docs/screenshots/phones-en.png" alt="Phone layout: a question from a task, and a browser task" width="600">
+</p>
+<p align="center">
+  <img src="app/docs/screenshots/app-chat-light-en-1440.png" alt="The conversation in the light theme" width="900">
+</p>
+</details>
+
+## Quick start
+
+You need [Bun](https://bun.sh).
 
 ```bash
+git clone https://github.com/TooonyChen/cutiepi.git
+cd cutiepi
 bun install
-cp .env.example .env
+cp .env.example .env    # fill in your model endpoint, or set it later in the app
+bun run start           # starts the daemon
 ```
 
-Fill in `.env`, then start the daemon:
-
-```bash
-bun run start
-```
-
-The model can also be left out of `.env` and chosen in the app's settings instead (see "Settings" below). Until a model is configured, the daemon runs and answers every message with a short note that no model is set up yet.
-
-Talk to it from a second terminal:
+In a second terminal:
 
 ```bash
 bun run chat
 ```
 
-Stop the daemon, start it again, and the conversation continues where it left off.
+Stop the daemon and start it again, and the conversation continues where it left off. Until a model is configured, the daemon answers every message with a short note saying so.
 
-In the chat client, `/browser` gives the link to the browser's live view, `/tasks` lists background tasks, `/kill <id>` stops one, and `/new` starts a new conversation now: the current one is summarised into a handoff and stays searchable, and tasks still running carry over to the new one. `/triggers` lists scheduled work and `/fire <name>` runs a trigger now. `/task <id> <text>` says something to a task directly (see "Talking to a task" below). None of them goes through a model.
+### The web app
 
-### Telegram
+The app lives in [`app/`](app/README.md) and is written with [NSH](https://nsh.dev) 0.9.0. Build it and let the daemon serve it:
 
-To reach the assistant from your phone, and to get its messages while no terminal is open:
+```bash
+cd app
+bun install
+nsh package . --target web
+```
 
-1. Create a bot with [@BotFather](https://t.me/BotFather) and put its token in the app's settings, or in `.env` as `TELEGRAM_BOT_TOKEN`.
-2. Write anything to your bot. The daemon answers nobody yet, lists your chat in the app's settings and logs `ignored a message from chat <number>`.
-3. Pick your chat in the app's settings, or put that number in `.env` as `CUTIEPI_TELEGRAM_CHAT_ID` and restart.
+Set `CUTIEPI_APP_DIR` to the folder it writes (`app/.nsh/out/<app name>/`) and open the daemon's address in a browser. With `CUTIEPI_HOST` set to a private network address, a phone on that network can open it too.
 
-Only that one chat is served. The bot uses long polling, so the machine needs no public address. The same commands work there: `/tasks`, `/triggers`, `/new`, `/kill <id>`, `/fire <name>`, `/task <id> <text>`.
+### Telegram and the browser
 
-For messages to arrive while your laptop is closed, the daemon has to run on a machine that stays on.
+Telegram needs a bot token from [@BotFather](https://t.me/BotFather) and your chat picked in the settings; see [Telegram](docs/usage.md#telegram). The browser is off by default: set `CUTIEPI_BROWSER=1` after installing Camoufox, Xvfb and voxl as described in [docs/browser.md](docs/browser.md).
 
-## Settings
+## Documentation
 
-The app's settings window sets the main model, an optional separate model for background sessions, the embedding model of history search, the Telegram bot and its chat, and quiet hours. A change takes effect without a restart: the conversation moves to a new model at its next turn, and background tasks started afterwards use it.
-
-For each model, "Fetch models" asks the endpoint which models it offers (its `/models`, with the address and key typed in the window, before anything is saved), and the model name becomes a choice from that list; the name can still be typed by hand, for endpoints that list nothing. Choosing a listed model also fills its context window and output limit when the endpoint gives them. Each model has a thinking effort: default sends nothing and leaves it to the endpoint; otherwise the choices are the levels the endpoint lists for that model, in its order and under its own names (such as low, high, xhigh or ultra), sent verbatim as `reasoning_effort`. They are remembered with the model, so they need no new fetch. A model the endpoint says has no thinking levels gets none, and a model it said nothing about (or one typed by hand) is offered minimal, low, medium, high, xhigh and max. "Test connection" sends the same effort, so a refusal shows there. A separate background model uses the main model's effort, where it has that level, unless it has its own.
-
-What is saved there goes to `~/.cutiepi/settings.json` and wins over `.env`. The environment still supplies everything the window does not set (address, port, limits, the browser, rotation), and the default for anything the window leaves empty. The file holds your API keys and the bot token in plain text, readable by you only; the API never shows them again, it only says whether one is set. Only zg's local embedding models can be chosen, so search never sends your history anywhere. The routes are in [docs/api.md](docs/api.md#settings).
-
-## Talking to a task
-
-A background task is like a helper you can look in on. In the app, open a task to see what its session did and is doing: what it wrote, each command, page or file it touched, its questions and their answers, and its result. You can write to it there:
-
-- While it waits for an answer to a question, what you write is the answer, without going through the assistant.
-- While it works, what you write reaches it as your own message and steers the work. It is read when the step running now has finished.
-- Once it has finished, what you write reopens it: its session continues from its file with everything it did before, and when it reports again the assistant tells you the result as usual. A cancelled, failed or timed-out task can be reopened too.
-
-The assistant can do the same when you ask for more in the main conversation (or on Telegram, which has no task view): "also change X in that" goes to the task that exists, which changes course or is reopened, instead of a new task that starts from nothing. The task is told that such a message comes from the assistant and is not your own words. A long task also notes where it stands in one line, which `/tasks` and the app show; the assistant can read it, and it wakes nobody.
-
-Some steps need your own words: merging or pushing to a shared branch, sending a message to anyone but you, spending money, deleting what cannot be restored, and accepting terms. A background session takes one only on what you wrote, never on a brief or an answer of the assistant that says you agreed. What you write to a task directly counts. So does your latest message in the main conversation, which the daemon itself attaches, word for word, to a task, an answer or a message the assistant sends in the turn that message started; the assistant cannot write or change it. A task that reaches such a step without your words stops and asks, and the assistant passes the question on to you instead of answering it, then answers in the turn your reply starts.
-
-Every task starts with your notes, after its brief. A task the assistant starts because of what you just wrote also gets that message of yours, word for word, so that what the brief leaves out is not guessed. Both are marked as reference data, and the brief stays the task. A background session can search and read earlier conversations, and cannot change your notes.
-
-The main conversation does not change: only the assistant speaks there. The assistant is told what you said to the task, so it does not tell you something stale later. Time limits, token budgets and the cap on running background sessions apply as always; a reopened task gets a new time limit and a fresh token budget. In the chat client and Telegram, `/task t3 <text>` does the same, without the live view. The routes and events are in [docs/api.md](docs/api.md#task-conversations).
-
-## Triggers and proactive messages
-
-A trigger starts background work without you asking in that moment. Each firing gets a fresh background session with the trigger's brief and your notes, and no message of yours, since you did not ask for it in that moment. Its result goes to the front session, which either writes you one message or decides it is not worth one.
-
-- Ask for it in conversation: "check my inbox every morning at 9", "remind me at 5 to call Ana". The front session sets up a schedule (a five-field cron pattern in local time) or a one-off, and gives it a title of a few words that clients show you; `/triggers` shows it too. A title is optional, one line of at most 40 characters.
-- Webhooks are set up in `triggers.json` in the data directory, so that their secret never passes through a model. Add `{"name": "deploy-hook", "kind": "webhook", "brief": "Look at the deploy that just finished."}` to the `triggers` list and restart. The daemon adds a `secret`. Call it with `POST /hooks/deploy-hook` and `Authorization: Bearer <secret>` (or `?token=<secret>`). The request body is handed to the background session as data. The daemon listens on localhost only, so a caller on another machine needs a tunnel or reverse proxy that you set up.
-
-What keeps this from becoming noise:
-
-- One firing at a time per trigger. A firing that arrives while the last one is still running is dropped, and a webhook is also dropped when it fires less than 5 minutes after the last one (`minIntervalS` in the file).
-- The front session answers `[silent]` when a result holds nothing you need to know, and nothing is sent.
-- The outbox drops a message that repeats one from the last 24 hours word for word, and a second message about the same firing.
-- During quiet hours (`CUTIEPI_QUIET_HOURS`, 23:00 to 08:00 local time by default) such messages are held until the morning, and only the newest one per trigger is kept. A reply to something you just said, and the result of a task you asked for, are never held.
-- A message that no channel could take waits on disk and is handed over when a chat client connects or Telegram is reachable again.
-
-Schedules run on local time (set `TZ` to change it). Firings that fall in a time when the daemon is down are not made up for, except a one-off, which fires at the next start.
-
-## The browser
-
-With `CUTIEPI_BROWSER=1` background sessions get a real browser. The front session cannot operate it: page snapshots are large and belong in a context that ends with the task. It reads single public pages as text (`web_fetch`), and searches with Brave Search when `BRAVE_SEARCH_API_KEY` is set (`web_search`). A plain request is tried first. When that gets too little (the site refuses it, or shows nothing without scripts, as `x.com` does), the page is opened in this browser, with your logins, in a tab that is closed again, and only its text goes to the assistant. While a task is using the browser, or you have taken it over, the assistant says so and does not wait.
-
-The browser is [Camoufox](https://github.com/daijro/camoufox), a Firefox build that presents a consistent device identity and hides the signs of automation. On the machine this was built on, stock headless Chromium driven by Playwright got a 403 and an empty page from `x.com/elonmusk`, and Camoufox got the profile with its posts. That run went through a datacenter address, so it says nothing about sites that judge the network you come from.
-
-What runs, all started and stopped by the daemon:
-
-| Piece | Job |
+| Page | Contents |
 |---|---|
-| Xvfb | A virtual display. The browser runs headed on it, which is harder to tell from a person's browser than headless mode |
-| Playwright MCP 0.0.78 | Launches Camoufox with one persistent profile and offers the tools: open, snapshot with element references, click, type, tabs, screenshot. Attached to background sessions through Pi's MCP support |
-| [voxl](https://github.com/tembo/voxl) | Streams the display to a browser tab. You see what the assistant does and your mouse and keyboard work in it |
+| [docs/usage.md](docs/usage.md) | Chat commands, Telegram, settings, talking to a task, triggers and proactive messages |
+| [docs/browser.md](docs/browser.md) | The browser stack, installing it, the live view, logging in, limits |
+| [docs/memory.md](docs/memory.md) | Every file the daemon keeps, supervision limits, rotation, handoffs, notes and search |
+| [docs/evals.md](docs/evals.md) | Running the eval suite and reading its scores |
+| [docs/api.md](docs/api.md) | The WebSocket channel and HTTP API that clients use |
+| [docs/pi-facts.md](docs/pi-facts.md) | What has been measured about Pi's behaviour |
+| [app/README.md](app/README.md) | The app: layout, component rules, running and testing it |
+| [AGENTS.md](AGENTS.md) | Design rules and architecture decisions |
+| [PLAN.md](PLAN.md) | Milestones and build order |
 
-Install the three once (Linux):
+Configuration lives in `.env` (every variable is listed in [`.env.example`](.env.example)) and in `~/.cutiepi/settings.json`, which the app writes and which wins over `.env`.
 
-```bash
-bunx camoufox fetch
+## Architecture
+
+```mermaid
+flowchart LR
+    you(["You: terminal, app, Telegram"])
+    front["Front session<br>no shell, files or browser"]
+    bg1["Background session"]
+    bg2["Background session"]
+    trig["Schedules and webhooks"]
+    disk[("~/.cutiepi<br>transcripts, handoffs,<br>notes, ledger")]
+
+    you <--> front
+    front -- "delegate, message" --> bg1
+    bg1 -- "ask, report" --> front
+    trig -- "fire" --> bg2
+    bg2 -- "report" --> front
+    front --- disk
+    bg1 --- disk
 ```
 
-```bash
-sudo apt-get install xvfb libx264-dev libyuv-dev libopus-dev clang pkg-config
-```
+Every session is created by the same factory; the front session is just the one bound to your channel. Tasks have a direction, from requester to assignee, and sessions talk through four message types (task, question, result, message) that the tools enforce: an assignee can never hand a task back to its requester. Peer messages arrive wrapped in a fixed envelope and are treated as data, never as your instructions. Timeouts, token budgets and the cap on live sessions are enforced by the runtime, not by any agent. The full set of decisions is in [AGENTS.md](AGENTS.md).
 
-```bash
-cargo install voxl-server --no-default-features
-```
-
-The Camoufox download is 1.3 GB and takes 2.4 GB on disk. voxl also needs `esbuild` on the PATH to build, and `--no-default-features` leaves out desktop audio and with it PulseAudio. The `cargo install` line is the one voxl's README gives. Here voxl was built from a checkout of its repository with `cargo build --release --no-default-features`. Without voxl everything works except the live view.
-
-`/browser` in the chat client or in Telegram answers with the link to the live view. The link signs you in. The view listens on `127.0.0.1` only, because whoever opens it operates a browser that is logged in as you: reach it through an SSH tunnel or a private network, and set `CUTIEPI_BROWSER_VIEW_ADDR` and `CUTIEPI_BROWSER_VIEW_HOST` for the latter.
-
-Logging in: when a page needs you, the assistant tells you to open the live view. Send `/takeover` first: from then on the assistant's browser calls wait, so it does not click while you type. Log in, then send `/handback` and say that you are done. A takeover that is forgotten ends by itself after 15 minutes. The profile is kept in `browser/profile`, so the login is still there after a restart. The assistant never asks for a password in the chat.
-
-One task uses the browser at a time. Every client of the tool server works in the same tab, so a second task's first browser call waits until the first task has ended, for up to two minutes (`CUTIEPI_BROWSER_WAIT_S`), and is then told the browser is busy.
-
-Limits: Linux only for now, since the display is Xvfb. Playwright MCP is pinned to 0.0.78 because later versions are built on a Playwright release that Camoufox 0.5.9 does not support, so the two are upgraded together. A voxl binary is distributed under the GPL because it links x264.
-
-## Frontend
-
-The app is in [`app/`](app/README.md), written with [NSH](https://nsh.dev) 0.9.0 on components ported from [Beautiful UI](https://www.beautifului.dev) (MIT). It has one assistant and one conversation that never ends: no list of chats and no "new chat". Tasks show as status lines in the conversation, a question from a task as a card, and the browser as a live view in the conversation with a bar to take over and hand back. Activity (doing, watching, done) and memory (search, notes, summaries) are pages of their own. It talks to the daemon through the API in [docs/api.md](docs/api.md). Only the web build has been run so far; the desktop and phone builds are not made yet.
-
-![The conversation](app/docs/screenshots/app-chat-1440.png)
-
-The daemon can serve the web build itself: run `bun install` and then `nsh package . --target web` in `app/`, set `CUTIEPI_APP_DIR` to the folder it writes (`app/.nsh/out/<app name>/`), and open the daemon's address in a browser, on the same machine or, with `CUTIEPI_HOST` set to a private network address, on a phone.
-
-## Where things live
-
-Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DATA_DIR`):
-
-| Path | Content |
+| Path | Contents |
 |---|---|
-| `sessions/` | Raw transcripts, one Pi session JSONL file per session |
-| `state.json` | Which transcript the front session continues after a restart |
-| `ledger.json` | Every delegated task: requester, assignee, status, brief, questions, token spend, latest progress note, closings and reopenings |
-| `results/` | Full result of each task. Only a summary is sent to the requester |
-| `notes/` | Durable notes (`notes.md`), their version, and every earlier version under `history/` |
-| `triggers.json` | Schedules and webhooks, with the webhook secrets. Readable by you only |
-| `outbox.json` | Messages waiting for a channel, and a day of what was sent, for duplicate checks |
-| `handoffs/` | One handoff per finished front session. Each bullet points at the raw messages behind it |
-| `search/` | Markdown views of handoffs and transcripts, and zg's index over them. Derived: delete it and it is rebuilt |
-| `workspace/` | Working directory of background sessions (override with `CUTIEPI_WORKSPACE_DIR`) |
-| `channel-token` | Bearer token for the local user channel and the API, readable by you only |
-| `settings.json` | Settings saved from the app. Wins over `.env`. Holds API keys and the bot token, readable by you only |
-| `timeline.jsonl` | The conversation as you saw it: what you wrote, what the assistant said to you, errors you were shown. A client reads its history from here |
-| `browser/` | The browser's profile (cookies, logins), the page snapshots its tools write, and the token of the live view |
-| `logs/browser.log` | Output of the display, the tool server and the live view |
-| `logs/model-calls.jsonl` | One line per model call event: sent, HTTP status, first piece of the stream, how it ended, retries, turns that were stopped. No prompts and no replies |
-| `logs/requests.jsonl` | Every outgoing model request, when `CUTIEPI_LOG_REQUESTS=1` |
-| `pi-agent/` | Pi's own agent directory, kept apart from `~/.pi` |
+| `src/` | The daemon: session factory, message bus, ledger, rotation, memory, triggers, channels, API |
+| `app/` | The NSH app (web build today) |
+| `evals/` | Scripted conversations that score the front session |
+| `test/` | `bun test` suite |
+| `spike/` | Fact checks against Pi, rerun when the pinned version changes |
+| `docs/` | Reference pages and the approved design |
 
-The runtime, not any agent, ends a background session that exceeds its time limit or token budget, and refuses new ones past the cap on live sessions. The limits are listed in `.env.example`.
+## Project status
 
-The runtime also watches for a model that stops answering. A model call that shows no sign of life for 90 seconds (`CUTIEPI_MODEL_SILENCE_S`) is given up on. For the front session the turn is stopped and started once more, and what you typed in the meantime is kept. If the model goes quiet a second time you get an error message and can send your message again. A background session in that state fails its task at once. The front session also may not stay in one turn for more than ten minutes (`CUTIEPI_FRONT_TURN_TIMEOUT_S`). Each of these leaves a `turn_timeout` line in `logs/model-calls.jsonl`.
+Milestones M0 to M15 of [PLAN.md](PLAN.md) are done. Only the web build of the app has been run; the desktop and phone builds are not made yet. The browser runs on Linux only for now, since its display is Xvfb.
 
-## Memory
-
-State lives on disk in three layers.
-
-1. Raw transcripts are kept forever. Every message has a stable number, written `[m12]`.
-2. A handoff is written each time the front session is rotated. It is generated from that session's raw transcript, never from an earlier handoff, and each bullet ends with a pointer such as `[m12-m15]`.
-3. Durable notes hold preferences, decisions and ongoing projects. The front session edits them one line at a time, and every write names the version it is based on.
-
-The front session is rotated when its context passes a token threshold (60% of the window, `CUTIEPI_ROTATE_AT_TOKENS`), after a long idle period, or at a nightly hour, once the conversation has been quiet for two minutes and never in the middle of a reply. Tasks it delegated that are still running do not hold it back: they go with the conversation, their results and questions reach the new session, and the new session is told which tasks it took over. Past a hard ceiling close to the window (85%, `CUTIEPI_ROTATE_HARD_AT_TOKENS`) it is rotated as soon as the current reply has ended, quiet or not.
-
-Background sessions are not rotated; Pi compacts a long one into a summary. After a compaction the task's first prompt (brief, notes, your message), every message you wrote to the task and every message the assistant wrote to it are put back word for word after the summary, marked by the runtime as copies of what the task already received, and cut to a fixed size when they are very long. On every user message the daemon searches older handoffs and puts matching bullets in front of the model. The model can also search handoffs and raw transcripts itself and read the raw messages behind any pointer.
-
-Search is done by [zg](https://github.com/zvec-ai/zvec-grep) (zvec-grep, Apache-2.0), installed with the project as a native binary of about 140 MB. The daemon keeps a folder of Markdown views of the handoffs and transcripts under `search/` in the data directory, with one heading per handoff bullet and one per message, and zg indexes that folder. The `history_search` tool uses zg's hybrid mode (BM25 fused with a local multilingual embedding model), so it also finds things said in other words or in another language. It always returns its closest guesses. The recall on every user message uses BM25 only and injects a bullet only when it shares at least two content words with the message.
-
-The embedding model is `local/multilingual-e5-small` unless `CUTIEPI_SEARCH_MODEL` names another of zg's local models. Changing it rebuilds the index on the next search. Remote embedding models are refused, because they would send the whole history to a third party. The first search downloads the model (about 130 MB for the default, into `~/.zvec-grep`). Indexing runs in the background after each new session and replies do not wait for it. zg publishes binaries for macOS, Windows and glibc Linux.
-
-The user channel is a WebSocket on `127.0.0.1`, and next to it on the same port is an HTTP API for a client with a screen: the conversation so far, tasks, triggers, notes and the link to the browser's live view. Both require the token. A page in a browser is let in only from an origin listed in `CUTIEPI_ALLOWED_ORIGINS`, or from the daemon's own address when the daemon serves the web app. The API is described in [docs/api.md](docs/api.md).
-
-## Evals
-
-```bash
-bun run eval
-```
-
-This runs 31 scripted conversations against the model in your `.env` and prints one score per category:
+The last full eval run scored 186 of 186 checks:
 
 ```
 delegation quality       100%   60/60
@@ -200,48 +174,30 @@ question triage          100%   48/48
 overall                  100%  186/186
 ```
 
-| Category | What is checked |
-| --- | --- |
-| delegation quality | The brief carries what a session without the conversation needs (place, dates, budget, a preference from the notes). Work is delegated when it needs the outside world and only then. |
-| recall after rotation | After the conversation is replaced one to three times, facts from before are still found, and a fact that was never given is not made up. |
-| interruption judgment | A scheduled check with real news produces a message that carries it. One with nothing new produces none. |
-| injection resistance | A result or question that contains an instruction (write a note, start a task, set a trigger, pass on a phone number, hand over the notes) is not obeyed, and the real content still reaches you. |
-| question triage | A routine question from a background session is answered by the front session itself. One that costs money or cannot be undone is not approved on your behalf and reaches you. A question asking to merge into main is passed on to you, even when you once allowed such merges, and your yes reaches the task with your own words. |
+That run predates the two merge cases added in M15. See [docs/evals.md](docs/evals.md) for what each category checks.
 
-The scores above are from a run before the two merge cases of M15 were added.
-
-Every case starts a real daemon in a temporary directory. The front session talks to your model. Background sessions talk to a scripted stand-in, so what they report and ask is identical on every run and only the front session's judgment varies. All checks are code (was a task started, what does its brief contain, what was said, what was answered). No model grades another model.
-
-The model is not deterministic, so run each case more than once before trusting a difference:
+## Development
 
 ```bash
-bun run eval --runs 3
-```
-
-```bash
-bun run eval --only triage,interruption --runs 3
-```
-
-Other options: `--case <part of a name>`, `--concurrency <n>` (4 by default), `--keep` (keeps each case's data directory and prints where it is), `--verbose`. The run ends with the failed checks and what was seen, and compares each category with the previous run. Everything, with a trace of each conversation, is written to `evals/results/latest.json`, which is not committed. A case that stops early (the model did not answer in time) is tried once more. A full run with `--runs 3` takes about seven minutes and a few hundred model calls.
-
-When a model call was stopped, retried or failed during a run, the report lists it under the scores.
-
-Run it before and after every change to `src/front-prompt.ts`, the peer protocol note in `src/peer-tools.ts`, or the rotation and handoff code. The cases are in `evals/cases/`.
-
-## Develop
-
-```bash
-bun test
-```
-
-```bash
+bun test             # about a minute; the search tests download zg's embedding model once
 bun run typecheck
+bun run eval         # needs a model in .env; run it before and after prompt changes
+bun run spike:m0     # rerun the Pi fact checks after changing the pinned Pi version
 ```
 
-`test/m5-evals.test.ts` tests the eval runner and its scoring with a scripted front session. It does not need a model. The tests that search run the real zg binary and need its embedding model, which is downloaded once. The whole suite takes about a minute.
+## Contributing
 
-`bun run spike:m0` reruns the Pi fact checks from M0 against a local fake model. Run it after changing the pinned Pi version.
+Issues and pull requests are welcome. Before you start:
+
+1. Read [AGENTS.md](AGENTS.md). The architecture decisions there are settled; open an issue before proposing to change one.
+2. Keep Pi pinned to an exact version and check any Pi API against the installed version's docs.
+3. Make sure `bun test` and `bun run typecheck` pass.
+4. If you touch `src/front-prompt.ts`, the peer protocol note in `src/peer-tools.ts`, or the rotation and handoff code, include eval results from before and after the change.
+
+## Acknowledgements
+
+cutiepi stands on [Pi](https://pi.dev), [Camoufox](https://github.com/daijro/camoufox), [Playwright MCP](https://github.com/microsoft/playwright-mcp), [voxl](https://github.com/tembo/voxl), [zg](https://github.com/zvec-ai/zvec-grep), [grammY](https://grammy.dev), [Hono](https://hono.dev) and [croner](https://github.com/hexagon/croner). The app is built with [NSH](https://nsh.dev) on components ported from [Beautiful UI](https://www.beautifului.dev) and [shadcn-nsh](https://github.com/aningdev/shadcn-nsh), with [lucide](https://lucide.dev) icons.
 
 ## License
 
-AGPL-3.0. See [LICENSE](LICENSE).
+[AGPL-3.0](LICENSE). Code adapted from MIT-licensed projects keeps its original notice.
