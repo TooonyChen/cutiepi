@@ -72,7 +72,11 @@ import { composerVoice, withDictated } from "./voice";
 function newer(a: TaskView | null | undefined, b: TaskView | null | undefined): TaskView | null {
   if (!a) return b ?? null;
   if (!b) return a;
-  return Date.parse(b.updatedAt) >= Date.parse(a.updatedAt) ? b : a;
+  const threadAt = Date.parse(a.updatedAt);
+  const listAt = Date.parse(b.updatedAt);
+  // Pending questions can change without a ledger write. On a tie trust the
+  // dedicated thread read (also updated by live events), unless it is legacy.
+  return listAt > threadAt || (listAt === threadAt && a.pendingQuestionId === undefined) ? b : a;
 }
 
 /**

@@ -92,6 +92,42 @@ test("ways in: the question card's task chip opens the waiting task, its questio
   expect(app.value("label:Prompt")).toBe("y");
 });
 
+test("live: only the authoritative current question gets an answer card, even when older history is visible", async () => {
+  const app = await open("./fixtures/AppTaskPendingQuestion.fixture.tsx", wide);
+  await app.waitFor("text:它问：要订带早餐的房间吗？");
+  expect(app.shows("id:task-question")).toBe(false);
+  await app.type("label:Prompt", "先检查已完成的步骤");
+  await app.submit("label:Prompt");
+  await app.waitFor("id:task-refusal");
+  expect(app.value("label:Prompt")).toBe("先检查已完成的步骤");
+  expect(calls(app)).not.toContain("POST /tasks/t2/");
+
+  await app.press("id:ctl-deliver-question");
+  await app.waitFor("id:task-question");
+  expect(app.texts()).toContain("需要无烟房吗？");
+  await app.clear("label:Prompt");
+  await app.type("label:Prompt", "需要无烟房");
+  await app.submit("label:Prompt");
+  await app.waitUntil(() => calls(app).includes('POST /tasks/t2/questions/q2/answer {"text":"需要无烟房"}'));
+  expect(calls(app)).not.toContain("/questions/q1/answer");
+});
+
+test("live: opening a task after a missed timeout trusts its thread over equal-timestamp list history", async () => {
+  const app = await open("./fixtures/AppTaskPendingQuestion.fixture.tsx", wide);
+  await app.waitFor("id:task-page");
+  await app.press("id:task-back");
+  await app.press("id:ctl-original-question-id");
+  await app.waitFor("text:要订带早餐的房间吗？");
+  await app.press("id:ctl-missed-timeout");
+  await app.press("id:question-chip-t2");
+  await app.waitFor("text:它问：要订带早餐的房间吗？");
+  expect(app.shows("id:task-question")).toBe(false);
+  await app.type("label:Prompt", "先看看已经完成的步骤");
+  await app.submit("label:Prompt");
+  await app.waitUntil(() => calls(app).includes('POST /tasks/t2/continue {"text":"先看看已经完成的步骤"}'));
+  expect(calls(app)).not.toContain("/questions/q1/answer");
+});
+
 test("ways in: the main conversation's 回复 still answers through the assistant", async () => {
   const app = await open("./fixtures/AppTasks.fixture.tsx", wide);
   await app.waitFor("id:question-chip-t2");

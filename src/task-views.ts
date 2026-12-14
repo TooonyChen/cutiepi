@@ -15,11 +15,14 @@ export const SUBTASK_BRIEF_CHARS = 200;
 
 const reopenings = (task: Task) => task.events?.filter((event) => event.kind === "reopened").length ?? 0;
 
-const waitingOf = (task: Task) => task.status === "running" && task.questions.some((question) => question.answer === undefined);
+type PendingQuestionFor = (taskId: string) => string | undefined;
+const pendingOf = (task: Task, pendingQuestionFor: PendingQuestionFor) =>
+	task.status === "running" ? pendingQuestionFor(task.id) ?? null : null;
 
 /** `review`: what the review of the task did, when it was reviewed (M22). */
-export function taskView(ledger: Ledger, task: Task, review?: ReviewView): TaskView {
+export function taskView(ledger: Ledger, task: Task, pendingQuestionFor: PendingQuestionFor, review?: ReviewView): TaskView {
 	const subtasks = ledger.subtasksOf(task.id);
+	const pendingQuestionId = pendingOf(task, pendingQuestionFor);
 	return {
 		id: task.id,
 		status: task.status,
@@ -31,30 +34,31 @@ export function taskView(ledger: Ledger, task: Task, review?: ReviewView): TaskV
 		updatedAt: task.updatedAt,
 		...(task.finishedAt ? { finishedAt: task.finishedAt } : {}),
 		...(task.origin ? { trigger: task.origin } : {}),
-		waiting: waitingOf(task),
+		waiting: pendingQuestionId !== null,
+		pendingQuestionId,
 		...(reopenings(task) > 0 ? { reopened: reopenings(task) } : {}),
 		...(task.status === "running" && task.progress ? { progress: { ...task.progress } } : {}),
 		...(task.parent ? { parent: task.parent } : {}),
 		...(task.stoppedByParent ? { stoppedByParent: true as const } : {}),
-		...(subtasks.length > 0 ? { subtasks: subtasks.map(subtaskView), tokensWithSubtasks: ledger.treeTokens(task.id) } : {}),
+		...(subtasks.length > 0 ? { subtasks: subtasks.map((subtask) => subtaskView(subtask, pendingQuestionFor)), tokensWithSubtasks: ledger.treeTokens(task.id) } : {}),
 		...(review ? { review } : {}),
 	};
 }
 
-function subtaskView(task: Task): SubtaskView {
+function subtaskView(task: Task, pendingQuestionFor: PendingQuestionFor): SubtaskView {
 	return {
 		id: task.id,
 		status: task.status,
 		brief: task.brief.length > SUBTASK_BRIEF_CHARS ? `${task.brief.slice(0, SUBTASK_BRIEF_CHARS - 3)}...` : task.brief,
-		waiting: waitingOf(task),
+		waiting: pendingOf(task, pendingQuestionFor) !== null,
 		...(task.stoppedByParent ? { stoppedByParent: true as const } : {}),
 	};
 }
 
-export function taskDetail(ledger: Ledger, task: Task, review?: ReviewView): TaskDetail {
+export function taskDetail(ledger: Ledger, task: Task, pendingQuestionFor: PendingQuestionFor, review?: ReviewView): TaskDetail {
 	const result = existsSync(task.resultPath) ? readFileSync(task.resultPath, "utf8") : undefined;
 	return {
-		...taskView(ledger, task, review),
+		...taskView(ledger, task, pendingQuestionFor, review),
 		...(task.summary ? { summary: task.summary } : {}),
 		questions: task.questions.map((question) => ({ ...question })),
 		...(result !== undefined ? { result: result.slice(0, RESULT_VIEW_CHARS), ...(result.length > RESULT_VIEW_CHARS ? { resultTruncated: true } : {}) } : {}),

@@ -173,6 +173,8 @@ export function createStore(options: StoreOptions) {
   let searchSeq = 0;
   /** The task conversations open on screen, by task id; the socket's task events go to them. */
   const following = new Map<string, TaskConversation>();
+  /** Live task events received while the current list request is in flight. */
+  let taskListRefresh: Map<string, TaskView> | undefined;
   let probing = false;
   let triggerRequest = 0;
   let triggerTimer: unknown = undefined;
@@ -240,13 +242,24 @@ export function createStore(options: StoreOptions) {
   }
 
   async function refreshTasks() {
+    const live = new Map<string, TaskView>();
+    taskListRefresh = live;
     try {
-      tasks.set((await api.tasks()).tasks);
+      const answer = await api.tasks();
+      if (taskListRefresh !== live || stopped) return;
+      // HTTP can finish after a newer socket event, even at the same ledger timestamp.
+      // Preserve only events observed during this request, not all older cached rows.
+      const merged = new Map(answer.tasks.map((task) => [task.id, task]));
+      for (const [id, task] of live) merged.set(id, task);
+      const list = [...merged.values()];
+      tasks.set(list);
       // A subtask's question goes to its parent task, never to the person: no card, no detail needed.
-      for (const task of tasks()) if (task.waiting && !task.parent) void loadTask(task.id);
+      for (const task of list) if (task.waiting && !task.parent) void loadTask(task.id);
       void probeTaskPages();
     } catch (error) {
-      fail(error);
+      if (taskListRefresh === live && !stopped) fail(error);
+    } finally {
+      if (taskListRefresh === live) taskListRefresh = undefined;
     }
   }
 
@@ -380,12 +393,15 @@ export function createStore(options: StoreOptions) {
   }
 
   function upsertTask(task: TaskView) {
-    const list = tasks();
-    const i = list.findIndex((t) => t.id === task.id);
-    tasks.set(i >= 0 ? [...list.slice(0, i), task, ...list.slice(i + 1)] : [...list, task]);
+    taskListRefresh?.set(task.id, task);
+    batch(() => {
+      const list = tasks();
+      const i = list.findIndex((t) => t.id === task.id);
+      tasks.set(i >= 0 ? [...list.slice(0, i), task, ...list.slice(i + 1)] : [...list, task]);
+      following.get(task.id)?.onTask(task);
+    });
     // A detail on screen follows its task; a new question needs its text.
     if (details()[task.id] || (task.waiting && !task.parent)) void loadTask(task.id);
-    following.get(task.id)?.onTask(task);
     if (taskPages() === null) void probeTaskPages();
   }
 
@@ -652,6 +668,7 @@ export function createStore(options: StoreOptions) {
     },
     stop() {
       stopped = true;
+      taskListRefresh = undefined;
       voice.cancel();
       triggerRequest++;
       clearTriggerTimer();

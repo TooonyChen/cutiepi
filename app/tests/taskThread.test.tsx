@@ -70,6 +70,17 @@ test("the open question is the newest one no answer follows, while the task wait
   expect(currentStep(entries.slice(0, 6))).toBeUndefined();
 });
 
+test("an authoritative question id never falls back to history or chooses a newer unrelated question", () => {
+  const old: TaskEntry = { n: 1, at: at(1), kind: "question", questionId: "q1", text: "Old question" };
+  const reopened: TaskEntry = { n: 2, at: at(2), kind: "reopened", by: "person" };
+  const active: TaskEntry = { n: 3, at: at(3), kind: "question", questionId: "q2", text: "Current question" };
+  const other: TaskEntry = { n: 4, at: at(4), kind: "question", questionId: "q3", text: "Other question" };
+  expect(openQuestion([old, reopened], task({ waiting: true, pendingQuestionId: "q2" }))).toBeUndefined();
+  expect(openQuestion([old, reopened, active, other], task({ waiting: true, pendingQuestionId: "q2" }))).toEqual(active);
+  expect(openQuestion([old], task({ waiting: true, pendingQuestionId: null }))).toBeUndefined();
+  expect(openQuestion([old], task({ waiting: true }))).toEqual(old);
+});
+
 test("tool names lose an MCP server's prefix, and each gets a kind of step", () => {
   expect(toolName("mcp__browser__browser_navigate")).toBe("browser_navigate");
   expect(toolName("mcp__my_server__do_it")).toBe("do_it");

@@ -71,6 +71,20 @@ test("conversation: tasks as status lines, a waiting task's question card, and s
   await app.waitFor("label:没做成");
 });
 
+test("conversation: the live question card does not reuse saved text while the new detail arrives", async () => {
+  const app = await open("./fixtures/AppTaskPendingQuestion.fixture.tsx", wide);
+  await app.waitFor("id:task-page");
+  await app.press("id:task-back");
+  await app.press("id:ctl-original-question-id");
+  await app.waitFor("text:要订带早餐的房间吗？");
+  await app.press("id:ctl-new-question-id");
+  await app.waitUntil(() => !app.texts().includes("要订带早餐的房间吗？"));
+  expect(app.shows("id:question-t2")).toBe(true);
+  await app.press("id:ctl-deliver-question");
+  await app.waitFor("text:需要无烟房吗？");
+  expect(app.texts()).not.toContain("要订带早餐的房间吗？");
+});
+
 test("conversation: the browser block takes over and hands back", async () => {
   const app = await open("./fixtures/AppBrowser.fixture.tsx", wide);
   await app.waitFor("text:cutiepi 在操作");
