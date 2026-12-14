@@ -375,6 +375,34 @@ test("memory search keeps failures separate from a real empty result and retries
   expect(queries).toEqual(["passport", "passport"]);
 });
 
+test("malformed successful HTTP replies are search failures, not empty or renderable results", async () => {
+  const clock = fakeClock();
+  const sockets = fakeSockets();
+  const replies: unknown[] = [null, { error: "fixture diagnostic" }, { results: null }, { results: "not a list" }, { results: [null] },
+    { results: [{ kind: "summary", text: "partial", title: "Fixture", session: "s1", from: 2, to: 1, at: at(5) }] }, { results: [] }];
+  const store = createStore({
+    api: createApi({ address: "127.0.0.1:4717", token: "secret" }, async () => ({
+      status: 200,
+      text: async () => JSON.stringify(replies.shift()),
+    })),
+    openSocket: sockets.open,
+    scheduler: clock.scheduler,
+    searchDebounceMs: 300,
+  });
+  store.search("passport");
+  clock.advance(300);
+  for (let i = 0; i < 6; i++) {
+    await flush();
+    expect(store.searchFailed()).toBe(true);
+    expect(store.searchResults()).toBeNull();
+    expect(store.lastError()).toBeNull();
+    store.retrySearch();
+  }
+  await flush();
+  expect(store.searchFailed()).toBe(false);
+  expect(store.searchResults()).toEqual([]);
+});
+
 test("an older memory search cannot end a newer debounce or reject its connection", async () => {
   const daemon = fakeDaemon();
   const clock = fakeClock();
