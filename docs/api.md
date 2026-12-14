@@ -39,6 +39,7 @@ From the daemon:
 | `task` | `task` | One task changed: started, asked something, was answered, spent tokens, ended |
 | `browser` | `control`, `task` | Who operates the browser changed: `nobody`, `assistant` (with the task) or `user` |
 | `settings` | | The settings changed, or the Telegram bot's state or its waiting list did. Fetch `GET /api/v1/settings` again |
+| `triggers_changed` | | A schedule or its firing state changed. Fetch `GET /api/v1/triggers` again. This event has no view or webhook secret. |
 | `tasks`, `triggers`, `notice` | | Answers to the commands below |
 | `task_following` | `taskId`, `lastEntry` | Answer to `follow_task`: the newest entry of the task's conversation now. See [Task conversations](#task-conversations) |
 | `task_entry` | `taskId`, `entry` | A new or changed entry of a followed task's conversation. Only to clients that follow the task |

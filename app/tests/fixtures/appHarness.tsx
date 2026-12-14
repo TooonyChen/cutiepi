@@ -2,6 +2,7 @@
 // made shown in a line at the bottom so tests can read them.
 
 import { Text, View, mount, signal } from "nsh";
+import { Button } from "nsh/base";
 import { createApi } from "../../data/api";
 import { type PrefsStore, loadPrefs } from "../../data/prefs";
 import { createStore } from "../../data/store";
@@ -11,7 +12,12 @@ import { baseText } from "../../theme/tokens";
 import { createFakeDaemon } from "./fakeDaemon";
 
 export function mountApp(
-  options: { page?: Page; settings?: SettingsKey; setup?: (daemon: ReturnType<typeof createFakeDaemon>) => void } = {},
+  options: {
+    page?: Page;
+    settings?: SettingsKey;
+    setup?: (daemon: ReturnType<typeof createFakeDaemon>) => void;
+    controls?: Record<string, (daemon: ReturnType<typeof createFakeDaemon>) => void>;
+  } = {},
 ) {
   const daemon = createFakeDaemon();
   options.setup?.(daemon);
@@ -26,6 +32,15 @@ export function mountApp(
   void loadPrefs().then((loaded) => prefs.set(loaded));
   mount(() => (
     <View testID="app-root" class={`flex-1 bg-canvas ${baseText}`}>
+      {options.controls ? (
+        <View class="flex-row gap-1">
+          {Object.entries(options.controls).map(([name, run]) => (
+            <Button testID={`ctl-${name}`} onPress={() => run(daemon)} class="h-4 px-1">
+              <Text class="text-[8px]">{name}</Text>
+            </Button>
+          ))}
+        </View>
+      ) : null}
       <If when={prefs()}>
         {(loaded) => (
           <Main

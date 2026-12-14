@@ -325,6 +325,9 @@ export function createStore(options: StoreOptions) {
           merge([{ id: event.id, at: event.at, role: "error", text: event.message }]);
         });
         return;
+      case "triggers_changed":
+        void refreshTriggers(true);
+        return;
       case "task":
         upsertTask(event.task);
         return;
@@ -569,9 +572,10 @@ export function createStore(options: StoreOptions) {
     async deleteTrigger(name: string) {
       try {
         await api.deleteTrigger(name);
-        triggerRequest++; // Ignore an in-flight list from before the deletion.
         triggers.set(triggers().filter((t) => t.name !== name));
-        armTriggerTimer();
+        // A delete may overlap another client's edit and its notification. Start a fresh
+        // list rather than dropping every in-flight answer and keeping an old cache.
+        await refreshTriggers(true);
       } catch (error) {
         fail(error);
       }

@@ -110,6 +110,7 @@ export type ServerEvent =
   | { type: "task"; task: TaskView }
   | { type: "browser"; control: BrowserControl; task?: string }
   | { type: "settings" }
+  | { type: "triggers_changed" }
   | { type: "tasks" | "triggers" | "notice"; [key: string]: unknown };
 
 export type ClientEvent =

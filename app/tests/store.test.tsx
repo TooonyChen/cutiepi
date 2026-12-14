@@ -679,6 +679,73 @@ test("Activity refetches the daemon's next trigger times after the earliest expi
   store.stop();
 });
 
+test("live schedule invalidation replaces stale lists and keeps the authoritative next-run timer", async () => {
+  const daemon = fakeDaemon();
+  const clock = fakeClock();
+  const sockets = fakeSockets();
+  const schedule: TriggerView = {
+    name: "morning", kind: "cron", schedule: "0 9 * * *", brief: "Read sample notes.", fired: 0, dropped: 0,
+    nextRunAt: "2026-12-12T10:01:00.000Z",
+  };
+  const later = "2026-12-12T11:00:00.000Z";
+  const replacement = { ...schedule, name: "new-from-another-device", nextRunAt: later };
+  const lists: Array<(triggers: TriggerView[]) => void> = [];
+  let finishDelete: (() => void) | undefined;
+  const fetch: HttpFetch = (url, request) => {
+    const path = new URL(url).pathname;
+    if (request.method === "GET" && path === "/api/v1/triggers")
+      return new Promise((resolve) => lists.push((triggers) => resolve({ status: 200, text: async () => JSON.stringify({ triggers }) })));
+    if (request.method === "DELETE" && path === "/api/v1/triggers/morning")
+      return new Promise((resolve) => { finishDelete = () => resolve({ status: 200, text: async () => '{"removed":true}' }); });
+    return daemon.fetchImpl(url, request);
+  };
+  const store = createStore({
+    api: createApi({ address: "127.0.0.1:4717", token: "secret" }, fetch),
+    openSocket: sockets.open,
+    scheduler: clock.scheduler,
+  });
+  const changed = () => sockets.emit({ type: "triggers_changed" });
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  const unwatch = store.watchTriggerTimes();
+  expect(lists).toHaveLength(1);
+  changed();
+  expect(lists).toHaveLength(2);
+  lists[1]!([schedule]);
+  await flush();
+  lists[0]!([]);
+  await flush();
+  expect(store.triggers()).toEqual([schedule]);
+  expect(clock.timers.map((timer) => timer.at)).toEqual([Date.parse(schedule.nextRunAt!) + 1]);
+
+  clock.advance(60_001);
+  expect(lists).toHaveLength(3);
+  lists[2]!([{ ...schedule, nextRunAt: later }]);
+  await flush();
+
+  const deleted = store.deleteTrigger("morning");
+  changed();
+  expect(lists).toHaveLength(4);
+  finishDelete!();
+  await flush();
+  expect(lists).toHaveLength(5);
+  lists[4]!([replacement]);
+  await deleted;
+  lists[3]!([{ ...schedule, nextRunAt: later }]);
+  await flush();
+  expect(store.triggers()).toEqual([replacement]);
+  expect(clock.timers.map((timer) => timer.at)).toEqual([Date.parse(later) + 1]);
+
+  changed();
+  lists[5]!([]);
+  await flush();
+  expect(store.triggers()).toEqual([]);
+  expect(clock.timers).toHaveLength(0);
+  expect(sockets.last().sent).toEqual([]);
+  unwatch();
+  store.stop();
+});
+
 test("elapsed trigger times backed by a slow daemon are retried without a busy loop", async () => {
   const { daemon, clock, sockets, store } = setup();
   daemon.triggers.push({
