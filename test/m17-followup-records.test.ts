@@ -292,6 +292,26 @@ test("a new way of checking ends the backing off; the list and the text channels
 	store.change("f1", { check: "https://example.com/fares/v2/sha-kix" }, minutes(5));
 	expect(store.get("f1")?.backoffMinutes).toBeUndefined();
 	expect(store.get("f1")?.unknownStreak).toBe(0);
+	// The next check is no longer the backed-off one: one interval of its own after the last check.
+	expect(store.get("f1")?.nextDueAt).toBe(new Date(minutes(4).getTime() + 120 * 60_000).toISOString());
+});
+
+test("a new way of checking leaves the next check alone when the item was not backing off, and a time given with it wins", () => {
+	const store = new FollowupStore(file);
+	store.add(input({ firstCheckAt: minutes(600) }), T0);
+	store.change("f1", { check: "https://example.com/fares/v2/sha-kix" }, minutes(5));
+	expect(store.get("f1")?.nextDueAt).toBe(minutes(600).toISOString());
+
+	store.add(input(), T0);
+	for (let n = 1; n <= 4; n++) store.record("f2", { verdict: "unknown", observation: "down", reason: "due" }, minutes(n), 3);
+	store.change("f2", { check: "https://example.com/fares/v2/sha-kix", firstCheckAt: minutes(30) }, minutes(5));
+	expect(store.get("f2")).toMatchObject({ nextDueAt: minutes(30).toISOString() });
+	expect(store.get("f2")?.backoffMinutes).toBeUndefined();
+	// Long overdue after the back-off: it is due now, never in the past of the edit.
+	store.add(input({ everyMinutes: 60 }), T0);
+	for (let n = 1; n <= 4; n++) store.record("f3", { verdict: "unknown", observation: "down", reason: "due" }, minutes(n), 3);
+	store.change("f3", { check: "https://example.com/fares/v3" }, minutes(100));
+	expect(store.get("f3")?.nextDueAt).toBe(minutes(100).toISOString());
 });
 
 test("an item that backs off is not looked at again for an idle conversation, only at its own time", () => {

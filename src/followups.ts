@@ -313,8 +313,9 @@ export class FollowupStore {
 		if (patch.endWhen !== undefined) item.endWhen = field("end condition", patch.endWhen, FIELD_MAX);
 		// A new way of checking, or a new interval, ends any backing off.
 		if (patch.check !== undefined || patch.everyMinutes !== undefined) delete item.backoffMinutes;
-		if (patch.everyMinutes !== undefined) {
-			item.everyMinutes = every(patch.everyMinutes);
+		if (patch.everyMinutes !== undefined) item.everyMinutes = every(patch.everyMinutes);
+		// A new interval counts from the last check. So does the item's own interval when the backing off that put the next check off has just ended.
+		if (patch.everyMinutes !== undefined || (patch.check !== undefined && before.backoffMinutes !== undefined)) {
 			const base = item.lastCheckedAt ? new Date(item.lastCheckedAt) : now;
 			item.nextDueAt = new Date(Math.max(now.getTime(), base.getTime() + item.everyMinutes * 60_000)).toISOString();
 		}
