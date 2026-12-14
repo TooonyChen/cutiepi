@@ -178,7 +178,7 @@ export function ChatPage(props: { store: Store; onOpenSettings?: (section: Setti
   const tick = setInterval(() => now.set(Date.now()), 30_000);
   cleanup(() => clearInterval(tick));
   const focusKey = signal(0);
-  const draft = signal("");
+  const draft = store.composerDraft;
   const restoreDraft = (key: string) => {
     // Never replace a new draft the person started while the old request was pending.
     if (draft().length !== 0) return;

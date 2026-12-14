@@ -410,3 +410,39 @@ test("elapsed trigger times backed by a slow daemon are retried without a busy l
   unwatch();
   store.stop();
 });
+
+test("a successful HTTP status without a valid receipt timestamp leaves the draft unconfirmed", async () => {
+  for (const timestamp of [undefined, "not a date", 1780000000]) {
+    const text = "A retained draft with no usable server receipt";
+    const { daemon, sockets, store } = setup("secret", async () => ({
+      status: 202,
+      text: async () => JSON.stringify({ message: { ...msg(1, "user", text), at: timestamp } }),
+    }));
+    store.start();
+    sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+    await flush();
+    sockets.last().handlers.onClose();
+    store.send(text);
+    await flush();
+    expect(store.pending().map((p) => [p.text, p.delivery])).toEqual([[text, "unconfirmed"]]);
+    expect(store.messages()).toEqual([]);
+    expect(daemon.posted).toEqual([text]);
+  }
+});
+
+test("a message rejected by the daemon size limit stays available and is explicitly not sent", async () => {
+  const text = "A retained draft rejected before the daemon recorded it";
+  const { daemon, sockets, store } = setup("secret", async () => ({
+    status: 413,
+    text: async () => JSON.stringify({ error: "the request is too large" }),
+  }));
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  sockets.last().handlers.onClose();
+  store.send(text);
+  await flush();
+  expect(store.pending().map((p) => [p.text, p.delivery])).toEqual([[text, "not_sent"]]);
+  expect(store.messages()).toEqual([]);
+  expect(daemon.posted).toEqual([text]);
+});

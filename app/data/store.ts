@@ -93,6 +93,8 @@ export function createStore(options: StoreOptions) {
   const lastError = signal<string | null>(null);
   const messages = signal<Message[]>([]);
   const pending = signal<PendingMessage[]>([]);
+  // The composer survives page navigation, but only within this connection store.
+  const composerDraft = signal("");
   const hasOlder = signal(false);
   const loadingOlder = signal(false);
   const loaded = signal(false);
@@ -352,7 +354,8 @@ export function createStore(options: StoreOptions) {
       void api.postMessage(text)
         .then((answer) => {
           const message = answer?.message;
-          if (!message || message.role !== "user" || !Number.isSafeInteger(message.id) || message.id < 1 || message.text !== text) {
+          if (!message || message.role !== "user" || !Number.isSafeInteger(message.id) || message.id < 1 || message.text !== text ||
+              typeof message.at !== "string" || !Number.isFinite(Date.parse(message.at))) {
             throw new Error("No valid message receipt was received.");
           }
           batch(() => {
@@ -362,7 +365,7 @@ export function createStore(options: StoreOptions) {
         })
         .catch((error: unknown) => {
           // The daemon explicitly rejects invalid or unauthorized requests before recording them.
-          const refused = error instanceof ApiError && [400, 401, 403].includes(error.status);
+          const refused = error instanceof ApiError && [400, 401, 403, 413].includes(error.status);
           // A network failure can also lose only the response. Keep the draft, never retry it automatically.
           pending.set(pending().map((p) => (p.key === key ? { ...p, delivery: refused ? "not_sent" : "unconfirmed" } : p)));
           fail(error);
@@ -428,6 +431,7 @@ export function createStore(options: StoreOptions) {
     lastError,
     messages,
     pending,
+    composerDraft,
     hasOlder,
     loadingOlder,
     loaded,

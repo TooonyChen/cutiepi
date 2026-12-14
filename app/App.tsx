@@ -29,53 +29,56 @@ function makeStore(connection: Connection): Store {
 }
 
 function App() {
-  const connection = signal<Connection | null | undefined>(undefined);
-  const store = signal<Store | null>(null);
+  const active = signal<{ connection: Connection; store: Store } | null | undefined>(undefined);
+  // A new connection replaces the whole subtree, including the store-scoped composer.
+  const sessions = () => {
+    const current = active();
+    return current ? [current] : [];
+  };
   const prefs = signal<PrefsStore | null>(null);
   // The language and the appearance apply before anything is shown.
   void Promise.all([loadPrefs(), loadConnection()]).then(([loaded, saved]) => {
     prefs.set(loaded);
-    connection.set(saved);
-    if (saved) store.set(makeStore(saved));
+    active.set(saved ? { connection: saved, store: makeStore(saved) } : null);
   });
 
   const use = async (next: Connection): Promise<ConnectResult> => {
     const result = await check(next);
     if (!result.ok) return result;
     await saveConnection(next);
-    store()?.stop();
-    connection.set(next);
-    store.set(makeStore(next));
+    active()?.store.stop();
+    active.set({ connection: next, store: makeStore(next) });
     return result;
   };
 
   const forget = async () => {
-    store()?.stop();
-    store.set(null);
+    active()?.store.stop();
+    active.set(null);
     await forgetConnection();
-    connection.set(null);
   };
 
   return (
     <View class={`flex-1 bg-canvas ${baseText}`}>
-      <If when={connection() !== undefined && prefs()}>
+      <If when={active() !== undefined && prefs()}>
         <If
-          when={store()}
+          when={active()}
           else={
             <View class="flex-1 items-center justify-center bg-canvas px-4">
               <ConnectForm initialAddress={defaultAddress()} onConnect={use} />
             </View>
           }
         >
-          {(current) => (
-            <Main
-              store={current()}
-              prefs={prefs() as PrefsStore}
-              connection={connection() ?? { address: "", token: "" }}
-              onSaveConnection={use}
-              onForget={() => void forget()}
-            />
-          )}
+          <Each of={sessions()}>
+            {(current) => (
+              <Main
+                store={current().store}
+                prefs={prefs() as PrefsStore}
+                connection={current().connection}
+                onSaveConnection={use}
+                onForget={() => void forget()}
+              />
+            )}
+          </Each>
         </If>
       </If>
     </View>
