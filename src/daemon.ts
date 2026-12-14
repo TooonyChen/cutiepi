@@ -942,6 +942,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const triggers: TriggerRunner = new TriggerRunner({
 		store: new TriggerStore(paths.triggersFile),
 		log,
+		onChange: () => userChannel.send({ type: "triggers_changed" }),
 		isRunning: (name) => ledger.list().some((task) => task.origin === name && task.status === "running"),
 		// Each firing gets a fresh background session. Its result goes to the front
 		// session, which decides whether the user hears about it.

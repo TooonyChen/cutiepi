@@ -96,6 +96,21 @@ test("conversation: the browser block takes over and hands back", async () => {
   expect(calls(app)).toContain("POST /browser/handback");
 });
 
+test("activity: a schedule added or removed elsewhere updates the open list without reconnecting", async () => {
+  const app = await open("./fixtures/AppActivitySchedulesElsewhere.fixture.tsx", wide);
+  await app.waitFor("text:没有在留意的事。");
+  await app.press("id:ctl-remote-add-schedule");
+  await app.waitFor("id:task-morning-review");
+  await app.press("id:task-morning-review");
+  await app.waitFor("text:时区：Pacific/Auckland");
+  expect(app.texts().some((text) => text.startsWith("下次："))).toBe(true);
+  await app.press("id:ctl-remote-remove-schedule");
+  await app.waitFor("text:没有在留意的事。");
+  expect(app.shows("id:task-morning-review")).toBe(false);
+  expect(calls(app)).not.toContain("POST /triggers");
+  expect(calls(app)).not.toContain("DELETE /triggers");
+});
+
 test("activity: running, watching and finished; stop, run now and delete", async () => {
   const app = await open("./fixtures/AppActivity.fixture.tsx", wide);
   await app.waitFor("text:每天 08:00");

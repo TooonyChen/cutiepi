@@ -160,6 +160,8 @@ export interface TriggerRunnerDeps {
 	start(trigger: Trigger, payload: string | undefined): Promise<void>;
 	/** Whether work started by this trigger is still going on. */
 	isRunning(name: string): boolean;
+	/** Invalidate schedule views only after a change has been committed. */
+	onChange?: () => void;
 	now?: () => Date;
 	log?: (line: string) => void;
 }
@@ -170,6 +172,7 @@ export class TriggerRunner {
 	private readonly versions = new Map<string, symbol>();
 	private readonly now: () => Date;
 	private stopped = false;
+	private changeQueued = false;
 
 	constructor(private readonly deps: TriggerRunnerDeps) {
 		this.now = deps.now ?? (() => new Date());
@@ -238,6 +241,7 @@ export class TriggerRunner {
 		};
 		this.deps.store.put(trigger);
 		this.schedule(trigger, false);
+		this.changed();
 		return trigger;
 	}
 
@@ -247,6 +251,7 @@ export class TriggerRunner {
 		this.jobs.get(name)?.stop();
 		this.jobs.delete(name);
 		this.versions.delete(name);
+		if (removed) this.changed();
 		return removed;
 	}
 
@@ -258,10 +263,12 @@ export class TriggerRunner {
 		const decision = firingDecision(trigger, this.now(), this.deps.isRunning(name));
 		if (decision !== "fire") {
 			this.deps.store.put({ ...trigger, dropped: trigger.dropped + 1 });
+			this.changed();
 			return `dropped: ${decision}`;
 		}
 		// Recorded before the work starts, so firings that arrive while it starts are dropped too.
 		this.deps.store.put({ ...trigger, lastFiredAt: this.now().toISOString(), fired: trigger.fired + 1 });
+		this.changed();
 		try {
 			await this.deps.start(trigger, payload);
 		} catch (error) {
@@ -287,6 +294,21 @@ export class TriggerRunner {
 		this.stopped = true;
 		for (const job of this.jobs.values()) job.stop();
 		this.jobs.clear();
+	}
+
+	private changed(): void {
+		if (!this.deps.onChange || this.changeQueued) return;
+		this.changeQueued = true;
+		// A burst of writes needs one invalidation; a listener cannot change their result.
+		queueMicrotask(() => {
+			this.changeQueued = false;
+			if (this.stopped) return;
+			try {
+				this.deps.onChange?.();
+			} catch (error) {
+				try { this.deps.log?.(`trigger change notification failed: ${String(error)}`); } catch { /* Logging does not undo a commit. */ }
+			}
+		});
 	}
 
 	private schedule(trigger: Trigger, atStartup: boolean): void {

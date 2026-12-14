@@ -396,6 +396,11 @@ export function createFakeDaemon() {
       refreshReady();
       push({ type: "settings" });
     },
+    /** A schedule changed elsewhere (another client or the assistant). */
+    changeTriggers(change: (view: readonly TriggerView[]) => TriggerView[]) {
+      triggers = change(triggers);
+      push({ type: "triggers_changed" });
+    },
     /** A daemon started with no model at all. */
     clearModel() {
       settings.models.main = { baseUrl: null, id: null, apiKeySet: false, contextWindow: 128000, maxTokens: 8192 };

@@ -167,6 +167,8 @@ export type ServerMessage =
 	/** One task changed: it started, asked, was answered, spent tokens or ended. */
 	| { type: "task"; task: TaskView }
 	| { type: "triggers"; triggers: TriggerView[] }
+	/** A saved schedule, next-run state or firing count changed. Clients refetch the list. */
+	| { type: "triggers_changed" }
 	/** Who operates the browser changed. */
 	| { type: "browser"; control: BrowserView["control"]; task?: string }
 	| { type: "notice"; text: string }
