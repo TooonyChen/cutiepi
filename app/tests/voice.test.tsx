@@ -153,7 +153,7 @@ test("voice: on a task's page the text goes into its composer and is not sent to
   await app.waitFor("text:正在运行 10 条命令");
   await dictate(app);
   await app.waitUntil(() => app.value("label:Prompt") === "明天下午三点开会");
-  expect(calls(app)).not.toContain("POST /tasks/t4/messages");
+  expect(calls(app)).not.toContain("POST /tasks/t4/continue");
 });
 
 test("voice: English, and on a phone", async () => {

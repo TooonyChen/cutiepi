@@ -444,6 +444,8 @@ export function createFakeDaemon() {
     refuseVoice?: string;
     /** What the transcription says ("" for nothing heard). */
     transcript?: string;
+    /** Test gate: let the composer change while the provider is still transcribing. */
+    transcriptionGate?: Promise<void>;
     /** A daemon from before endpoint search: no `webSearch` on the models and no search test. */
     noWebSearch?: boolean;
     /** A daemon from before the checker model: no `models.checker`, and `which: "checker"` refused. */
@@ -705,7 +707,7 @@ export function createFakeDaemon() {
     reopen_failed: "The task's session could not be started again.",
   };
   /** POST /tasks/:id/messages: answers a waiting task, steers a running one, reopens a finished one. */
-  const talk = (taskId: string, body: unknown): [number, unknown] => {
+  const talk = (taskId: string, body: unknown, expectedQuestionId?: string | null): [number, unknown] => {
     const text = typeof (body as { text?: unknown })?.text === "string" ? ((body as { text: string }).text as string) : "";
     if (!text.trim()) return [400, { error: 'send {"text": "..."}' }];
     const t = tasks.find((x) => x.id === taskId);
@@ -717,9 +719,12 @@ export function createFakeDaemon() {
     if (t.status !== "running" && parent && parent.status !== "running") {
       return [409, { delivered: false, code: "parent_not_running", reason: "The task's parent task has finished, so it cannot be reopened on its own. Write to the parent task instead." }];
     }
+    const q = t.status === "running" && t.waiting ? t.questions.find((x) => x.answer === undefined) : undefined;
+    if (expectedQuestionId !== undefined && (q?.id ?? null) !== expectedQuestionId) {
+      return [409, { delivered: false, code: "question_changed", reason: "That question is no longer waiting for your answer." }];
+    }
     const at = new Date().toISOString();
     if (t.status === "running" && t.waiting) {
-      const q = t.questions.find((x) => x.answer === undefined);
       if (q) {
         q.answer = text;
         q.answeredAt = at;
@@ -1022,6 +1027,18 @@ export function createFakeDaemon() {
       return json(200, { messages: list, hasMore: false });
     }
     if (path === "/tasks") return json(200, { tasks: tasks.map(view) });
+    const answerTo = path.match(/^\/tasks\/(\w+)\/questions\/(\w+)\/answer$/);
+    if (answerTo && request.method === "POST") {
+      calls[calls.length - 1] = "POST " + path + " " + (bodyText ?? "");
+      if (state.noTaskPages || state.refuseTask === "old-answer-api") return json(404, { error: "not found" });
+      return json(...talk(answerTo[1]!, bodyText ? JSON.parse(bodyText) : undefined, answerTo[2]!));
+    }
+    const continueTo = path.match(/^\/tasks\/(\w+)\/continue$/);
+    if (continueTo && request.method === "POST") {
+      calls[calls.length - 1] = "POST " + path + " " + (bodyText ?? "");
+      if (state.noTaskPages || state.refuseTask === "old-answer-api") return json(404, { error: "not found" });
+      return json(...talk(continueTo[1]!, bodyText ? JSON.parse(bodyText) : undefined, null));
+    }
     const talkTo = path.match(/^\/tasks\/(\w+)\/messages$/);
     if (talkTo) {
       const taskId = talkTo[1] as string;
@@ -1280,6 +1297,7 @@ export function createFakeDaemon() {
       if (!settings.voice?.ready) return refuse("not_configured", "Speech to text is not set up.");
       if (state.refuseVoice) return refuse(state.refuseVoice, `The daemon refused it (${state.refuseVoice}).`);
       if (size === 0) return refuse("empty", "The request held no audio.");
+      if (state.transcriptionGate) await state.transcriptionGate;
       return json(200, { text: state.transcript ?? "明天下午三点开会", language: "zh" });
     }
     if (path === "/settings/models/search-test") {

@@ -118,7 +118,7 @@ test("subtask page: once its parent has finished, the daemon refuses a message a
   await app.waitFor("text:按你的话被父任务停下了");
   await app.type("label:Prompt", "还有一件事");
   await app.keyboard.press("Enter");
-  await app.waitUntil(() => calls(app).includes('POST /tasks/t7/messages {"text":"还有一件事"}'));
+  await app.waitUntil(() => calls(app).includes('POST /tasks/t7/continue {"text":"还有一件事"}'));
   await app.waitFor("id:task-parent-ended");
   expect(app.texts()).toContain("父任务已经结束");
   expect(has(app, "请写给父任务")).toBe(true);

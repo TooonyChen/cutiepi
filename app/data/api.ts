@@ -151,7 +151,9 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
     taskMessages: (id: string, p: { limit?: number; before?: number; after?: number }) =>
       call<TaskConversationPage>("GET", `/tasks/${encodeURIComponent(id)}/messages${q(p)}`),
     /** The person's words to the task. A refusal is an ApiError with the daemon's `code` and its `reason` as the message. */
-    postTaskMessage: (id: string, text: string) => call<TaskMessageDelivered>("POST", `/tasks/${encodeURIComponent(id)}/messages`, { text }),
+    postTaskContinuation: (id: string, text: string) => call<TaskMessageDelivered>("POST", `/tasks/${encodeURIComponent(id)}/continue`, { text }),
+    postTaskAnswer: (id: string, questionId: string, text: string) =>
+      call<TaskMessageDelivered>("POST", `/tasks/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}/answer`, { text }),
     cancelTask: (id: string) => call<{ cancelled: boolean }>("POST", `/tasks/${encodeURIComponent(id)}/cancel`),
     triggers: () => call<{ triggers: TriggerView[] }>("GET", "/triggers"),
     fireTrigger: (name: string) => call<{ outcome: string }>("POST", `/triggers/${encodeURIComponent(name)}/fire`),

@@ -314,6 +314,8 @@ The answer is 202 with `{"delivered": true, "outcome": "steered"}` (and `questio
 
 New codes may be added; a client treats an unknown one like a generic refusal. An empty `text` is 400.
 
+To answer the exact question shown on a task page, use authenticated `POST /api/v1/tasks/:id/questions/:questionId/answer` with `{"text":"…"}`. In the task’s existing serialized turn, it delivers the person’s words only if the indicated question is still waiting. A replaced, timed-out or already-answered question gives 409 `question_changed`, without steering or reopening the task. A task-page draft that is not an answer uses `POST /api/v1/tasks/:id/continue`; it also returns `question_changed` if a question became pending. Both routes run with the same token and task permissions as ordinary messages. Clients keep refused drafts and do not retry either route through the unscoped messages route. The legacy client channel and messages route keep their earlier semantics.
+
 What stays the same:
 
 - The runtime's limits apply to a task that is talked to. Talking does not reset its time limit. A reopened task gets a new time limit from the moment it is reopened, and the whole token budget again for that opening; its `tokens` keep adding up over all openings. The cap on live sessions counts it like any other.

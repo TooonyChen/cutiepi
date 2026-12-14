@@ -773,11 +773,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	 * with the front session: the front session only keeps a record of them, which starts
 	 * no turn, so that it knows later what the person and the task said to each other.
 	 */
-	async function talkToTask(taskId: string, text: string): Promise<TalkResult> {
+	async function talkToTask(taskId: string, text: string, expectedQuestionId?: string | null): Promise<TalkResult> {
 		const task = ledger.get(taskId);
 		if (!task) return { refused: "unknown_task" };
 		// A task that is not running would need a new session, and there is no model for one.
-		if (task.status !== "running" && !models.ready) return { refused: "no_model" };
+		if (expectedQuestionId == null && task.status !== "running" && !models.ready) return { refused: "no_model" };
 		// A message may reopen the task, which then reports to the front session. The front
 		// session is not replaced while a message is being handled, and a message waits
 		// while it is being replaced, so the result never goes to a session that is gone.
@@ -786,7 +786,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		try {
 			for (let waited = 0; rotating && waited < 600; waited++) await Bun.sleep(100);
 			if (rotating) return { refused: "task_busy" };
-			result = await supervisor.talk(taskId, text);
+			result = await supervisor.talk(taskId, text, expectedQuestionId);
 		} finally {
 			talksInFlight--;
 		}

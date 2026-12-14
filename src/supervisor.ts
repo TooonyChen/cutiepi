@@ -517,8 +517,8 @@ export class Supervisor implements PeerOps {
 	 * answered with them; a task at work gets them as a user message that steers it; a task
 	 * that has finished is reopened with them. The runtime's limits apply as always.
 	 */
-	talk(taskId: string, text: string): Promise<TalkResult> {
-		return this.inTurn(taskId, () => this.talkInTurn(taskId, { by: "person", text }));
+	talk(taskId: string, text: string, expectedQuestionId?: string | null): Promise<TalkResult> {
+		return this.inTurn(taskId, () => this.talkInTurn(taskId, { by: "person", text }, expectedQuestionId));
 	}
 
 	/**
@@ -569,7 +569,7 @@ export class Supervisor implements PeerOps {
 	private readonly talking = new Map<string, Promise<void>>();
 
 	/** Handles one message to a task, in its turn. Throws when the requester may not write to it. */
-	private async talkInTurn(taskId: string, writer: Writer): Promise<TalkResult> {
+	private async talkInTurn(taskId: string, writer: Writer, expectedQuestionId?: string | null): Promise<TalkResult> {
 		const { ledger } = this.deps;
 		if (this.stopped) return { refused: "shutting_down" };
 		if (!ledger.get(taskId)) return { refused: "unknown_task" };
@@ -578,8 +578,13 @@ export class Supervisor implements PeerOps {
 			throw new Error(`Task ${taskId} was not delegated by you, so you cannot write to it.`);
 		}
 
+		const question = task.status === "running" ? [...this.pending.entries()].find(([, waiting]) => waiting.taskId === taskId) : undefined;
+		// A task-view answer belongs to the exact question the person saw, not to the
+		// next one another device, the requester or a timeout let the task ask.
+		// null is a task-view draft written without a question; undefined keeps the
+		// ordinary message semantics for legacy clients and non-task-page channels.
+		if (expectedQuestionId !== undefined && (question?.[0] ?? null) !== expectedQuestionId) return { refused: "question_changed" };
 		if (task.status === "running") {
-			const question = [...this.pending.entries()].find(([, waiting]) => waiting.taskId === taskId);
 			if (question) {
 				const [questionId, waiting] = question;
 				if (writer.by === "requester") throw new Error(messageWhileWaiting(taskId, questionId));
