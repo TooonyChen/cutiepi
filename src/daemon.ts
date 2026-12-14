@@ -874,7 +874,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			onClientMessage,
 			// Someone is listening now: hand over what was waiting.
 			onConnect: () => void outbox.flush(),
-			onHttp: (request) => api.fetch(request),
+			onHttp: (request, setIdleTimeout) => api.fetch(request, { setIdleTimeout }),
 		},
 	);
 	channel = userChannel;

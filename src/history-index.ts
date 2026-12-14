@@ -67,6 +67,8 @@ const VIEW_CHARS_PER_MESSAGE = 4000;
 /** The first index run downloads the embedding model, which can take a while. */
 const INDEX_TIMEOUT_MS = 300_000;
 const QUERY_TIMEOUT_MS = 30_000;
+/** A cold explicit search can run one index and one query. Allow a small margin for I/O. */
+export const HISTORY_SEARCH_IDLE_SECONDS = Math.ceil((INDEX_TIMEOUT_MS + QUERY_TIMEOUT_MS) / 1000) + 15;
 
 const DEFAULT_BIN = join(import.meta.dir, "..", "node_modules", ".bin", process.platform === "win32" ? "zg.exe" : "zg");
 
