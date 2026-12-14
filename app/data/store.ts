@@ -688,7 +688,8 @@ export function createStore(options: StoreOptions) {
      * it (which unfollows) when its page goes.
      */
     openTask(id: string): TaskConversation {
-      following.get(id)?.close();
+      // The page it belongs to may close it later: that must not unfollow the task for this one.
+      following.get(id)?.detach();
       const conversation = createTaskConversation(
         {
           api,

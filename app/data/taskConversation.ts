@@ -320,10 +320,18 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
         return { ok: false, reason: err instanceof Error ? err.message : String(err) };
       }
     },
-    /** Stops following. */
+    /** Stops following. Closing again, or after `detach`, sends nothing. */
     close() {
+      if (closed) return;
       closed = true;
       deps.send({ type: "unfollow_task", taskId: id });
+    },
+    /**
+     * Ends this conversation without unfollowing: another one for the same task takes its
+     * place on the socket, and the daemon follows a task once per client.
+     */
+    detach() {
+      closed = true;
     },
 
     // The store's socket events for this task.
