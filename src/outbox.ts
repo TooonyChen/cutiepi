@@ -194,16 +194,34 @@ export class Outbox {
 	}
 
 	/** Hands over what is due, oldest first. Safe to call at any time and from anywhere. */
-	async flush(): Promise<void> {
-		if (this.flushing) {
+	flush(): Promise<void> {
+		const active = this.flushing;
+		if (active) {
 			// A blocked transport must not delay saying a newly due message.
-			this.announceDue(this.now());
-			return this.flushing;
+			try {
+				this.announceDue(this.now());
+			} catch (error) {
+				return this.observeFlush(Promise.reject(error));
+			}
+			return active;
 		}
-		this.flushing = this.run().finally(() => {
+		const pending = this.run().finally(() => {
 			this.flushing = undefined;
 		});
-		return this.flushing;
+		this.flushing = pending;
+		return this.observeFlush(pending);
+	}
+
+	/** Timer and submit callers can discard this promise; explicit callers still see the rejection. */
+	private observeFlush(pending: Promise<void>): Promise<void> {
+		void pending.catch((error: unknown) => {
+			try {
+				this.deps.log?.(`outbox: flush failed: ${error instanceof Error ? error.message : String(error)}`);
+			} catch {
+				// A failed diagnostic must not reject another discarded promise.
+			}
+		});
+		return pending;
 	}
 
 	private announceDue(now: Date): void {

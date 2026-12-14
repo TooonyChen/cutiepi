@@ -163,7 +163,8 @@ test("due announcements respect quiet hours without waiting behind an in-flight 
 		expect(announced).toEqual(["Earlier request", "Direct reply"]);
 		expect(attempted).toEqual(["Earlier request"]);
 		now = at("08:00");
-		void outbox.flush();
+		const active = outbox.flush();
+		expect(outbox.flush()).toBe(active);
 		expect(announced).toEqual(["Earlier request", "Direct reply", "Morning follow-up"]);
 		expect(attempted).toEqual(["Earlier request"]);
 	} finally {
@@ -175,23 +176,78 @@ test("due announcements respect quiet hours without waiting behind an in-flight 
 	expect(outbox.pending()).toEqual([]);
 });
 
+test("a background announcement failure leaves the active transport and retryable notification intact", async () => {
+	const failure = new Error("timeline write failed during delivery");
+	const logs: string[] = [];
+	const announced: string[] = [];
+	const attempted: string[] = [];
+	const now = at("10:00");
+	let allowRecord = false;
+	let finish = (_result: boolean) => {};
+	const waiting = new Promise<boolean>((resolve) => { finish = resolve; });
+	const outbox = new Outbox({
+		file: join(dir, "outbox.json"),
+		now: () => now,
+		onDue: ({ text }) => {
+			if (text === "Newer finding" && !allowRecord) throw failure;
+			announced.push(text);
+		},
+		deliver: async ({ text }) => {
+			attempted.push(text);
+			return text === "Earlier delivery" ? waiting : true;
+		},
+		log: (line) => logs.push(line),
+	});
+	outbox.submit({ text: "Earlier delivery", urgent: true });
+	const active = outbox.flush();
+	try {
+		expect(outbox.submit({ text: "Newer finding", urgent: false, key: "newer" })).toBe("queued");
+		// submit discards flush's Promise. Bun reports an unhandled rejection on the original implementation.
+		await Bun.sleep(0);
+		const logged = "outbox: flush failed: timeline write failed during delivery";
+		expect(logs).toEqual([logged]);
+		expect(outbox.pending().find(({ text }) => text === "Newer finding")).toMatchObject({ attempts: 0 });
+		expect(outbox.pending().find(({ text }) => text === "Newer finding")?.announced).toBeUndefined();
+		expect(attempted).toEqual(["Earlier delivery"]);
+		expect(announced).toEqual(["Earlier delivery"]);
+
+		await expect(outbox.flush()).rejects.toBe(failure);
+		expect(logs).toEqual([logged, logged]);
+		allowRecord = true;
+		expect(outbox.flush()).toBe(active);
+		expect(outbox.flush()).toBe(active);
+		expect(logs).toEqual([logged, logged]);
+		expect(announced).toEqual(["Earlier delivery", "Newer finding"]);
+		expect(attempted).toEqual(["Earlier delivery"]);
+	} finally {
+		allowRecord = true;
+		finish(true);
+		await active;
+	}
+	expect(attempted).toEqual(["Earlier delivery", "Newer finding"]);
+	expect(outbox.pending()).toEqual([]);
+});
+
 test("failed due recording leaves the message unannounced and never reaches the transport", async () => {
 	const now = at("05:59");
 	let date = now;
 	let failRecord = true;
 	const delivered: string[] = [];
+	const logs: string[] = [];
 	const outbox = new Outbox({
 		file: join(dir, "outbox.json"),
 		now: () => date,
 		quietHours: parseQuietHours("00:00-06:00"),
 		onDue: () => { if (failRecord) throw new Error("timeline write failed"); },
 		deliver: async ({ text }) => { delivered.push(text); return true; },
+		log: (line) => logs.push(line),
 	});
 	// Submit while still quiet, so the first failing recording is driven by an awaited flush.
 	expect(outbox.submit({ text: "Record me before sending", urgent: false })).toBe("held");
 	await outbox.flush();
 	date = at("06:00");
 	await expect(outbox.flush()).rejects.toThrow("timeline write failed");
+	expect(logs).toEqual(["outbox: flush failed: timeline write failed"]);
 	expect(outbox.pending()[0]?.announced).toBeUndefined();
 	expect(delivered).toEqual([]);
 	failRecord = false;
