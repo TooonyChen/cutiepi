@@ -45,7 +45,7 @@ export interface FollowupServiceDeps {
 	lastPersonAt: () => Date | undefined;
 	ready: () => boolean;
 	/** The connector tools a check gets, read when it starts: only those their server annotates as read-only. */
-	connectors?: () => { tools: string[]; extensions: ExtensionFactory[]; note: string } | undefined;
+	connectors?: () => { tools: string[]; extensions: ExtensionFactory[]; note: string; close?: () => Promise<void> } | undefined;
 	/** Replaces the daemon's secrets in what a check's record keeps, as in a task's conversation. */
 	redact: (text: string) => string;
 	log: (line: string) => void;

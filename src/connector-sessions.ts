@@ -226,9 +226,10 @@ export class ConnectorSessions {
 	 * What a follow-up check gets, fixed for that check: the read-only tools of the connectors
 	 * assigned to the checker, by the annotations of their last check, as tool names for its list
 	 * and guard; the servers with every other tool hidden; a guard on the live annotations; the
-	 * wrapper; and the note for its prompt. Undefined when it gets none.
+	 * wrapper; the note for its prompt; and `close`, which disconnects them before the check's
+	 * session is disposed. Undefined when it gets none.
 	 */
-	checker(): { tools: string[]; extensions: ExtensionFactory[]; note: string } | undefined {
+	checker(): { tools: string[]; extensions: ExtensionFactory[]; note: string; close: () => Promise<void> } | undefined {
 		const servers: McpServerEntry[] = [];
 		const tools: string[] = [];
 		for (const connector of this.deps.connectors()) {
@@ -247,6 +248,25 @@ export class ConnectorSessions {
 				return { block: true, reason: `${event.toolName} is not available: the follow-up checker may only call connector tools that their service marks as read-only.` };
 			});
 		};
-		return { tools, extensions: [guard, this.wrapper(), this.mcpExtension(servers)], note: CHECKER_CONNECTORS_NOTE };
+		// Registered, not configured, so that they can be unregistered: Pi's `dispose()` does not tell the
+		// MCP extension, and a check would leave its connections open and a local program running.
+		let api: ExtensionAPI | undefined;
+		const register: ExtensionFactory = (pi) => {
+			api = pi;
+			for (const server of servers) pi.registerMcpServer(server.name, server.config);
+		};
+		const close = async (): Promise<void> => {
+			if (!api) return;
+			for (const server of servers) {
+				try {
+					api.unregisterMcpServer(server.name);
+				} catch {
+					// The session is gone.
+				}
+			}
+			api = undefined;
+			await Bun.sleep(CLOSE_WAIT_MS);
+		};
+		return { tools, extensions: [register, guard, this.wrapper(), this.mcpExtension([])], note: CHECKER_CONNECTORS_NOTE, close };
 	}
 }
