@@ -602,6 +602,36 @@ test("a terminal client joining with no Telegram still receives an offline queue
 	}
 });
 
+test("a second finding about one follow-up is news, not a duplicate; a message the outbox drops is not recorded as delivered", async () => {
+	const notes = ["The Osaka fare fell to 1890 yuan.", "The Osaka fare fell again, to 1750 yuan.", "The Osaka fare fell again, to 1750 yuan."];
+	let checks = 0;
+	script(() => call("followup_verdict", { id: "f1", verdict: "changed", observation: `seen ${checks}`, note: notes[checks++], evidence: ["https://example.com/fares/sha-kix"] }));
+	const running = await start();
+	const client = await connect(running.port, channelToken(dir));
+	try {
+		// Checked once a day: the first finding goes out, and a check asked for an hour later finds more.
+		addDue(running);
+		await checkNow(running);
+		await waitFor(() => client.said().length === 1, "the first finding");
+		expect(running.followups.runner.runNow("f1")).toEqual({ started: true });
+		await running.followups.runner.idle();
+		await waitFor(() => client.said().length === 2, "the second finding about the same follow-up");
+		expect(client.said()).toEqual([`FRONT: ${notes[0]} (https://example.com/fares/sha-kix)`, `FRONT: ${notes[1]} (https://example.com/fares/sha-kix)`]);
+		const notifications = () => running.followups.store.get("f1")?.history.map((entry) => entry.notification);
+		await waitFor(() => notifications()?.every((state) => state === undefined) === true, "both handoffs confirmed");
+
+		// The same words again within a day are a duplicate to the outbox: nothing is queued, so the handoff is not confirmed.
+		expect(running.followups.runner.runNow("f1")).toEqual({ started: true });
+		await running.followups.runner.idle();
+		await waitFor(() => logLines.some((line) => line.includes("outbox: dropped a duplicate")), "the dropped duplicate");
+		await Bun.sleep(50);
+		expect(client.said()).toHaveLength(2);
+		expect(notifications()).toEqual([undefined, undefined, "unconfirmed"]);
+	} finally {
+		client.close();
+	}
+});
+
 test("a late-night finding is held by quiet hours like any proactive message", async () => {
 	script(changed);
 	const clock = (offsetHours: number) => {

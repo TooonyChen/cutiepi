@@ -57,7 +57,7 @@ export interface Followups {
 	runner: FollowupRunner;
 	/** An empty in-process marker is the only bridge from the front turn back to a claimed finding. */
 	presentationKey(marker: unknown): string | undefined;
-	/** How long a second message about this item counts as a duplicate in the outbox: half its interval. */
+	/** How long a second message about one finding of this item counts as a duplicate in the outbox: half its interval. */
 	duplicateWindowMs(id: string): number;
 	/** An item as a client sees it, with whether a check is looking at it now. */
 	view(item: Followup): FollowupView;

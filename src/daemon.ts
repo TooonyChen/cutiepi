@@ -719,17 +719,20 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	function closeRun(clean = false): void {
 		const finished = run;
 		run = newRun();
+		/** False when the outbox dropped what was said as a duplicate: then nothing was queued for the person. */
+		let accepted = true;
 		if (finished.collected.length > 0) {
-			outbox.submit({
-				text: finished.collected.join("\n\n"),
-				urgent: false,
-				key: [...finished.keys.keys()].sort().join("+"),
-				keyWindowMs: Math.max(...finished.keys.values()),
-			});
+			accepted =
+				outbox.submit({
+					text: finished.collected.join("\n\n"),
+					urgent: false,
+					key: [...finished.keys.keys()].sort().join("+"),
+					keyWindowMs: Math.max(...finished.keys.values()),
+				}) !== "duplicate";
 		}
 		const owner = finished.presentation;
 		if (
-			clean && owner && !finished.presentationDisqualified && !sendsImmediately(finished) && finished.keys.size === 1 &&
+			clean && accepted && owner && !finished.presentationDisqualified && !sendsImmediately(finished) && finished.keys.size === 1 &&
 			(SILENT.test(owner.text) ? finished.collected.length === 0 : finished.collected.length === 1 && finished.collected[0] === owner.text)
 		) {
 			// A durable source bookkeeping failure must not interrupt Pi, regular chat,
@@ -1335,7 +1338,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		if (message.to !== front.session.sessionId || message.type === "task") return;
 		if (message.type === "result" && "followup" in message) {
 			// A follow-up finding nobody asked for in this moment: the rules for proactive messages apply.
-			run.keys.set(`followup-${message.followup.id}`, followups.duplicateWindowMs(message.followup.id));
+			// The key names the finding (the item and the number of its check), not the item: an item is
+			// checked more often than its interval (an idle conversation, a check asked for now), and a
+			// second finding about it is news, never a duplicate of the first.
+			const finding = followups.presentationKey(message.presentation) ?? message.followup.id;
+			run.keys.set(`followup-${finding}`, followups.duplicateWindowMs(message.followup.id));
 		} else if (message.type === "result" && message.trigger) {
 			const minIntervalS = triggers.list().find((trigger) => trigger.name === message.trigger)?.minIntervalS ?? 0;
 			// Half the trigger's own spacing: enough to catch a second message about one
