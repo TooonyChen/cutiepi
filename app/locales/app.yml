@@ -1470,6 +1470,18 @@ app.voiceLimit:
   en: The recording reached its limit, so it stopped and is being turned into text.
   zh: 录音到了上限，已经停下来转成文字。
 
+app.taskDictationDraftChanged:
+  en: "Dictation was not added because the draft changed. Your edits were kept."
+  zh: "草稿已改变，没有加入语音转写。你的编辑已保留。"
+
+app.taskDictationQuestionChanged:
+  en: "Dictation was not added because the task or its question changed."
+  zh: "任务或问题已改变，没有加入语音转写。"
+
+app.taskDictationEarlierQuestion:
+  en: "Dictation kept as a draft for the earlier question. It was not sent."
+  zh: "语音转写已保留在上一题的草稿里，没有发送。"
+
 app.voiceNothingHeard:
   en: No speech was heard.
   zh: 没听到说话。

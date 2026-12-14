@@ -960,6 +960,15 @@ export const s = {
   get voiceLimit() {
     return t("app.voiceLimit");
   },
+  get taskDictationDraftChanged() {
+    return t("app.taskDictationDraftChanged");
+  },
+  get taskDictationQuestionChanged() {
+    return t("app.taskDictationQuestionChanged");
+  },
+  get taskDictationEarlierQuestion() {
+    return t("app.taskDictationEarlierQuestion");
+  },
   get voiceNothingHeard() {
     return t("app.voiceNothingHeard");
   },

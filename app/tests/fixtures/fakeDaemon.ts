@@ -444,6 +444,8 @@ export function createFakeDaemon() {
     refuseVoice?: string;
     /** What the transcription says ("" for nothing heard). */
     transcript?: string;
+    /** Test gate: let the composer change while the provider is still transcribing. */
+    transcriptionGate?: Promise<void>;
     /** A daemon from before endpoint search: no `webSearch` on the models and no search test. */
     noWebSearch?: boolean;
     /** A daemon from before the checker model: no `models.checker`, and `which: "checker"` refused. */
@@ -1295,6 +1297,7 @@ export function createFakeDaemon() {
       if (!settings.voice?.ready) return refuse("not_configured", "Speech to text is not set up.");
       if (state.refuseVoice) return refuse(state.refuseVoice, `The daemon refused it (${state.refuseVoice}).`);
       if (size === 0) return refuse("empty", "The request held no audio.");
+      if (state.transcriptionGate) await state.transcriptionGate;
       return json(200, { text: state.transcript ?? "明天下午三点开会", language: "zh" });
     }
     if (path === "/settings/models/search-test") {

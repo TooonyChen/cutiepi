@@ -66,7 +66,7 @@ import { type Look, LookIcon } from "./followups";
 import type { SettingsKey } from "./settings/Settings";
 import { SubtaskIcons, listedTask, runningSubtasks, subtaskLabel, subtaskLook } from "./subtasks";
 import { toastRoom } from "./toastRoom";
-import { composerVoice } from "./voice";
+import { composerVoice, withDictated } from "./voice";
 
 /** The newer of two views of the task (the page's and the live list's). */
 function newer(a: TaskView | null | undefined, b: TaskView | null | undefined): TaskView | null {
@@ -489,10 +489,17 @@ export function TaskPage(props: {
   // Once someone starts writing, the text is tied to the question they saw (or to no question).
   // Live updates from another device may replace that question before they press Send.
   let draftQuestion: ReturnType<typeof openQuestion> | null;
+  let draftRevision = 0;
+  let pageOpen = true;
+  cleanup(() => (pageOpen = false));
+  function writeDraft(text: string) {
+    if (draft() !== text) draftRevision++;
+    draft.set(text);
+  }
   function changeDraft(text: string) {
     if (!text.trim()) draftQuestion = undefined;
     else if (!draft().trim()) draftQuestion = question() ?? null;
-    draft.set(text);
+    writeDraft(text);
   }
   const focusKey = signal(0);
   const askStop = signal(false);
@@ -506,6 +513,7 @@ export function TaskPage(props: {
     store,
     draft,
     setDraft: changeDraft,
+    captureInsertion: captureTaskDictation,
     focus: () => focusKey.set(focusKey() + 1),
     ...(props.onOpenSettings ? { openSettings: () => props.onOpenSettings?.("voice") } : {}),
   });
@@ -572,6 +580,56 @@ export function TaskPage(props: {
     const q = openQuestion(conversation.entries(), task());
     return q && q.n !== answered() ? q : undefined;
   };
+  function dictationContext(): string {
+    const view = task();
+    const active = question();
+    // Also distinguish "no question" before and after another client answered one.
+    const entries = conversation.entries();
+    let boundary: number | undefined;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i];
+      if (entry?.kind === "question" || entry?.kind === "answer" || entry?.kind === "reopened") {
+        boundary = entry.n;
+        break;
+      }
+    }
+    return JSON.stringify([view?.status, view?.reopened, view?.waiting, active?.n, active?.questionId, boundary]);
+  }
+
+  function captureTaskDictation(): (text: string) => boolean {
+    const context = dictationContext();
+    const revision = draftRevision;
+    const startedFor = question();
+    const target = draft().trim() ? draftQuestion : startedFor ?? null;
+    const matches = (target?.n ?? null) === (startedFor?.n ?? null) &&
+      (target?.questionId ?? null) === (startedFor?.questionId ?? null);
+    const note = (text: string) => toast(text, { id: "voice", testID: "voice-note" });
+    return (text) => {
+      if (!pageOpen) return false;
+      if (draftRevision !== revision) {
+        note(s.taskDictationDraftChanged);
+        return false;
+      }
+      if (!matches) {
+        note(s.taskDictationQuestionChanged);
+        return false;
+      }
+      if (dictationContext() !== context) {
+        if (target?.questionId) {
+          // Nothing newer was typed. Keep the words, still bound to the old question.
+          draftQuestion = target;
+          writeDraft(withDictated(draft(), text));
+          note(s.taskDictationEarlierQuestion);
+          return true;
+        }
+        note(s.taskDictationQuestionChanged);
+        return false;
+      }
+      changeDraft(withDictated(draft(), text));
+      return true;
+    };
+  }
+
   const working = () => taskWorking(task()) && conversation.streaming() === null;
   /** A parent that is not running a tool and has subtasks at work is waiting for them. */
   const waitingFor = () => runningSubtasks(task()).length;
@@ -607,8 +665,8 @@ export function TaskPage(props: {
     const asked = draftQuestion === undefined ? current ?? null : draftQuestion;
     const restoreDraft = () => {
       if (draft()) return;
-      draft.set(text);
       draftQuestion = asked;
+      writeDraft(text);
     };
     const refuseDraft = async (code: "question_changed" | "question_unavailable") => {
       // PromptBar clears after invoking onSend. Put a refused draft back afterwards.

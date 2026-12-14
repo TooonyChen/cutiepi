@@ -33,6 +33,8 @@ export function composerVoice(props: {
   store: Store;
   draft: () => string;
   setDraft: (text: string) => void;
+  /** Capture a task's draft and question before opening the mic. Return false if the text was not inserted. */
+  captureInsertion?: () => (text: string) => boolean;
   /** Puts the keyboard focus back in the field. */
   focus: () => void;
   /** Opens 设置 > 语音, for a daemon where speech to text is not set up. */
@@ -53,13 +55,16 @@ export function composerVoice(props: {
       return;
     }
     if (phase !== "idle") return;
+    const insert = props.captureInsertion?.();
     void voice.start({
       onText: (text) => {
         if (!text) {
           toast(s.voiceNothingHeard, { id: "voice", testID: "voice-note" });
           return;
         }
-        props.setDraft(withDictated(props.draft(), text));
+        if (insert) {
+          if (!insert(text)) return;
+        } else props.setDraft(withDictated(props.draft(), text));
         props.focus();
       },
       onFailure: (failure) => toast.error(voiceFailureText(failure), { id: "voice", testID: "voice-note" }),
