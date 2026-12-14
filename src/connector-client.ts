@@ -14,6 +14,7 @@ import type { McpServerConfig, McpTransportFactory } from "@earendil-works/pi-co
 import { McpAuthRequiredError, McpClient, McpHttpError, StdioTransport, StreamableHttpTransport, type Tool, type ToolAnnotations } from "@earendil-works/pi-mcp";
 import { createMcpAuthProvider, McpOAuthAuthorizationRequiredError, type McpOAuthServerStore, type McpOAuthSettings } from "@earendil-works/pi-mcp/oauth";
 import type { ConnectorAuthStore } from "./connector-auth.ts";
+import { connectorFetch, withConnectorFetch } from "./connector-fetch.ts";
 import { type StoredConnector, usesOAuth } from "./connectors.ts";
 
 /** How cutiepi names itself to servers and authorization servers. */
@@ -40,7 +41,23 @@ export const isReadOnly = (annotations: ToolAnnotations | undefined) => annotati
 export const createConnectorTransport: McpTransportFactory = (entry, cwd, authProvider) => {
 	const { config } = entry;
 	if ("url" in config) {
-		return new StreamableHttpTransport({ url: config.url, ...(config.headers ? { headers: { ...config.headers } } : {}), ...(authProvider ? { authProvider } : {}) });
+		// Every request, redirect and token refresh is held to public addresses and the connector's own origin (connector-fetch.ts).
+		const guarded = connectorFetch(config.url);
+		const provider = authProvider;
+		return new StreamableHttpTransport({
+			url: config.url,
+			fetch: guarded,
+			...(config.headers ? { headers: { ...config.headers } } : {}),
+			...(provider
+				? {
+						authProvider: {
+							// A token about to expire is refreshed with the global fetch, which pi-mcp takes no replacement for.
+							token: () => withConnectorFetch(guarded, () => provider.token()),
+							...(provider.onUnauthorized ? { onUnauthorized: (context) => withConnectorFetch(guarded, async () => provider.onUnauthorized?.(context)) } : {}),
+						},
+					}
+				: {}),
+		});
 	}
 	return new StdioTransport({
 		command: config.command,

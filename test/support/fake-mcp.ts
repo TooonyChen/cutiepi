@@ -89,7 +89,17 @@ export interface FakeMcp {
 
 const b64url = (buffer: Buffer) => buffer.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-export function startFakeMcp(options: { tools?: FakeMcpTool[]; oauth?: boolean; bearer?: string } = {}): FakeMcp {
+export function startFakeMcp(
+	options: {
+		tools?: FakeMcpTool[];
+		oauth?: boolean;
+		bearer?: string;
+		/** Every MCP request is answered with a 307 to this address, as a server that sends its client elsewhere would. */
+		redirectTo?: string;
+		/** OAuth mode: the authorization server the protected resource metadata names, in place of the server itself. */
+		authorizationServer?: string;
+	} = {},
+): FakeMcp {
 	let tools = options.tools ?? MAIL_TOOLS;
 	const calls: FakeMcpCall[] = [];
 	const registrations: Array<Record<string, unknown>> = [];
@@ -108,7 +118,7 @@ export function startFakeMcp(options: { tools?: FakeMcpTool[]; oauth?: boolean; 
 			const path = url.pathname;
 			if (options.oauth) {
 				if (path === "/.well-known/oauth-protected-resource" || path === "/.well-known/oauth-protected-resource/mcp") {
-					return Response.json({ resource: `${origin}/mcp`, authorization_servers: [origin], scopes_supported: ["mail.read"] });
+					return Response.json({ resource: `${origin}/mcp`, authorization_servers: [options.authorizationServer ?? origin], scopes_supported: ["mail.read"] });
 				}
 				if (path === "/.well-known/oauth-authorization-server" || path === "/.well-known/openid-configuration") {
 					return Response.json({
@@ -166,6 +176,7 @@ export function startFakeMcp(options: { tools?: FakeMcpTool[]; oauth?: boolean; 
 				}
 			}
 			if (path !== "/mcp") return new Response("not found", { status: 404 });
+			if (options.redirectTo) return new Response(null, { status: 307, headers: { location: options.redirectTo } });
 			const authorization = request.headers.get("authorization");
 			if (options.oauth) {
 				const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";

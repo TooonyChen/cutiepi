@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ConnectorAddressError, connectorFetch } from "../src/connector-fetch.ts";
 import { CHECKER_CONNECTORS_NOTE, CONNECTOR_TAG, CONNECTORS_NOTE, OUTWARD_REFUSAL, wrapConnectorContent } from "../src/connector-sessions.ts";
 import { ConnectorError, ConnectorStore } from "../src/connectors.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
@@ -188,6 +189,43 @@ test("a connector that does not answer, or refuses its headers, says why without
 	const gone = await connected("gone");
 	expect(gone.state).toBe("error");
 	expect(JSON.stringify([refused, gone, logLines])).not.toContain(SECRET_HEADER);
+});
+
+test("a server that redirects its requests to another address is not followed there, and its header goes nowhere else", async () => {
+	const hits: string[] = [];
+	const other = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => (hits.push(`${request.method} ${request.headers.get("x-api-key")}`), Response.json({})) });
+	try {
+		await mcp.stop();
+		mcp = startFakeMcp({ redirectTo: `http://127.0.0.1:${other.port}/api/v1/settings` });
+		await start();
+		await addMail();
+		const view = await connected();
+		expect(view.state).toBe("error");
+		expect(view.reason).toContain("redirects to");
+		expect(hits).toEqual([]);
+	} finally {
+		await other.stop(true);
+	}
+});
+
+test("the connector fetch: the connector's own origin is reached, a private address its server points at is not, and a redirect stays on its origin", async () => {
+	const sent: string[] = [];
+	const answers: Record<string, Response> = {
+		"http://127.0.0.1:7001/mcp": new Response("own"),
+		"https://example.com/a": new Response(null, { status: 302, headers: { location: "/b" } }),
+		"https://example.com/b": new Response("moved"),
+		"https://example.com/out": new Response(null, { status: 302, headers: { location: "https://elsewhere.example/x" } }),
+	};
+	const send = (async (input: string | URL) => (sent.push(String(input)), (answers[String(input)] as Response).clone())) as unknown as typeof fetch;
+	const guarded = connectorFetch("http://127.0.0.1:7001/mcp", { resolve: async (host) => (host === "inner.example" ? ["10.0.0.8"] : ["93.184.216.34"]) }, send);
+	expect(await (await guarded("http://127.0.0.1:7001/mcp")).text()).toBe("own");
+	expect(await (await guarded("https://example.com/a")).text()).toBe("moved");
+	for (const refused of ["http://127.0.0.1:7002/json/version", "http://localhost:7001/mcp", "http://169.254.169.254/latest", "https://inner.example/token", "https://example.com/out"]) {
+		await expect(guarded(refused)).rejects.toBeInstanceOf(ConnectorAddressError);
+	}
+	await expect(guarded("https://example.com/a", { method: "POST", body: "x" })).rejects.toBeInstanceOf(ConnectorAddressError);
+	expect(sent).not.toContain("http://127.0.0.1:7002/json/version");
+	expect(sent).not.toContain("https://elsewhere.example/x");
 });
 
 // ---------- which session gets which tools ----------

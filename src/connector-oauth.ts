@@ -20,6 +20,7 @@
 import { completeMcpSignIn, listenForLoopbackSignIn, type McpOAuthServerStore, type McpSignInRedirect, McpSignInCancelledError, type OAuthCallbackServer, responseFromRedirectUrl, startMcpSignIn, waitForLoopbackSignIn } from "@earendil-works/pi-mcp/oauth";
 import type { ConnectorAuthStore } from "./connector-auth.ts";
 import { CLIENT_NAME, oauthSettings } from "./connector-client.ts";
+import { connectorFetch, withConnectorFetch } from "./connector-fetch.ts";
 import { type StoredConnector, usesOAuth } from "./connectors.ts";
 
 export const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
@@ -133,7 +134,9 @@ export class ConnectorSignIn {
 				callback = loopback.callback;
 				redirectUrl = loopback.redirectUrl;
 			}
-			const started = await startMcpSignIn(this.options({ connector, serverUrl, redirectUrl }, abort.signal));
+			// Discovery, registration and a refresh go where the server says: each address is checked (connector-fetch.ts).
+			const signInOptions = this.options({ connector, serverUrl, redirectUrl }, abort.signal);
+			const started = await withConnectorFetch(connectorFetch(serverUrl), () => startMcpSignIn(signInOptions));
 			if (started.kind === "authorized") {
 				await callback?.close().catch(() => undefined);
 				this.deps.log(`connectors: ${name} signed in again with its stored refresh token`);
@@ -226,7 +229,7 @@ export class ConnectorSignIn {
 		flow.finishing = true;
 		const name = flow.connector.name;
 		try {
-			await completeMcpSignIn({ ...this.options(flow), authorization: flow.authorization, response });
+			await withConnectorFetch(connectorFetch(flow.serverUrl), () => completeMcpSignIn({ ...this.options(flow), authorization: flow.authorization, response }));
 			this.deps.log(`connectors: ${name} signed in`);
 			this.end(flow);
 			this.deps.signedIn(name);

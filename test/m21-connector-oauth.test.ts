@@ -161,6 +161,24 @@ test("one flow per connector: a new start replaces the old one, whose address is
 	expect((await api("POST", "/connectors/mail/sign-in/complete", { url: firstLanded })).json.code).toBe("no_flow");
 });
 
+test("a sign-in whose server names an authorization server on a local address is refused, and that address is never asked", async () => {
+	const hits: string[] = [];
+	const other = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => (hits.push(new URL(request.url).pathname), Response.json({})) });
+	try {
+		await mcp.stop();
+		mcp = startFakeMcp({ oauth: true, authorizationServer: `http://127.0.0.1:${other.port}` });
+		await start();
+		await addMail();
+		const refused = await api("POST", "/connectors/mail/sign-in");
+		expect(refused.status).toBe(502);
+		expect(refused.json.code).toBe("failed");
+		expect(refused.json.detail).toContain("not reached");
+		expect(hits).toEqual([]);
+	} finally {
+		await other.stop(true);
+	}
+});
+
 test("a local connector, or one with its own Authorization header, has no sign-in", async () => {
 	await start();
 	await api("POST", "/connectors", { name: "keyed", kind: "remote", url: mcp.url, headers: { Authorization: "Bearer x" } });
