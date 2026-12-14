@@ -58,7 +58,8 @@ export function createVoice(deps: { api: Api; recorder: Recorder | undefined; se
     timer = deps.clock.setTimeout(() => tick(mine), 250);
   }
 
-  async function stop() {
+  async function stop(owner?: VoiceListener) {
+    if (owner !== undefined && owner !== listener) return;
     const current = session;
     if (!current || phase() !== "recording") return;
     const mine = run;
@@ -68,6 +69,8 @@ export function createVoice(deps: { api: Api; recorder: Recorder | undefined; se
     const to = listener;
     try {
       const recording = await current.stop();
+      // Cancel may have won while the recorder was still finishing its bytes.
+      if (mine !== run) return;
       const result = await deps.api.transcribe(recording.data, recording.type);
       if (mine === run) to?.onText(result.text.trim());
     } catch (error) {
@@ -75,7 +78,10 @@ export function createVoice(deps: { api: Api; recorder: Recorder | undefined; se
       if (error instanceof ApiError) to?.onFailure({ kind: "refused", reason: error.message, ...(error.code ? { code: error.code } : {}) });
       else to?.onFailure({ kind: "refused", reason: error instanceof Error ? error.message : String(error) });
     } finally {
-      if (mine === run) phase.set("idle");
+      if (mine === run) {
+        listener = null;
+        phase.set("idle");
+      }
     }
   }
 
@@ -86,6 +92,7 @@ export function createVoice(deps: { api: Api; recorder: Recorder | undefined; se
     available: computed(() => !!deps.recorder && deps.settings() !== undefined),
     /** Speech to text is set up on the daemon. */
     ready: computed(() => deps.settings()?.ready === true),
+    owns: (owner: VoiceListener) => listener === owner,
     /** Starts recording; the outcome goes to `to`. */
     async start(to: VoiceListener) {
       if (!deps.recorder || phase() !== "idle") return;
@@ -105,14 +112,16 @@ export function createVoice(deps: { api: Api; recorder: Recorder | undefined; se
         timer = deps.clock.setTimeout(() => tick(mine), 250);
       } catch (error) {
         if (mine !== run) return;
+        listener = null;
         phase.set("idle");
         to.onFailure(error instanceof RecorderError ? { kind: error.kind } : { kind: "no_device" });
       }
     },
     /** Stops and transcribes. */
     stop,
-    /** Stops and drops the recording (also while it is being transcribed: the text is not used). */
-    cancel() {
+    /** Drops this owner's recording. Without an owner, the connection is closing. */
+    cancel(owner?: VoiceListener) {
+      if (owner !== undefined && owner !== listener) return;
       run++;
       clearTimer();
       session?.cancel();

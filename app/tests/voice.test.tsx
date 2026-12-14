@@ -60,6 +60,39 @@ test("voice: cancel drops the recording; nothing is transcribed", async () => {
   expect(app.shows("label:说话输入")).toBe(true);
 });
 
+test("voice: leaving the chat composer cancels its recording without transcribing", async () => {
+  const app = await open("./fixtures/AppVoice.fixture.tsx", wide);
+  await app.waitFor("label:说话输入");
+  await app.press("id:ctl-limit-3s");
+  await app.press("label:说话输入");
+  await app.waitFor("text:正在录音");
+  await app.press("活动");
+  await app.waitFor("text:在留意");
+  await app.waitUntil(() => calls(app).includes("mic started 1 stopped 0 cancelled 1"));
+  await app.press("对话");
+  await app.waitFor("label:说话输入");
+  expect(app.shows("id:voice-status")).toBe(false);
+  expect(app.value("label:Prompt")).toBe("");
+  expect(calls(app)).not.toContain("POST /voice/transcriptions");
+  expect(calls(app)).not.toContain("user_message");
+});
+
+test("voice: a deliberately stopped dictation remains in the chat draft after navigation", async () => {
+  const app = await open("./fixtures/AppVoice.fixture.tsx", wide);
+  await app.waitFor("label:说话输入");
+  await app.press("id:ctl-hold-transcript");
+  await dictate(app);
+  await app.waitUntil(() => calls(app).includes("POST /voice/transcriptions"));
+  await app.press("活动");
+  await app.waitFor("text:在留意");
+  await app.press("id:ctl-release-transcript");
+  await app.press("对话");
+  await app.waitUntil(() => app.value("label:Prompt") === "明天下午三点开会");
+  expect(calls(app)).toContain("mic started 1 stopped 1 cancelled 0");
+  expect(calls(app)).not.toContain("user_message");
+  expect(calls(app)).not.toContain("POST /messages");
+});
+
 test("voice: a microphone refused, missing or unable to record says so in the app's words", async () => {
   const app = await open("./fixtures/AppVoice.fixture.tsx", wide);
   await app.waitFor("label:说话输入");

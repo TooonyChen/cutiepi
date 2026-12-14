@@ -7,12 +7,12 @@
 // without it, there is no button.
 
 import type { JSX } from "nsh";
-import { View } from "nsh";
+import { View, cleanup } from "nsh";
 import { Button } from "../components/Button";
 import { LoadingState } from "../components/LoadingState";
 import { toast } from "../components/ui/toast";
 import type { Store } from "../data/store";
-import type { VoiceFailure } from "../data/voice";
+import type { VoiceFailure, VoiceListener } from "../data/voice";
 import { s } from "../strings";
 
 /** The words of a failure, in the app's language: the recorder's, or the daemon's refusal by its `code`. */
@@ -41,8 +41,15 @@ export function composerVoice(props: {
   openSettings?: () => void;
 }) {
   const voice = props.store.voice;
-  const shown = () => voice.available() && (voice.ready() || !!props.openSettings);
-  const busy = () => voice.phase() !== "idle";
+  let owner: VoiceListener | undefined;
+  const busy = () => voice.phase() !== "idle" && owner !== undefined && voice.owns(owner);
+  const shown = () => voice.available() && (voice.phase() === "idle" || busy()) && (voice.ready() || !!props.openSettings);
+  cleanup(() => {
+    // Leaving the composer must not keep an invisible microphone recording. An
+    // already stopped dictation may finish without the composer (chat keeps its draft).
+    const phase = voice.phase();
+    if (owner && (phase === "starting" || phase === "recording")) voice.cancel(owner);
+  });
 
   const toggle = () => {
     if (!voice.ready()) {
@@ -51,12 +58,12 @@ export function composerVoice(props: {
     }
     const phase = voice.phase();
     if (phase === "recording") {
-      void voice.stop();
+      if (owner) void voice.stop(owner);
       return;
     }
     if (phase !== "idle") return;
     const insert = props.captureInsertion?.();
-    void voice.start({
+    owner = {
       onText: (text) => {
         if (!text) {
           toast(s.voiceNothingHeard, { id: "voice", testID: "voice-note" });
@@ -69,7 +76,8 @@ export function composerVoice(props: {
       },
       onFailure: (failure) => toast.error(voiceFailureText(failure), { id: "voice", testID: "voice-note" }),
       onLimit: () => toast(s.voiceLimit, { id: "voice-limit", testID: "voice-limit" }),
-    });
+    };
+    void voice.start(owner);
   };
 
   /** The row above the composer while it records or transcribes. */
@@ -79,7 +87,7 @@ export function composerVoice(props: {
         <If when={voice.phase() === "transcribing"} else={<LoadingState label={s.voiceRecording} elapsed={voice.seconds()} />}>
           <LoadingState label={s.voiceTranscribing} />
         </If>
-        <Button variant="quiet" size="xs" label={s.cancel} onPress={() => voice.cancel()} testID="voice-cancel" />
+        <Button variant="quiet" size="xs" label={s.cancel} onPress={() => owner && voice.cancel(owner)} testID="voice-cancel" />
       </View>
     </If>
   );
@@ -88,7 +96,7 @@ export function composerVoice(props: {
     /** The PromptBar props for its dictation button. */
     bar: () => ({
       hideDictation: !shown(),
-      listening: voice.phase() === "recording",
+      listening: voice.phase() === "recording" && busy(),
       onDictationToggle: toggle,
       labels: { listening: s.voiceListening, dictate: voice.ready() ? s.voiceDictate : s.voiceSetUp, stopDictating: s.voiceStop },
     }),
