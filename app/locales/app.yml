@@ -1206,6 +1206,26 @@ app.taskAnsweredForYou:
   en: cutiepi answered for you
   zh: cutiepi 替你回答
 
+app.taskRequesterWrote:
+  en: cutiepi wrote
+  zh: cutiepi 发来消息
+
+app.taskRequesterWroteWithMessage:
+  en: cutiepi wrote (your message attached)
+  zh: cutiepi 发来消息（附有你的原话）
+
+app.taskRequesterAnsweredWithMessage:
+  en: cutiepi answered (your message attached)
+  zh: cutiepi 回答（附有你的原话）
+
+app.taskParentWrote:
+  en: The parent task wrote
+  zh: 父任务发来消息
+
+app.taskParentAnswered:
+  en: The parent task answered
+  zh: 父任务回答
+
 app.taskYouAnswered:
   en: You answered
   zh: 你回答了
@@ -1221,6 +1241,14 @@ app.taskPeer:
 app.taskReopenedMarker:
   en: "You reopened the task, %{time}"
   zh: "你重新打开了这个任务，%{time}"
+
+app.taskRequesterReopenedMarker:
+  en: "cutiepi reopened the task, %{time}"
+  zh: "cutiepi 重新打开了这个任务，%{time}"
+
+app.taskParentReopenedMarker:
+  en: "The parent task reopened this task, %{time}"
+  zh: "父任务重新打开了这个任务，%{time}"
 
 app.taskResultDone:
   en: Done

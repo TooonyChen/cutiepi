@@ -28,7 +28,7 @@ export interface TaskView {
   finishedAt?: string;
   trigger?: string;
   waiting: boolean;
-  /** How often the person reopened it after it had finished; absent when never. */
+  /** How often it was reopened after it had finished; absent when never. */
   reopened?: number;
   /** A subtask: the id of the task that started it. Absent on every other task and from a daemon from before subtasks. */
   parent?: string;
@@ -57,6 +57,7 @@ export interface TaskQuestion {
   answeredAt?: string;
   /** Who answered: the session that delegated the task (normally the assistant) or the person. */
   answeredBy?: "requester" | "person";
+  withPersonMessage?: boolean;
 }
 
 export interface TaskDetail extends TaskView {
@@ -91,10 +92,12 @@ export type TaskEntry =
       finishedAt?: string;
     }
   | { n: number; at: string; kind: "person"; text: string; truncated?: boolean }
+  /** The delegating session's words, not the person's, even when the runtime attached their message. */
+  | { n: number; at: string; kind: "requester"; text: string; truncated?: boolean; withPersonMessage?: true }
   | { n: number; at: string; kind: "question"; questionId?: string; text: string }
-  | { n: number; at: string; kind: "answer"; questionId?: string; text: string; answeredBy: "requester" | "person" | "nobody" }
+  | { n: number; at: string; kind: "answer"; questionId?: string; text: string; answeredBy: "requester" | "person" | "nobody"; withPersonMessage?: true }
   | { n: number; at: string; kind: "result"; status: "done" | "failed"; summary?: string; failure?: string; stoppedByParent?: boolean }
-  | { n: number; at: string; kind: "reopened" }
+  | { n: number; at: string; kind: "reopened"; by?: "person" | "requester" }
   | { n: number; at: string; kind: "notice"; text: string }
   | { n: number; at: string; kind: "peer"; text: string; truncated?: boolean }
   /** The task started a subtask (`taskId`, its brief in `text`). */
