@@ -464,6 +464,8 @@ export function createFakeDaemon() {
     checkNeverStarts?: boolean;
     /** A daemon from before connectors: 404 on their routes and on /github. */
     noConnectors?: boolean;
+    /** A connector's service names a sign-in page that is no web address, and a preset's guide is none either. */
+    badLinks?: boolean;
     /** gh is installed but nobody is logged in. */
     githubLoggedOut?: boolean;
     /** A daemon from before skills: 404 on their routes. */
@@ -1172,7 +1174,7 @@ export function createFakeDaemon() {
           if (status === 201) setTimeout(pushConnectors, 0);
           return json(status, answer);
         }
-        return json(200, { connectors, presets: CONNECTOR_PRESETS });
+        return json(200, { connectors, presets: state.badLinks ? CONNECTOR_PRESETS.map((preset) => ({ ...preset, docs: "javascript:alert(1)" })) : CONNECTOR_PRESETS });
       }
       const m = path.match(/^\/connectors\/([a-z0-9-]+)(\/reconnect|\/sign-in|\/sign-in\/complete|\/sign-out)?$/);
       const c = m ? connectors.find((x) => x.name === m[1]) : undefined;
@@ -1218,7 +1220,7 @@ export function createFakeDaemon() {
         const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
         c.signIn = { redirectUrl: REDIRECT, expiresAt };
         setTimeout(pushConnectors, 0);
-        return json(200, { authorizationUrl: `https://accounts.example.com/authorize?client_id=abc&state=${stateValue}`, redirectUrl: REDIRECT, expiresAt });
+        return json(200, { authorizationUrl: state.badLinks ? "javascript:alert(document.domain)" : `https://accounts.example.com/authorize?client_id=abc&state=${stateValue}`, redirectUrl: REDIRECT, expiresAt });
       }
       // sign-in/complete: the pasted address, checked and never followed.
       const pasted = isObject(body) ? String(body.url ?? "") : "";

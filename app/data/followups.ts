@@ -61,6 +61,22 @@ const CANDIDATE = /https?:\/\/[^\s<>"'`]+/gi;
 const TRAILING = /[).,;:!?\]}，。；：！？）】」』、]+$/;
 
 /**
+ * An address the app may open in the browser: http or https with a host, as the URL parser
+ * reads it. Anything else (`javascript:`, `data:`, `file:`, an app's own scheme, no address at
+ * all) is not, whoever supplied it.
+ */
+export function isWebLink(address: string | null | undefined): address is string {
+  if (!address) return false;
+  let url: URL;
+  try {
+    url = new URL(address.trim());
+  } catch {
+    return false;
+  }
+  return (url.protocol === "http:" || url.protocol === "https:") && url.hostname !== "";
+}
+
+/**
  * The http and https addresses in a line of evidence, in order and without repeats. Nothing
  * else is ever a link: not `javascript:`, not `data:`, not an address in some other scheme, and
  * not one the URL parser does not accept. Nothing is fetched here.
@@ -69,14 +85,7 @@ export function linksIn(text: string): string[] {
   const out: string[] = [];
   for (const match of text.match(CANDIDATE) ?? []) {
     const candidate = match.replace(TRAILING, "");
-    let url: URL;
-    try {
-      url = new URL(candidate);
-    } catch {
-      continue;
-    }
-    if (url.protocol !== "http:" && url.protocol !== "https:") continue;
-    if (!url.hostname) continue;
+    if (!isWebLink(candidate)) continue;
     if (!out.includes(candidate)) out.push(candidate);
   }
   return out;

@@ -2617,6 +2617,10 @@ app.connectorOpenAuth:
   en: "Open the sign-in page"
   zh: "打开登录页面"
 
+app.connectorAuthNotWeb:
+  en: "The service gave a sign-in address that is not a web address (http or https), so it is not opened. Cancel this sign-in and check the connector's address."
+  zh: "服务给的登录地址不是网页地址（http 或 https），所以不会打开。请取消这次登录，检查连接器的地址。"
+
 app.connectorPasteLabel:
   en: "The address the browser ended on"
   zh: "浏览器最后停在的地址"

@@ -43,6 +43,7 @@ import { Pressable } from "../../components/ui/pressable";
 import { Switch } from "../../components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import type { ConnectorRefusal, Connectors } from "../../data/connectors";
+import { isWebLink } from "../../data/followups";
 import { shortTime } from "../../data/format";
 import type { ConnectorBody, ConnectorPreset, ConnectorTool, ConnectorView } from "../../data/types";
 import { s } from "../../strings";
@@ -202,16 +203,25 @@ function SignIn(props: { connectors: Connectors; connector: ConnectorView; compa
                 <Text class="text-[12px] text-ink-3" testID="connector-signin-expires">
                   {s.connectorSignInExpires(shortTime(current().expiresAt, Date.now()))}
                 </Text>
-                <View class="flex-row">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    label={s.connectorOpenAuth}
-                    leading={<Icon glyph="external" size={14} />}
-                    onPress={() => void openUrl(current().authorizationUrl).catch(() => undefined)}
-                    testID="connector-signin-open"
-                  />
-                </View>
+                {/* The address comes from the service through the daemon: only a web address is ever opened. */}
+                <If
+                  when={isWebLink(current().authorizationUrl)}
+                  else={<FieldError testID="connector-signin-not-web" errors={[{ message: s.connectorAuthNotWeb }]} />}
+                >
+                  <View class="flex-row">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      label={s.connectorOpenAuth}
+                      leading={<Icon glyph="external" size={14} />}
+                      onPress={() => {
+                        const address = current().authorizationUrl;
+                        if (isWebLink(address)) void openUrl(address).catch(() => undefined);
+                      }}
+                      testID="connector-signin-open"
+                    />
+                  </View>
+                </If>
                 <Input
                   value={pasted()}
                   onChange={({ value }) => {
@@ -607,14 +617,17 @@ function AddConnector(props: { connectors: Connectors; open: boolean; compact?: 
                   <If when={p().needs.length > 0}>
                     <FieldDescription>{s.connectorNeeds(p().needs.join(", "))}</FieldDescription>
                   </If>
-                  <If when={p().docs}>
+                  <If when={isWebLink(p().docs)}>
                     <View class="flex-row">
                       <Button
                         variant="quiet"
                         size="xs"
                         label={s.connectorDocs}
                         leading={<Icon glyph="external" size={13} />}
-                        onPress={() => void openUrl(p().docs ?? "").catch(() => undefined)}
+                        onPress={() => {
+                          const address = p().docs;
+                          if (isWebLink(address)) void openUrl(address).catch(() => undefined);
+                        }}
                         testID="preset-docs"
                       />
                     </View>

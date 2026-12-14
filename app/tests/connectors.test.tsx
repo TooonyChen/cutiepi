@@ -6,6 +6,7 @@
 // the app's words), signing out; the GitHub card; a daemon from before connectors; English; a phone.
 
 import { expect, open, test } from "nsh/test";
+import { isWebLink } from "../data/followups";
 
 const zh = { locale: "zh-CN" };
 const wide = { width: 1440, height: 1000, platform: "web" as const, ...zh };
@@ -238,4 +239,32 @@ test("a remote connector's headers show by name as the daemon lists them ({ name
   expect(app.texts()).toContain("X-Api-Key: ••••");
   expect(has(app, "[object Object]")).toBe(false);
   expect(has(app, "made-up-header-secret")).toBe(false);
+});
+
+test("links: only an http or https address is one the app opens", () => {
+  expect(isWebLink("https://accounts.example.com/authorize?state=s1")).toBe(true);
+  expect(isWebLink("http://127.0.0.1:41733/callback")).toBe(true);
+  for (const address of ["javascript:alert(1)", "data:text/html,<p>x</p>", "file:///etc/passwd", "myapp://open", "https://", "accounts.example.com", "", undefined]) {
+    expect(isWebLink(address)).toBe(false);
+  }
+});
+
+test("sign in and presets: an address that is not a web address gets no button, and the box says why", async () => {
+  const app = await open("./fixtures/AppConnectorsBadLinks.fixture.tsx", wide);
+  await app.waitFor("id:connector-calendar");
+  await app.press("id:connector-calendar");
+  await app.waitFor("id:connector-signin-start");
+  await app.press("id:connector-signin-start");
+  await app.waitFor("id:connector-signin-box");
+  expect(app.shows("id:connector-signin-open")).toBe(false);
+  expect(app.shows("id:connector-signin-not-web")).toBe(true);
+  expect(app.texts()).toContain("服务给的登录地址不是网页地址（http 或 https），所以不会打开。请取消这次登录，检查连接器的地址。");
+  expect(has(app, "javascript:")).toBe(false);
+  await app.press("id:connector-signin-cancel");
+  await app.press("id:connector-back");
+  await app.press("id:connectors-add");
+  await app.waitFor("id:connector-presets");
+  await app.press("id:preset-gmail-self");
+  await app.waitFor("id:connector-form");
+  expect(app.shows("id:preset-docs")).toBe(false);
 });

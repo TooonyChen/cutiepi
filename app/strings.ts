@@ -1742,6 +1742,9 @@ export const s = {
   get connectorOpenAuth() {
     return t("app.connectorOpenAuth");
   },
+  get connectorAuthNotWeb() {
+    return t("app.connectorAuthNotWeb");
+  },
   get connectorPasteLabel() {
     return t("app.connectorPasteLabel");
   },
