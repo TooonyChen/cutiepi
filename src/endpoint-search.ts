@@ -101,6 +101,61 @@ export interface EndpointSearchOptions {
 	onRequest?: (payload: Record<string, unknown>) => void;
 }
 
+/** At most this many sources are listed after an answer. */
+const MAX_SOURCES = 20;
+const MAX_SOURCE_URL_CHARS = 2000;
+const MAX_SOURCE_TITLE_CHARS = 200;
+
+export interface SearchSource {
+	url: string;
+	title?: string;
+}
+
+function sourceOf(value: unknown): SearchSource | undefined {
+	const entry = typeof value === "string" ? { url: value } : isObject(value) ? value : undefined;
+	const url = typeof entry?.url === "string" ? entry.url.trim() : "";
+	if (!/^https?:\/\/\S+$/i.test(url) || url.length > MAX_SOURCE_URL_CHARS) return undefined;
+	const title = typeof entry?.title === "string" ? entry.title.replace(/\s+/g, " ").trim().slice(0, MAX_SOURCE_TITLE_CHARS) : "";
+	return { url, ...(title ? { title } : {}) };
+}
+
+/**
+ * The sources an endpoint gives apart from the answer's text, in its order, each link once:
+ * a top-level `citations` list (links, or objects with `url` and `title`), which the answer
+ * refers to as [1], [2], and `url_citation` entries in the message's `annotations` (the link
+ * in the entry itself or under `url_citation`).
+ */
+export function searchSources(body: unknown): { numbered: SearchSource[]; cited: SearchSource[] } {
+	const data = isObject(body) ? body : {};
+	const choice = Array.isArray(data.choices) ? data.choices[0] : undefined;
+	const message = isObject(choice) && isObject(choice.message) ? choice.message : {};
+	const numbered = (Array.isArray(data.citations) ? data.citations : []).slice(0, MAX_SOURCES).flatMap((entry) => sourceOf(entry) ?? []);
+	const seen = new Set(numbered.map((source) => source.url));
+	const cited: SearchSource[] = [];
+	for (const note of Array.isArray(message.annotations) ? message.annotations : []) {
+		if (!isObject(note) || note.type !== "url_citation") continue;
+		const source = sourceOf(isObject(note.url_citation) ? note.url_citation : note);
+		if (!source || seen.has(source.url) || numbered.length + cited.length >= MAX_SOURCES) continue;
+		seen.add(source.url);
+		cited.push(source);
+	}
+	return { numbered, cited };
+}
+
+/**
+ * The answer with its separate sources after it, so a session has the links to fetch. Numbered
+ * sources are all listed, since the text points at them by number; of the others only links
+ * the text does not already show. Like the answer, this is untrusted text the caller wraps.
+ */
+export function withSources(text: string, sources: { numbered: SearchSource[]; cited: SearchSource[] }): string {
+	const line = (source: SearchSource) => (source.title ? `${source.title}: ${source.url}` : source.url);
+	const lines = [
+		...sources.numbered.map((source, index) => `[${index + 1}] ${line(source)}`),
+		...sources.cited.filter((source) => !text.includes(source.url)).map((source) => `- ${line(source)}`),
+	];
+	return lines.length > 0 ? `${text}\n\nSources:\n${lines.join("\n")}` : text;
+}
+
 /** One search call to the endpoint. It never throws; a call that did not give a usable answer says why. */
 export async function endpointSearch(
 	target: EndpointSearchTarget,
@@ -154,7 +209,8 @@ export async function endpointSearch(
 	if (searches === 0) return { ok: false, why: "no_search", detail: "the endpoint answered without searching (it counted 0 searches)", ...extra, ms: ms() };
 	if (!text) return { ok: false, why: "empty", detail: "the endpoint's answer had no text", ...extra, ms: ms() };
 	const cut = text.length > MAX_ANSWER_CHARS;
-	return { ok: true, text: cut ? `${text.slice(0, MAX_ANSWER_CHARS)}\n[cut here; the answer was longer]` : text, ...extra, ms: ms() };
+	const answer = cut ? `${text.slice(0, MAX_ANSWER_CHARS)}\n[cut here; the answer was longer]` : text;
+	return { ok: true, text: withSources(answer, searchSources(body)), ...extra, ms: ms() };
 }
 
 /** What the settings test asks: something only a search can answer. */

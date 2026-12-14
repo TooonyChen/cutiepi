@@ -11,7 +11,9 @@ import {
 	SEARCH_MAX_COMPLETION_TOKENS,
 	searchCount,
 	searchRequestBody,
+	searchSources,
 	testEndpointSearch,
+	withSources,
 } from "../src/endpoint-search.ts";
 import { ENDPOINT_COOLDOWN_MS, SearchRouter } from "../src/search-router.ts";
 import { applySettingsPatch, resolveSettings, searchTarget, settingsView } from "../src/settings.ts";
@@ -57,6 +59,38 @@ test("an endpoint that searches answers with text, its token usage and its own c
 	expect(request?.body.web_search_options).toEqual({});
 	expect(request?.body.tools).toBeUndefined();
 	expect(request?.authorization).toBe(`Bearer ${KEY}`);
+});
+
+test("sources the endpoint gives apart from the text are kept after it: numbered citations, and cited links the text lacks", async () => {
+	const answering = (body: unknown) => ({ fetch: (async () => Response.json(body)) as unknown as typeof fetch });
+	// Numbered markers in the text, the links in a top-level list.
+	const numbered = await endpointSearch(target(), "q", answering({
+		choices: [{ message: { content: "Bun 9.9 is out [1], with a faster installer [2]." } }],
+		citations: ["https://bun.example/blog/9.9", { url: "https://news.example/bun", title: "Bun  news\ntoday" }, "javascript:alert(1)", 7],
+	}));
+	expect(numbered).toMatchObject({ ok: true });
+	expect(numbered.ok && numbered.text).toBe("Bun 9.9 is out [1], with a faster installer [2].\n\nSources:\n[1] https://bun.example/blog/9.9\n[2] Bun news today: https://news.example/bun");
+
+	// Links in the message's annotations, in both shapes; one the text already shows is not repeated.
+	const annotated = await endpointSearch(target(), "q", answering({
+		choices: [{ message: {
+			content: "Bun 9.9 is out. See https://bun.example/blog/9.9 for more.",
+			annotations: [
+				{ type: "url_citation", url_citation: { url: "https://bun.example/blog/9.9", title: "Bun 9.9" } },
+				{ type: "url_citation", url: "https://news.example/bun", title: "News" },
+				{ type: "url_citation", url_citation: { url: "https://news.example/bun" } },
+				{ type: "file_citation", url: "https://other.example/x" },
+				{ type: "url_citation", url_citation: { url: "ftp://files.example/x" } },
+			],
+		} }],
+	}));
+	expect(annotated.ok && annotated.text).toBe("Bun 9.9 is out. See https://bun.example/blog/9.9 for more.\n\nSources:\n- News: https://news.example/bun");
+
+	// Nothing separate: the text as it came. A long list is cut.
+	expect(withSources("plain", searchSources({ choices: [{ message: { content: "plain" } }] }))).toBe("plain");
+	const many = searchSources({ citations: Array.from({ length: 50 }, (_, i) => `https://s.example/${i}`) });
+	expect(many.numbered).toHaveLength(20);
+	expect(searchSources("not a completion")).toEqual({ numbered: [], cited: [] });
 });
 
 test("the tools shape asks with a web_search entry in tools and nothing else", async () => {
