@@ -79,6 +79,16 @@ export type CheckPlan =
 export type RunNowRefusal = "unknown_followup" | "not_active" | "checking" | "no_model";
 
 /**
+ * Whether the person is in an exchange with the front session now: it is in a turn (or being
+ * replaced), or the person wrote less than `recentMs` ago. Checks wait then, and so do the reviews
+ * of finished tasks (review-runner.ts): the runtime's own work never competes with the person.
+ */
+export function personTalking(state: { now: Date; frontBusy: boolean; lastPersonAt: Date | undefined }, recentMs: number): boolean {
+	const last = state.lastPersonAt?.getTime();
+	return state.frontBusy || (last !== undefined && state.now.getTime() - last < recentMs);
+}
+
+/**
  * Which items to check now, and whether to check them now. Pure: the runner calls it on every
  * tick, the tests call it with any state they like.
  */
@@ -104,7 +114,7 @@ export function planChecks(
 	if (!state.ready) return { wait: "no_model" };
 	if (state.checking) return { wait: "checking" };
 	const ids = chosen.map(({ item }) => item.id);
-	if (state.frontBusy || (last !== undefined && now - last < limits.recentMs)) return { wait: "person_talking", items: ids };
+	if (personTalking(state, limits.recentMs)) return { wait: "person_talking", items: ids };
 	if (state.runsToday >= limits.dailyRuns) return { wait: "daily_cap", items: ids };
 	return { run: chosen.slice(0, MAX_ITEMS_PER_RUN) };
 }

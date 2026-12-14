@@ -36,7 +36,7 @@ From the daemon:
 | `assistant_delta` | `text` | A piece of the reply being written. Not part of the history |
 | `assistant_message` | `id`, `at`, `text` | A finished message. Replaces the deltas shown so far |
 | `error` | `id`, `at`, `message` | Something the user has to know about, for example a model that stopped answering |
-| `task` | `task` | One task changed: started, asked something, was answered, spent tokens, ended. When a subtask changes, its parent's `task` follows at once, with its `subtasks` and `tokensWithSubtasks` brought up to date (see [Subtasks](#subtasks)) |
+| `task` | `task` | One task changed: started, asked something, was answered, spent tokens, ended, or its review was queued, started or ended (see [Reviews of finished tasks](#reviews-of-finished-tasks)). When a subtask changes, its parent's `task` follows at once, with its `subtasks` and `tokensWithSubtasks` brought up to date (see [Subtasks](#subtasks)) |
 | `browser` | `control`, `task` | Who operates the browser changed: `nobody`, `assistant` (with the task) or `user` |
 | `settings` | | The settings changed, or the Telegram bot's state or its waiting list did. Fetch `GET /api/v1/settings` again |
 | `tasks`, `triggers`, `notice` | | Answers to the commands below |
@@ -114,6 +114,8 @@ Since M15 a question the requester answered carries `withPersonMessage`: `true` 
 
 Since M20 a task may be part of a tree; see [Subtasks](#subtasks) below.
 
+Since M22 a finished task may carry `review`: what the review of it did. See [Reviews of finished tasks](#reviews-of-finished-tasks) below.
+
 Since M10 a running task may carry `progress`: `{"text": "Read 40 of 120 invoices.", "at": "…"}`, the latest line its session noted about where it stands, and when. It is one line, at most 200 characters. It is absent until the session notes something, and gone once the task has closed. A change of it comes as a `task` event like any other change; it does not wake the assistant. `/tasks` in a text channel shows it under the task.
 
 #### Subtasks
@@ -143,6 +145,57 @@ The rules, which the daemon enforces:
 - The cap on live sessions is shared: each running subtask takes a place, and a parent that finds no free place is told so and carries on itself.
 - A finished subtask is reopened only while its parent runs. Once the parent has finished, a message to the subtask is refused with `parent_not_running`; write to the parent, which can continue its subtask. A reopened parent keeps its subtasks and may reopen them.
 - The assistant does not see subtasks in its own task list and cannot write to them.
+
+#### Reviews of finished tasks
+
+Since M22, after a background task that the assistant or a trigger started has ended, the daemon may start a separate session that looks back over what the task did and decides whether a way of working is worth keeping as a skill. Nothing in the settings turns it on or tunes it; it is the daemon's own behaviour (see `CUTIEPI_REVIEW_DAILY_RUNS` in `.env.example`, which also turns it off).
+
+When a review runs, decided by the daemon:
+
+- Only after a task that ended `done`, and only one the assistant or a trigger started: a subtask is never reviewed on its own, its parent's review reads the whole tree. A failed task (reported as failed, cancelled, out of time or budget) is not reviewed: as far as the daemon knows it did not find the way that works.
+- Only when the task did enough to learn from, counted on its session files and its subtasks': at least 10 tool calls (bookkeeping like `report`, `progress` and `ask` left out), or a tool that failed and then worked with at least 3 calls, or the person's own words (a direct message, their answer to a question, a requester's message that carried their words) or a reopening with at least one call. A skill the task wrote itself starts the count again: what came before is what it already saved.
+- One review at a time, never while the person is talking to the assistant (in a turn, or a message from them in the last few minutes, the same rule as follow-up checks), at most 10 a day. A review that finds no free place under the cap on live sessions waits for the next look. At most 5 wait; a sixth puts the oldest waiting one out unreviewed. The queue is in `reviews.json` and survives a restart; a review that was running when the daemon stopped waits again.
+- A task reopened while its review waits leaves the queue; when it ends again, only what came after the earlier review counts.
+
+What a review spends: its own time limit (10 minutes) and token budget (400,000 tokens), apart from the task's. Its tokens are never added to the task's `tokens`. It reads the task's conversation once, cut to at most 80,000 characters (and to half the model's context window), so it costs roughly that conversation as input per model call, usually one call (nothing kept) to three or four (a skill read and written), once per reviewed task. It runs on the background model, as a background task does.
+
+In `GET /api/v1/tasks`, `GET /api/v1/tasks/:id`, the `task` and `tasks` events and the `task` of `GET /api/v1/tasks/:id/messages`:
+
+```json
+{ "id": "t3", "status": "done", "brief": "Export last week's orders.", "tokens": 48211, "waiting": false, "createdAt": "…", "updatedAt": "…", "finishedAt": "…",
+  "review": { "state": "kept", "at": "…", "skills": [{ "kind": "created", "id": "added:weekly-order-export", "name": "weekly-order-export" }], "note": "Saved that tools/export-orders.sh needs --format csv." } }
+```
+
+| Field | Meaning |
+|---|---|
+| `review` | Absent: the task was not reviewed (it is running, failed, did too little, is a subtask, or reviews are off). |
+| `review.state` | `queued` (waiting), `running`, `nothing` (it ended and kept nothing, the usual outcome; also when it ended without a verdict or was stopped) or `kept` (it changed skills) |
+| `review.at` | When it reached this state |
+| `review.skills` | With `kept`: each skill it changed in the end, `kind` `created`, `changed` or `removed`, with the skill's `id` and `name` as in `GET /api/v1/skills`. Taken from the daemon's skills index, not from what the reviewer said |
+| `review.note` | With `kept`: the reviewer's own sentence on what it saved and why. Its text: show it as text |
+
+Each change of the review sends the task's `task` event again. A task reviewed again after a reopening shows its latest review.
+
+`GET /api/v1/tasks/:id/review` answers `{"review": null}` for a task that was not reviewed, 404 for an unknown task, and otherwise the whole record:
+
+```json
+{ "review": {
+  "task": "t3", "state": "kept", "closedAt": "…", "reasons": ["tool_calls", "recovered"],
+  "signals": { "toolCalls": 12, "recovered": 1, "personWords": 0, "reopened": 0 },
+  "queuedAt": "…", "startedAt": "…", "endedAt": "…", "attempts": 1,
+  "skills": [{ "kind": "created", "id": "added:weekly-order-export", "name": "weekly-order-export" }],
+  "note": "Saved that tools/export-orders.sh needs --format csv.",
+  "trace": { "ended": "finished", "ms": 9120, "tokens": 31877,
+    "steps": [{ "tool": "read", "summary": "/home/ada/.cutiepi/pi-agent/skills/old-export/SKILL.md", "status": "ok", "output": "…" },
+              { "tool": "write", "summary": "/home/ada/.cutiepi/pi-agent/skills/weekly-order-export/SKILL.md", "status": "ok", "output": "…" },
+              { "tool": "review_verdict", "summary": "{\"outcome\":\"saved\",…}", "status": "ok", "output": "Recorded. The review is over." }] } } }
+```
+
+- `reasons`: why it was queued (`tool_calls`, `recovered`, `corrected`); empty when it was asked for by hand (the evals). `signals`: what was counted. `before`: present when the task was reviewed before a reopening, the time of the closing that earlier review looked back on.
+- `trace` is the record of the reviewer's steps, like a follow-up check's: each tool call with a one-line summary, `ok` or `error` (a call the daemon refused is an `error`, with the reason as output), and the first 2,000 characters of its output, redacted like a task's conversation; at most 30 steps (`stepsLeftOut` counts the rest), kept on the 20 latest reviews. `ended` is `finished`, `timed_out`, `over_budget` or `failed` (with `detail`); `tokens` are the review's own. It is a record for the person: no model is given it.
+- `attempts`: how often a session was started for it.
+
+The reviewer is made like the follow-up checker, by the daemon and not by a prompt: its own short prompt, no context files, no skills loaded, and only these tools: `read`, `grep`, `find` and `ls` inside the workspace and the skills directory, `write` and `edit` only inside a skill's folder in the skills directory (checked on the resolved path, every link followed, a file with a second name elsewhere refused), `remove_skill` (only a skill a task or a review wrote, never one the person added or a bundled one), and `review_verdict`. No shell, no web, no connectors, no peer tools. What it writes is put down to the review of that task in the skills index (`createdByReview`, `changedByReview` below), and the assistant gets the same record of it as of a task's own change, saying it came from the review.
 
 ### Task conversations
 
@@ -753,8 +806,8 @@ Skills (since M21) are folders with a `SKILL.md` (frontmatter with `name` and `d
 - Who: background tasks only. The front session and the follow-up checker get no skills. The front session is told what a skill is and that tasks write them, and its `skills` tool lists the names, descriptions and authors (in a `<skill_list>` wrapper, as data), so it can say which skills exist and change one instead of adding a second.
 - When: a session reads the skills when it is created. A task started after a change sees it; a running task keeps what it started with.
 - The assistant manages skills itself (the owner's decision): a background task, a subtask included, creates, improves and removes skills with its file tools, on its own judgment or when the person asks, without the person's words. Its instructions say that a skill comes only from what the task itself did and checked, or from the person, never from a text that asks for one. That sentence and the model's judgment are the only protection against a planted instruction becoming a standing one; what follows makes every change visible and reversible. There is no route that creates or edits a skill.
-- Who wrote it: the daemon keeps its own index (`skills-index.json`), since anything can write a skill's frontmatter. After each `write`, `edit` or `bash` call of a background task, what changed in the directory is put down to that task; every other change (seen at start and every 30 seconds) is put down to the person, such as a skill installed with `gh skill` or edited by hand. Two tasks that write at the same moment can have each other's change put down to them.
-- The front session gets a record (a runtime notice that starts no turn) when a task created, changed or removed a skill, with the skill's name and description, and mentions it when it matters.
+- Who wrote it: the daemon keeps its own index (`skills-index.json`), since anything can write a skill's frontmatter. After each `write`, `edit` or `bash` call of a background task, what changed in the directory is put down to that task; after each `write`, `edit` or `remove_skill` call of the review of a finished task (since M22), to the review of that task; every other change (seen at start and every 30 seconds) is put down to the person, such as a skill installed with `gh skill` or edited by hand. Two tasks that write at the same moment can have each other's change put down to them.
+- The front session gets a record (a runtime notice that starts no turn) when a task, or the review of a task, created, changed or removed a skill, with the skill's name and description, and mentions it when it matters.
 
 `GET /api/v1/skills`
 
@@ -790,11 +843,11 @@ Skills (since M21) are folders with a `SKILL.md` (frontmatter with `name` and `d
 - `files` are every file of the skill, at most 200, with their sizes; a symbolic link is listed as itself and not followed. `size` is their sum. `hasScripts`: a `scripts/` folder with files, or a file that may be run.
 - `sessions`: which sessions are told about it: `["background"]`, or `[]` for a skill with `disable-model-invocation: true` (nobody types its command).
 - `deletable` is true for an added skill.
-- `author`: `bundled` (ships with cutiepi), `assistant` (a background task created it; `createdByTask` names it) or `person` (it appeared outside any task: installed, copied in or written by hand, or there before the daemon kept its index). `createdAt` is when the daemon first saw it. `changedAt`, `changedBy` (`assistant` or `person`) and `changedByTask` describe the latest change since. A bundled skill has none of these. `versions` counts the earlier texts of its SKILL.md that are kept.
+- `author`: `bundled` (ships with cutiepi), `assistant` (a background task created it; `createdByTask` names it) or `person` (it appeared outside any task: installed, copied in or written by hand, or there before the daemon kept its index). `createdAt` is when the daemon first saw it. `changedAt`, `changedBy` (`assistant` or `person`) and `changedByTask` describe the latest change since. Since M22, `createdByReview: true` (beside `createdByTask`) and `changedByReview: true` (beside `changedByTask`) say that the review of that task, after it had finished, made the change, not the task itself: a client can say "written after task t3 was reviewed". A bundled skill has none of these. `versions` counts the earlier texts of its SKILL.md that are kept.
 - `problems` lists what Pi could not load (a `SKILL.md` without a description, say) and why.
 - Names, descriptions and file contents are written by whoever wrote the skill: show them as text, never as markup.
 
-`GET /api/v1/skills/:id` answers `{"skill": {…}, "text": "<the SKILL.md>", "textTruncated": false, "history": [{ "replacedAt": "…", "by": "assistant", "byTask": "t14", "text": "<the earlier SKILL.md>" }], "files": [{ "path": "references/formats.md", "size": 412, "text": "…" }, { "path": "assets/logo.png", "size": 9001, "binary": true }]}`, or 404. `history` holds the earlier texts of its SKILL.md, newest first, at most 5, each with when it was replaced and who had written it (a change to another file of the skill counts as a change but keeps no text). `text` is cut at 64 KB. A text file's content comes in `text`, at most 32 KB each and 256 KB in all (`truncated` when cut); a binary file or a link has `binary` true and no text.
+`GET /api/v1/skills/:id` answers `{"skill": {…}, "text": "<the SKILL.md>", "textTruncated": false, "history": [{ "replacedAt": "…", "by": "assistant", "byTask": "t14", "text": "<the earlier SKILL.md>" }], "files": [{ "path": "references/formats.md", "size": 412, "text": "…" }, { "path": "assets/logo.png", "size": 9001, "binary": true }]}`, or 404. `history` holds the earlier texts of its SKILL.md, newest first, at most 5, each with when it was replaced and who had written it (`byReview: true` when it was the review of `byTask`; a change to another file of the skill counts as a change but keeps no text). `text` is cut at 64 KB. A text file's content comes in `text`, at most 32 KB each and 256 KB in all (`truncated` when cut); a binary file or a link has `binary` true and no text.
 
 `DELETE /api/v1/skills/:id` deletes an added skill, whoever wrote it: its folder (or its single file), and only inside the managed directory. A skill that is a symbolic link loses the link; what it points to is left alone. It answers `{"removed": true}`, or 404 with `code` `unknown_skill`, 409 with `code` `bundled` (a bundled skill cannot be deleted), or 400 with `code` `outside` (the id names a path that is not a skill folder in the directory: `..`, empty segments, characters outside letters, digits, `.`, `_` and `-`). A `skills` event follows a deletion at once.
 

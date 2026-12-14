@@ -5,6 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { SubtaskView, TaskDetail, TaskView } from "./channel.ts";
 import type { Ledger, Task } from "./ledger.ts";
+import type { ReviewView } from "./reviews.ts";
 
 /** A result longer than this is cut in the detail view. The file has all of it. */
 const RESULT_VIEW_CHARS = 100_000;
@@ -16,7 +17,8 @@ const reopenings = (task: Task) => task.events?.filter((event) => event.kind ===
 
 const waitingOf = (task: Task) => task.status === "running" && task.questions.some((question) => question.answer === undefined);
 
-export function taskView(ledger: Ledger, task: Task): TaskView {
+/** `review`: what the review of the task did, when it was reviewed (M22). */
+export function taskView(ledger: Ledger, task: Task, review?: ReviewView): TaskView {
 	const subtasks = ledger.subtasksOf(task.id);
 	return {
 		id: task.id,
@@ -34,6 +36,7 @@ export function taskView(ledger: Ledger, task: Task): TaskView {
 		...(task.parent ? { parent: task.parent } : {}),
 		...(task.stoppedByParent ? { stoppedByParent: true as const } : {}),
 		...(subtasks.length > 0 ? { subtasks: subtasks.map(subtaskView), tokensWithSubtasks: ledger.treeTokens(task.id) } : {}),
+		...(review ? { review } : {}),
 	};
 }
 
@@ -47,10 +50,10 @@ function subtaskView(task: Task): SubtaskView {
 	};
 }
 
-export function taskDetail(ledger: Ledger, task: Task): TaskDetail {
+export function taskDetail(ledger: Ledger, task: Task, review?: ReviewView): TaskDetail {
 	const result = existsSync(task.resultPath) ? readFileSync(task.resultPath, "utf8") : undefined;
 	return {
-		...taskView(ledger, task),
+		...taskView(ledger, task, review),
 		...(task.summary ? { summary: task.summary } : {}),
 		questions: task.questions.map((question) => ({ ...question })),
 		...(result !== undefined ? { result: result.slice(0, RESULT_VIEW_CHARS), ...(result.length > RESULT_VIEW_CHARS ? { resultTruncated: true } : {}) } : {}),

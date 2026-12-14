@@ -2,6 +2,7 @@
 // No Pi imports here.
 
 import type { FollowupView } from "./followups.ts";
+import type { ReviewView } from "./reviews.ts";
 
 /** Sent by a client. */
 export type ClientMessage =
@@ -55,6 +56,11 @@ export interface TaskView {
 	subtasks?: SubtaskView[];
 	/** On a task that started subtasks: its own tokens plus all of its subtasks', over all openings. The token budget is measured against this. */
 	tokensWithSubtasks?: number;
+	/**
+	 * On a finished top-level task: what the review of it did (M22). `queued`, `running`, `nothing`
+	 * (nothing was kept), or `kept` with the skills it changed. Absent: it was not reviewed.
+	 */
+	review?: ReviewView;
 }
 
 /** A subtask as its parent's view lists it. `brief` is cut at 200 characters, enough for a label. */

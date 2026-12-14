@@ -5,6 +5,8 @@
 //
 // - After every `write`, `edit` or `bash` call of a background task, the skills directory is
 //   compared with the index; what is new, changed or gone is put down to that task.
+// - After every `write`, `edit` or `remove_skill` call of the review of a finished task (M22), the
+//   same, put down to the review of that task (`review: true` beside the task's id).
 // - Every other change (seen at the daemon's start and when it looks every 30 seconds while no
 //   task's write is running) is put down to the person: a skill installed with `gh skill`, copied
 //   in, or edited by hand.
@@ -22,6 +24,8 @@ export const HISTORY_MAX = 5;
 const TEXT_MAX = 64 * 1024;
 /** The tools that can write files. */
 const WRITERS = new Set(["write", "edit", "bash"]);
+/** The tools of a task's review that can change a skill (src/reviewer.ts). */
+const REVIEW_WRITERS = new Set(["write", "edit", "remove_skill"]);
 
 export interface SkillVersion {
 	/** When this version was replaced. */
@@ -29,6 +33,8 @@ export interface SkillVersion {
 	/** Who had written it. */
 	by: "assistant" | "person";
 	byTask?: string;
+	/** Written by the review of `byTask` after it had finished, not by the task itself. */
+	byReview?: true;
 	text: string;
 }
 
@@ -36,9 +42,11 @@ interface Entry {
 	author: "assistant" | "person";
 	createdAt: string;
 	createdByTask?: string;
+	createdByReview?: true;
 	changedAt?: string;
 	changedBy?: "assistant" | "person";
 	changedByTask?: string;
+	changedByReview?: true;
 	fingerprint: string;
 	text: string;
 	history: SkillVersion[];
@@ -51,6 +59,16 @@ export interface SkillChange {
 	description: string;
 	by: "assistant" | "person";
 	task?: string;
+	/** The change was made by the review of `task` after it had finished, not by the task itself. */
+	review?: true;
+}
+
+/** Whose look a scan is: a task's (or its review's), the person's, or the first look at the start. */
+export interface ScanBy {
+	task?: string;
+	/** With `task`: the review of that task made the change. */
+	review?: boolean;
+	initial?: boolean;
 }
 
 const fingerprint = (skill: SkillView) => `${skill.modifiedAt}|${skill.size}|${skill.files.map((file) => `${file.path}:${file.size}`).join(",")}`;
@@ -101,9 +119,10 @@ export class SkillTracker {
 	 * Compares the directory with the index. Changes are put down to `task` when given (the
 	 * assistant), else to the person. Returns them, and tells the listeners.
 	 */
-	scan(by: { task?: string; initial?: boolean } = {}): SkillChange[] {
+	scan(by: ScanBy = {}): SkillChange[] {
 		const at = this.now().toISOString();
 		const who: "assistant" | "person" = by.task ? "assistant" : "person";
+		const review = by.task && by.review ? { review: true as const } : {};
 		const current = this.list().filter((skill) => skill.source === "added");
 		const changes: SkillChange[] = [];
 		const seen = new Set<string>();
@@ -117,11 +136,12 @@ export class SkillTracker {
 					author: who,
 					createdAt: by.initial ? skill.modifiedAt : at,
 					...(by.task ? { createdByTask: by.task } : {}),
+					...(review.review ? { createdByReview: true as const } : {}),
 					fingerprint: print,
 					text: readText(skill.location),
 					history: [],
 				};
-				if (!by.initial) changes.push({ kind: "created", id: skill.id, name: skill.name, description: skill.description, by: who, ...(by.task ? { task: by.task } : {}) });
+				if (!by.initial) changes.push({ kind: "created", id: skill.id, name: skill.name, description: skill.description, by: who, ...(by.task ? { task: by.task } : {}), ...review });
 				continue;
 			}
 			if (entry.fingerprint === print) continue;
@@ -129,7 +149,11 @@ export class SkillTracker {
 			if (text !== entry.text) {
 				const previousBy = entry.changedBy ?? entry.author;
 				const previousTask = entry.changedBy ? entry.changedByTask : entry.createdByTask;
-				entry.history = [{ replacedAt: at, by: previousBy, ...(previousTask ? { byTask: previousTask } : {}), text: entry.text }, ...entry.history].slice(0, HISTORY_MAX);
+				const previousReview = entry.changedBy ? entry.changedByReview : entry.createdByReview;
+				entry.history = [
+					{ replacedAt: at, by: previousBy, ...(previousTask ? { byTask: previousTask } : {}), ...(previousTask && previousReview ? { byReview: true as const } : {}), text: entry.text },
+					...entry.history,
+				].slice(0, HISTORY_MAX);
 				entry.text = text;
 			}
 			entry.fingerprint = print;
@@ -137,13 +161,15 @@ export class SkillTracker {
 			entry.changedBy = who;
 			if (by.task) entry.changedByTask = by.task;
 			else delete entry.changedByTask;
-			changes.push({ kind: "changed", id: skill.id, name: skill.name, description: skill.description, by: who, ...(by.task ? { task: by.task } : {}) });
+			if (review.review) entry.changedByReview = true;
+			else delete entry.changedByReview;
+			changes.push({ kind: "changed", id: skill.id, name: skill.name, description: skill.description, by: who, ...(by.task ? { task: by.task } : {}), ...review });
 		}
 		for (const id of Object.keys(this.entries)) {
 			if (seen.has(id)) continue;
 			const known = this.names.get(id) ?? { name: id.replace(/^added:/, ""), description: "" };
 			delete this.entries[id];
-			changes.push({ kind: "removed", id, name: known.name, description: known.description, by: who, ...(by.task ? { task: by.task } : {}) });
+			changes.push({ kind: "removed", id, name: known.name, description: known.description, by: who, ...(by.task ? { task: by.task } : {}), ...review });
 		}
 		if (changes.length > 0 || by.initial) this.write();
 		if (changes.length > 0) for (const listener of this.listeners) listener(changes);
@@ -165,9 +191,11 @@ export class SkillTracker {
 				author: entry.author,
 				createdAt: entry.createdAt,
 				...(entry.createdByTask ? { createdByTask: entry.createdByTask } : {}),
+				...(entry.createdByTask && entry.createdByReview ? { createdByReview: true as const } : {}),
 				...(entry.changedAt ? { changedAt: entry.changedAt } : {}),
 				...(entry.changedBy ? { changedBy: entry.changedBy } : {}),
 				...(entry.changedByTask ? { changedByTask: entry.changedByTask } : {}),
+				...(entry.changedByTask && entry.changedByReview ? { changedByReview: true as const } : {}),
 				versions: entry.history.length,
 			};
 		});
@@ -183,17 +211,22 @@ export class SkillTracker {
 		return () => this.listeners.delete(listener);
 	}
 
-	/** Watches a background task's writes: after each, what changed in the skills is put down to it. */
-	watch(taskId: string): ExtensionFactory {
+	/**
+	 * Watches a background task's writes: after each, what changed in the skills is put down to it.
+	 * With `review`, the session is the review of that finished task, and the changes are put down to
+	 * the review; its tool that removes a skill counts as a write too.
+	 */
+	watch(taskId: string, options: { review?: boolean } = {}): ExtensionFactory {
+		const writers = options.review ? REVIEW_WRITERS : WRITERS;
 		return (pi) => {
 			pi.on("tool_call", async (event) => {
-				if (WRITERS.has(event.toolName)) this.inFlight++;
+				if (writers.has(event.toolName)) this.inFlight++;
 				return undefined;
 			});
 			pi.on("tool_execution_end", async (event) => {
-				if (!WRITERS.has(event.toolName)) return;
+				if (!writers.has(event.toolName)) return;
 				this.inFlight = Math.max(0, this.inFlight - 1);
-				this.scan({ task: taskId });
+				this.scan({ task: taskId, ...(options.review ? { review: true } : {}) });
 			});
 		};
 	}

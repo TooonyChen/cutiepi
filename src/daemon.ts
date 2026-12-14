@@ -45,7 +45,7 @@ import { TaskFeed } from "./task-feed.ts";
 import { taskDetail, taskView } from "./task-views.ts";
 import { SUBTASKS_NOTE } from "./subtasks.ts";
 import { HISTORY_TOOLS_NOTE, OUTWARD_STEPS_NOTE, TALK_REFUSAL_REASONS, TASK_CONVERSATION_NOTE, type TalkResult } from "./task-talk.ts";
-import { backgroundModel, checkerModel, mainModel, type ModelSlot, searchTarget } from "./settings.ts";
+import { backgroundModel, checkerModel, mainModel, modelConfigIn, type ModelSlot, searchTarget } from "./settings.ts";
 import { SettingsController } from "./settings-controller.ts";
 import { SettingsStore } from "./settings-store.ts";
 import { TelegramLink } from "./telegram-lifecycle.ts";
@@ -56,6 +56,8 @@ import { createWebSearchTool, createWebTools, searchApiBody, WEB_SEARCH_NOTE, WE
 import { type EndpointSearchResult, type EndpointSearchTarget, endpointSearch } from "./endpoint-search.ts";
 import { ENDPOINT_SEARCH_CAPS, SearchRouter } from "./search-router.ts";
 import { DEFAULT_FOLLOWUP_LIMITS } from "./followup-runner.ts";
+import { DEFAULT_REVIEW_LIMITS } from "./review-runner.ts";
+import { type Reviews, startReviews } from "./review-service.ts";
 import { type Followups, startFollowups } from "./followup-service.ts";
 import { createFollowupTools } from "./followup-tools.ts";
 import { describeVerdict, type GuardVerdict, RETRY_NOTICE, silenceVerdict, turnVerdict } from "./turn-guard.ts";
@@ -86,6 +88,8 @@ export interface Daemon {
 	readonly triggers: TriggerRunner;
 	/** What the assistant keeps an eye on, and the runner that checks it. */
 	readonly followups: Followups;
+	/** The reviews of finished tasks, and the runner that decides when one runs (M22). */
+	readonly reviews: Reviews;
 	readonly outbox: Outbox;
 	readonly timeline: Timeline;
 	/** Present when background sessions have a browser. */
@@ -188,6 +192,8 @@ export interface DaemonOptions {
 	topTasksOnMainModel?: boolean;
 	/** The skills that ship with cutiepi: a test points it at a folder of its own. */
 	bundledSkillsDir?: string;
+	/** Runs the reviews of finished tasks on the main model: an eval judges the reviewer while the task it reviews is scripted. */
+	reviewsOnMainModel?: boolean;
 }
 
 export async function startDaemon(config: Config, log: (line: string) => void = () => {}, options: DaemonOptions = {}): Promise<Daemon> {
@@ -347,7 +353,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	skillTracker.onChange((changes) => {
 		skillsChanged();
 		// The front session hears what tasks did to the skills, as a record that starts no turn.
-		const byTasks = changes.flatMap((change) => (change.by === "assistant" && change.task ? [{ kind: change.kind, task: change.task, name: change.name, description: change.description }] : []));
+		const byTasks = changes.flatMap((change) =>
+			change.by === "assistant" && change.task ? [{ kind: change.kind, task: change.task, ...(change.review ? { review: true } : {}), name: change.name, description: change.description }] : [],
+		);
 		if (byTasks.length === 0) return;
 		const record = renderSkillRecord(byTasks);
 		if (rotating) heldRecords.push(record);
@@ -377,6 +385,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		),
 	];
 
+	/** The model a background session runs on: the background model (an eval may put top-level tasks on the main model). */
+	const taskSlot = (subtask: boolean): ModelSlot => (options.topTasksOnMainModel && !subtask ? "main" : "background");
+	/** The model the review of a finished task runs on: the one a background task gets, the background model (an eval may put it on the main model). */
+	const reviewSlot: ModelSlot = options.reviewsOnMainModel ? "main" : "background";
+
 	const bus = new Bus();
 	/** The model call records of background sessions, by task. */
 	const workerCalls = new Map<string, ModelLog>();
@@ -403,7 +416,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			workerCalls.set(taskId, calls);
 			// web_search whenever a search is available to the background model; an endpoint search's tokens count against the task.
 			const search = searchToolFor("background", { per: "task", charge: (usage) => supervisor.chargeTask(taskId, usage), withFetch: false, calls });
-			const session = await createSession(await sessionDeps(options.topTasksOnMainModel && !subtask ? "main" : "background"), {
+			const session = await createSession(await sessionDeps(taskSlot(subtask)), {
 				cwd: config.workspaceDir,
 				appendSystemPrompt: [
 					PEER_PROTOCOL_NOTE,
@@ -508,6 +521,34 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		redact,
 		log,
 	});
+
+	// ---------- reviews of finished tasks ----------
+
+	const reviews: Reviews = startReviews({
+		dataDir: config.dataDir,
+		workspaceDir: config.workspaceDir,
+		skillsDir: paths.skillsDir,
+		limits: config.reviews ?? DEFAULT_REVIEW_LIMITS,
+		// The follow-up runner's rule for when the person is talking.
+		recentMs: (config.followups ?? DEFAULT_FOLLOWUP_LIMITS).recentMs,
+		ledger,
+		supervisor,
+		skills,
+		tracker: skillTracker,
+		skillViews,
+		// Exactly as a background task gets its model: a runtime of its own on the background model, read when the review starts.
+		sessionDeps: () => sessionDeps(reviewSlot),
+		contextWindow: () => modelConfigIn(settings.effective, reviewSlot)?.contextWindow ?? config.model.contextWindow,
+		calls: modelLog,
+		requestLog,
+		front: () => ({ busy: front.session.isStreaming || rotating }),
+		lastPersonAt: () => lastPersonAt,
+		ready: () => models.ready,
+		redact,
+		log,
+	});
+	/** What the review of a task did, for its view. */
+	const reviewOf = (taskId: string) => reviews.store.view(taskId);
 
 	/** A task's whole conversation as the person reads it. Undefined when there is no such task. */
 	function readTaskConversation(taskId: string): TaskEntryView[] | undefined {
@@ -656,6 +697,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				setTimeout(checkRotation, 0);
 				// A follow-up finding that waited for the turn to end is handed over now.
 				setTimeout(() => followups.runner.flush(), 0);
+				// A review that waited for the person is looked at again; it still waits while they write.
+				setTimeout(() => reviews.runner.tick(), 0);
 				// A turn the guard stopped may be started again. What started it still holds then.
 				if (guarding) return;
 				retriedAfterSilence = false;
@@ -826,7 +869,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				receiveUserMessage(message.text, respond);
 				break;
 			case "list_tasks":
-				respond({ type: "tasks", tasks: ledger.list().map((task) => taskView(ledger, task)) });
+				respond({ type: "tasks", tasks: ledger.list().map((task) => taskView(ledger, task, reviewOf(task.id))) });
 				break;
 			case "task_message":
 				talkToTask(message.taskId, message.text).then(
@@ -948,17 +991,18 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			return { entries: page.entries.map(messageView), hasMore: page.hasMore };
 		},
 		sendUserMessage: (text) => receiveUserMessage(text, (message) => channel?.send(message)),
-		tasks: () => ledger.list().map((task) => taskView(ledger, task)),
+		tasks: () => ledger.list().map((task) => taskView(ledger, task, reviewOf(task.id))),
 		task: (id) => {
 			const task = ledger.get(id);
-			return task ? taskDetail(ledger, task) : undefined;
+			return task ? taskDetail(ledger, task, reviewOf(id)) : undefined;
 		},
+		taskReview: (id) => (ledger.get(id) ? (reviews.store.get(id) ?? null) : undefined),
 		cancelTask: (id) => supervisor.kill(id, "cancelled by the user"),
 		taskConversation: (id, options) => {
 			const task = ledger.get(id);
 			const entries = readTaskConversation(id);
 			if (!task || !entries) return undefined;
-			return { task: taskView(ledger, task), live: supervisor.isLive(id), ...pageConversation(entries, options) };
+			return { task: taskView(ledger, task, reviewOf(id)), live: supervisor.isLive(id), ...pageConversation(entries, options) };
 		},
 		talkToTask,
 		triggers: triggerViews,
@@ -1087,14 +1131,19 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	channel = userChannel;
 	// A client with a task list keeps it current without asking again.
 	ledger.onChange((task) => {
-		userChannel.send({ type: "task", task: taskView(ledger, task) });
+		userChannel.send({ type: "task", task: taskView(ledger, task, reviewOf(task.id)) });
 		feed.changed(task.id);
 		// A parent task shows its subtasks, their status and their tokens, and its conversation shows them start and end.
 		const parent = task.parent ? ledger.get(task.parent) : undefined;
 		if (parent) {
-			userChannel.send({ type: "task", task: taskView(ledger, parent) });
+			userChannel.send({ type: "task", task: taskView(ledger, parent, reviewOf(parent.id)) });
 			feed.changed(parent.id);
 		}
+	});
+	// A review queued, started or ended changes what the task's view shows, though the ledger did not change.
+	reviews.store.onChange((taskId) => {
+		const task = ledger.get(taskId);
+		if (task) userChannel.send({ type: "task", task: taskView(ledger, task, reviewOf(taskId)) });
 	});
 	const followupsChanged = () => userChannel.send({ type: "followups_changed", followups: followups.store.list().map(followups.view) });
 	followups.store.onChange(followupsChanged);
@@ -1393,6 +1442,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const rotationTimer = config.rotation.checkIntervalMs > 0 ? setInterval(checkRotation, config.rotation.checkIntervalMs) : undefined;
 	// Everything a check asks about exists from here on.
 	followups.runner.start();
+	// Reviews that waited when the daemon stopped are looked at again.
+	reviews.runner.start();
 	connectors.start();
 	// A task that writes or removes a skill changes the list; clients hear of it within a while.
 	const skillsTimer = setInterval(() => {
@@ -1420,6 +1471,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		index,
 		triggers,
 		followups,
+		reviews,
 		outbox,
 		timeline,
 		browser,
@@ -1433,6 +1485,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			feed.stop();
 			triggers.stop();
 			followups.runner.stop();
+			reviews.runner.stop();
 			await telegramLink.stop();
 			await index.idle();
 			front.unbindFromChannel();

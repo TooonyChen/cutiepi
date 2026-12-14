@@ -388,6 +388,8 @@ export function renderTaskTalkRecord(record: TaskTalkRecord): string {
 export interface SkillRecord {
 	kind: "created" | "changed" | "removed";
 	task: string;
+	/** The review of the finished task made the change (M22), not the task itself. */
+	review?: boolean;
 	name: string;
 	description: string;
 }
@@ -403,7 +405,7 @@ export function renderSkillRecord(records: readonly SkillRecord[]): string {
 		const task = record.task.replace(/[^\w.:-]/g, "");
 		const name = record.name.replace(/[^\w.-]/g, "");
 		const description = record.description.trim() ? `: ${neutraliseTags(record.description.replace(/\s+/g, " ").slice(0, 300), [...ALL_WRAPPER_TAGS, "skill_list", "web_content"])}` : "";
-		return `- Task ${task} ${verbs[record.kind]} the skill ${name}${record.kind === "removed" ? "" : description}`;
+		return `- ${record.review ? `The review of task ${task}, after it had finished,` : `Task ${task}`} ${verbs[record.kind]} the skill ${name}${record.kind === "removed" ? "" : description}`;
 	});
 	return [
 		"<runtime_notice>",

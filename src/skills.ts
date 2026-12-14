@@ -58,9 +58,13 @@ export interface SkillView {
 	changedAt?: string;
 	/** The task that created it, when the assistant did. */
 	createdByTask?: string;
+	/** Set when the review of `createdByTask`, after that task had finished, created it (M22), not the task itself. */
+	createdByReview?: true;
 	/** Who made the latest change after it was created, and which task when it was the assistant. */
 	changedBy?: "assistant" | "person";
 	changedByTask?: string;
+	/** Set when the review of `changedByTask` made the latest change. */
+	changedByReview?: true;
 	/** Earlier versions of its SKILL.md that are kept (at most 5). */
 	versions: number;
 }
@@ -266,13 +270,16 @@ const SKILL_LIST_MAX = 100;
  */
 const AUTHOR_LABELS: Record<SkillAuthor, string> = { bundled: "ships with cutiepi", assistant: "written by a task", person: "added by the person" };
 
-export function renderSkillList(skills: ReadonlyArray<Pick<SkillView, "name" | "description" | "sessions"> & Partial<Pick<SkillView, "author" | "createdByTask" | "changedBy" | "changedByTask">>>): string {
+export function renderSkillList(
+	skills: ReadonlyArray<Pick<SkillView, "name" | "description" | "sessions"> & Partial<Pick<SkillView, "author" | "createdByTask" | "createdByReview" | "changedBy" | "changedByTask" | "changedByReview">>>,
+): string {
 	const seen = skills.filter((skill) => skill.sessions.length > 0);
 	if (seen.length === 0) return "There are no skills yet.";
 	const label = (skill: (typeof seen)[number]) => {
 		if (!skill.author) return "";
-		const by = `${AUTHOR_LABELS[skill.author]}${skill.createdByTask ? ` (${skill.createdByTask})` : ""}`;
-		const changed = skill.changedBy ? `, last changed by ${skill.changedBy === "assistant" ? `a task${skill.changedByTask ? ` (${skill.changedByTask})` : ""}` : "the person"}` : "";
+		const by = `${AUTHOR_LABELS[skill.author]}${skill.createdByTask ? ` (${skill.createdByReview ? `the review of ${skill.createdByTask}` : skill.createdByTask})` : ""}`;
+		const changedTask = skill.changedByTask ? ` (${skill.changedByReview ? `the review of ${skill.changedByTask}` : skill.changedByTask})` : "";
+		const changed = skill.changedBy ? `, last changed by ${skill.changedBy === "assistant" ? `a task${changedTask}` : "the person"}` : "";
 		return ` [${by}${changed}]`;
 	};
 	const lines = seen.slice(0, SKILL_LIST_MAX).map((skill) => `- ${skill.name}${label(skill)}: ${skill.description.replace(/\s+/g, " ")}`);

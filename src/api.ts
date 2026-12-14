@@ -16,6 +16,7 @@ import { mountVoiceRoutes, VOICE_TRANSCRIPTIONS_PATH, type VoiceApiDeps } from "
 import { type FollowupApiDeps, mountFollowupRoutes } from "./followup-api.ts";
 import { type ConnectorApiDeps, mountConnectorRoutes, mountOAuthCallback } from "./connector-api.ts";
 import { mountSkillRoutes, type SkillsApiDeps } from "./skills-api.ts";
+import type { Review } from "./reviews.ts";
 
 export const API_VERSION = 1;
 const WEBHOOK_MAX_BYTES = 256 * 1024;
@@ -64,6 +65,11 @@ export interface ApiDeps {
 	taskConversation(id: string, options: { limit: number; before?: number; after?: number }): { task: TaskView; live: boolean; entries: TaskEntryView[]; hasMore: boolean } | undefined;
 	/** The person's own words to a task: they answer its question, steer it, or reopen it. */
 	talkToTask(id: string, text: string): Promise<TalkResult>;
+	/**
+	 * The review of a finished task (M22), with the record of its steps. Undefined when there is no
+	 * such task, null when the task was not reviewed. Absent: no review route.
+	 */
+	taskReview?(id: string): Review | null | undefined;
 	triggers(): TriggerView[];
 	/** Creates or replaces a trigger. Throws TriggerError when the input is not valid. */
 	setTrigger(input: TriggerInput): { view: TriggerView; secret?: string };
@@ -226,6 +232,10 @@ export function createApi(deps: ApiDeps): Hono {
 		if ("outcome" in result) return c.json({ delivered: true, ...result }, 202);
 		const refusal = { delivered: false, code: result.refused, reason: TALK_REFUSAL_REASONS[result.refused] };
 		return result.refused === "unknown_task" ? c.json({ ...fail("there is no such task"), ...refusal }, 404) : c.json(refusal, 409);
+	});
+	api.get("/tasks/:id/review", (c) => {
+		const review = deps.taskReview?.(c.req.param("id"));
+		return review === undefined ? c.json(fail("there is no such task"), 404) : c.json({ review });
 	});
 	api.post("/tasks/:id/cancel", async (c) => {
 		const id = c.req.param("id");

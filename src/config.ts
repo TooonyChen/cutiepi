@@ -6,6 +6,7 @@ import type { BrowserConfig } from "./browser.ts";
 import type { Effort } from "./effort.ts";
 import type { SearchShape } from "./endpoint-search.ts";
 import { DEFAULT_FOLLOWUP_LIMITS, type FollowupLimits } from "./followup-runner.ts";
+import { DEFAULT_REVIEW_LIMITS, type ReviewLimits } from "./review-runner.ts";
 import { parseQuietHours } from "./outbox.ts";
 import type { VoiceStyle } from "./voice-formats.ts";
 import type { VoiceDraft } from "./voice-settings.ts";
@@ -96,6 +97,11 @@ export interface Config {
 	gh?: string;
 	/** When follow-ups are checked and what a check may spend. Absent: DEFAULT_FOLLOWUP_LIMITS. */
 	followups?: FollowupLimits;
+	/**
+	 * The reviews of finished tasks (M22): how many a day (0 turns them off) and what one may spend.
+	 * Only the daily count comes from the environment (CUTIEPI_REVIEW_DAILY_RUNS). Absent: DEFAULT_REVIEW_LIMITS.
+	 */
+	reviews?: ReviewLimits;
 	limits: {
 		/** Background sessions that may run at the same time. */
 		maxLiveSessions: number;
@@ -340,6 +346,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 		...optional("oauthRedirectUrl", text(env, "CUTIEPI_OAUTH_REDIRECT_URL")),
 		...optional("gh", text(env, "CUTIEPI_GH")),
 		followups: followupLimits(env),
+		reviews: { ...DEFAULT_REVIEW_LIMITS, dailyRuns: integer(env, "CUTIEPI_REVIEW_DAILY_RUNS", DEFAULT_REVIEW_LIMITS.dailyRuns) },
 		rotation: {
 			atTokens: integer(env, "CUTIEPI_ROTATE_AT_TOKENS", Math.round(contextWindow * 0.6)),
 			hardAtTokens: integer(env, "CUTIEPI_ROTATE_HARD_AT_TOKENS", Math.round(contextWindow * 0.85)),

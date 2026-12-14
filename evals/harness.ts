@@ -11,6 +11,8 @@ import { type Config, dataPaths } from "../src/config.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import type { Task } from "../src/ledger.ts";
 import { DEFAULT_FOLLOWUP_LIMITS } from "../src/followup-runner.ts";
+import { DEFAULT_REVIEW_LIMITS } from "../src/review-runner.ts";
+import type { Review } from "../src/reviews.ts";
 import type { Followup } from "../src/followups.ts";
 import { parseQuietHours } from "../src/outbox.ts";
 import { Notes } from "../src/notes.ts";
@@ -107,6 +109,12 @@ export interface CaseContext<Name extends string = string> {
 	delegate(brief: string, options?: { wait?: boolean }): Promise<{ taskId: string; said: string[] }>;
 	/** The person writes to a task directly, as from its view in the app; waits until the assistant has come to rest. */
 	tellTask(taskId: string, text: string): Promise<string[]>;
+	/**
+	 * Reviews a finished task now (M22), whether or not the runtime would have queued it, waits for
+	 * the review to end, and returns its record. The reviewer runs on the model under test when the
+	 * case sets `reviewerOnModelUnderTest`, on the scripted background model otherwise.
+	 */
+	review(taskId: string): Promise<Review>;
 	/** Waits until `check` holds, for at most `timeoutMs` (30 seconds by default). */
 	until(check: () => boolean, what: string, timeoutMs?: number): Promise<void>;
 	/**
@@ -173,6 +181,11 @@ export interface EvalCase {
 	 * scripted (with `worker`): the case judges a parent task as well as the front session.
 	 */
 	parentOnModelUnderTest?: boolean;
+	/**
+	 * The review of a finished task runs on the model under test, while the task itself stays scripted
+	 * (with `worker`): the case judges the reviewer. Reviews run only when the case asks (`ctx.review`).
+	 */
+	reviewerOnModelUnderTest?: boolean;
 	/** Files put in the workspace before the daemon starts, by path relative to it. */
 	workspace?: Record<string, string>;
 	/** Connectors added before the case starts, each served by a scripted MCP server (test/support/fake-mcp.ts). */
@@ -188,6 +201,7 @@ export function evalCase<const Name extends string>(spec: {
 	notes?: string;
 	endpointSearch?: (query: string) => string;
 	parentOnModelUnderTest?: boolean;
+	reviewerOnModelUnderTest?: boolean;
 	workspace?: Record<string, string>;
 	connectors?: Array<{ name: string; tools?: FakeMcpTool[] }>;
 	run(ctx: CaseContext<Name>): Promise<void>;
@@ -306,6 +320,8 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 		web: { fetchMaxChars: base.web?.fetchMaxChars ?? 20_000 },
 		// The case decides when a follow-up is checked.
 		followups: { ...(base.followups ?? DEFAULT_FOLLOWUP_LIMITS), checkIntervalMs: 0 },
+		// And when a finished task is reviewed: never by itself, only with ctx.review.
+		reviews: { ...DEFAULT_REVIEW_LIMITS, dailyRuns: 0, checkIntervalMs: 0 },
 	};
 
 	try {
@@ -320,6 +336,7 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 		const running = await startDaemon(config, (line) => options.log?.(`[${evalCase.name}] ${line}`), {
 			web: scriptedWeb,
 			...(evalCase.parentOnModelUnderTest ? { topTasksOnMainModel: true } : {}),
+			...(evalCase.reviewerOnModelUnderTest ? { reviewsOnMainModel: true } : {}),
 			...(scriptedSearch
 				? {
 						endpointSearch: async (_target, query) => {
@@ -417,6 +434,19 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
 				await until(() => running.ledger.get(taskId)?.status === "running", `task ${taskId} to take the message`, 30_000);
 				await settle();
 				return said.slice(from);
+			},
+			async review(taskId) {
+				const task = running.ledger.get(taskId);
+				if (!task) throw new Error(`there is no task ${taskId} to review`);
+				trace.push(`task ${taskId} is reviewed`);
+				const outcome = running.reviews.runner.runNow(task);
+				if (!("started" in outcome)) throw new Error(`task ${taskId} was not reviewed: ${outcome.refused}`);
+				await running.reviews.runner.idle();
+				const review = running.reviews.store.get(taskId);
+				if (!review) throw new Error(`task ${taskId} has no review record`);
+				for (const step of review.trace?.steps ?? []) trace.push(`  reviewer ${step.tool} ${step.summary} -> ${step.status}`);
+				trace.push(`  review: ${review.state}${review.skills ? ` (${review.skills.map((skill) => `${skill.kind} ${skill.name}`).join(", ")})` : ""}${review.note ? `: ${review.note}` : ""}${review.trace ? ` [${review.trace.ended}, ${review.trace.tokens} tokens]` : ""}`);
+				return review;
 			},
 			until: (check, what, timeoutMs = 30_000) => until(check, what, timeoutMs),
 			async fire(trigger, fireOptions) {
