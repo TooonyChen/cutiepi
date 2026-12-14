@@ -85,10 +85,33 @@ test("voice: a deliberately stopped dictation remains in the chat draft after na
   await app.waitUntil(() => calls(app).includes("POST /voice/transcriptions"));
   await app.press("活动");
   await app.waitFor("text:在留意");
-  await app.press("id:ctl-release-transcript");
   await app.press("对话");
+  await app.waitFor("text:正在转成文字");
+  expect(app.shows("id:voice-cancel")).toBe(true);
+  await app.press("id:ctl-release-transcript");
   await app.waitUntil(() => app.value("label:Prompt") === "明天下午三点开会");
   expect(calls(app)).toContain("mic started 1 stopped 1 cancelled 0");
+  expect(calls(app)).not.toContain("user_message");
+  expect(calls(app)).not.toContain("POST /messages");
+});
+
+test("voice: returning to the chat draft lets you cancel its pending text", async () => {
+  const app = await open("./fixtures/AppVoice.fixture.tsx", wide);
+  await app.waitFor("label:说话输入");
+  await app.type("label:Prompt", "原来写的文字");
+  await app.press("id:ctl-hold-transcript");
+  await dictate(app);
+  await app.waitUntil(() => calls(app).includes("POST /voice/transcriptions"));
+  await app.press("活动");
+  await app.waitFor("text:在留意");
+  await app.press("对话");
+  await app.waitFor("text:正在转成文字");
+  await app.press("id:voice-cancel");
+  await app.waitUntil(() => !app.shows("id:voice-status"));
+  await app.press("id:ctl-release-transcript");
+  await app.wait(150);
+  expect(app.value("label:Prompt")).toBe("原来写的文字");
+  expect(app.shows("label:说话输入")).toBe(true);
   expect(calls(app)).not.toContain("user_message");
   expect(calls(app)).not.toContain("POST /messages");
 });

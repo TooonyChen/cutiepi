@@ -15,6 +15,8 @@ export type VoicePhase = "idle" | "starting" | "recording" | "transcribing";
 export type VoiceFailure = { kind: "denied" | "no_device" | "unsupported" } | { kind: "refused"; code?: string; reason: string };
 
 export interface VoiceListener {
+  /** A stable draft that may show/cancel this transcription after a composer remount. */
+  transcriptionScope?: object;
   onText(text: string): void;
   onFailure(failure: VoiceFailure): void;
   /** It stopped by itself before a limit; the recording is being transcribed. */
@@ -85,6 +87,19 @@ export function createVoice(deps: { api: Api; recorder: Recorder | undefined; se
     }
   }
 
+  const ownsTranscription = (scope: object) => phase() === "transcribing" && listener?.transcriptionScope === scope;
+
+  /** Drops this owner's recording. Without an owner, the connection is closing. */
+  function cancel(owner?: VoiceListener) {
+    if (owner !== undefined && owner !== listener) return;
+    run++;
+    clearTimer();
+    session?.cancel();
+    session = null;
+    listener = null;
+    phase.set("idle");
+  }
+
   return {
     phase,
     seconds,
@@ -93,6 +108,11 @@ export function createVoice(deps: { api: Api; recorder: Recorder | undefined; se
     /** Speech to text is set up on the daemon. */
     ready: computed(() => deps.settings()?.ready === true),
     owns: (owner: VoiceListener) => listener === owner,
+    ownsTranscription,
+    /** A shared draft may cancel only its already stopped dictation, never a capture. */
+    cancelTranscription(scope: object) {
+      if (ownsTranscription(scope)) cancel();
+    },
     /** Starts recording; the outcome goes to `to`. */
     async start(to: VoiceListener) {
       if (!deps.recorder || phase() !== "idle") return;
@@ -119,15 +139,6 @@ export function createVoice(deps: { api: Api; recorder: Recorder | undefined; se
     },
     /** Stops and transcribes. */
     stop,
-    /** Drops this owner's recording. Without an owner, the connection is closing. */
-    cancel(owner?: VoiceListener) {
-      if (owner !== undefined && owner !== listener) return;
-      run++;
-      clearTimer();
-      session?.cancel();
-      session = null;
-      listener = null;
-      phase.set("idle");
-    },
+    cancel,
   };
 }

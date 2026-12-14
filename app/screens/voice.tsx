@@ -35,6 +35,8 @@ export function composerVoice(props: {
   setDraft: (text: string) => void;
   /** Capture a task's draft and question before opening the mic. Return false if the text was not inserted. */
   captureInsertion?: () => (text: string) => boolean;
+  /** Only a stable draft can show/cancel its already stopped dictation after remount. */
+  transcriptionScope?: object;
   /** Puts the keyboard focus back in the field. */
   focus: () => void;
   /** Opens 设置 > 语音, for a daemon where speech to text is not set up. */
@@ -42,8 +44,14 @@ export function composerVoice(props: {
 }) {
   const voice = props.store.voice;
   let owner: VoiceListener | undefined;
-  const busy = () => voice.phase() !== "idle" && owner !== undefined && voice.owns(owner);
-  const shown = () => voice.available() && (voice.phase() === "idle" || busy()) && (voice.ready() || !!props.openSettings);
+  const scope = props.transcriptionScope;
+  const ownsRun = () => owner !== undefined && voice.owns(owner);
+  const busy = () => voice.phase() !== "idle" && (ownsRun() || (scope !== undefined && voice.ownsTranscription(scope)));
+  const shown = () => voice.available() && (voice.phase() === "idle" || ownsRun()) && (voice.ready() || !!props.openSettings);
+  const cancelVisible = () => {
+    if (owner && voice.owns(owner)) voice.cancel(owner);
+    else if (scope !== undefined) voice.cancelTranscription(scope);
+  };
   cleanup(() => {
     // Leaving the composer must not keep an invisible microphone recording. An
     // already stopped dictation may finish without the composer (chat keeps its draft).
@@ -64,6 +72,7 @@ export function composerVoice(props: {
     if (phase !== "idle") return;
     const insert = props.captureInsertion?.();
     owner = {
+      ...(scope === undefined ? {} : { transcriptionScope: scope }),
       onText: (text) => {
         if (!text) {
           toast(s.voiceNothingHeard, { id: "voice", testID: "voice-note" });
@@ -87,7 +96,7 @@ export function composerVoice(props: {
         <If when={voice.phase() === "transcribing"} else={<LoadingState label={s.voiceRecording} elapsed={voice.seconds()} />}>
           <LoadingState label={s.voiceTranscribing} />
         </If>
-        <Button variant="quiet" size="xs" label={s.cancel} onPress={() => owner && voice.cancel(owner)} testID="voice-cancel" />
+        <Button variant="quiet" size="xs" label={s.cancel} onPress={cancelVisible} testID="voice-cancel" />
       </View>
     </If>
   );
@@ -96,7 +105,7 @@ export function composerVoice(props: {
     /** The PromptBar props for its dictation button. */
     bar: () => ({
       hideDictation: !shown(),
-      listening: voice.phase() === "recording" && busy(),
+      listening: voice.phase() === "recording" && ownsRun(),
       onDictationToggle: toggle,
       labels: { listening: s.voiceListening, dictate: voice.ready() ? s.voiceDictate : s.voiceSetUp, stopDictating: s.voiceStop },
     }),

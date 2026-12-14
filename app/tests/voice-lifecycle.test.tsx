@@ -16,10 +16,14 @@ function observer() {
   const listener = { onText: (transcript: string) => { heard.push(transcript); }, onLimit() {}, onFailure() {} };
   return { heard, listener };
 }
-function setup(recorder: Recorder) {
+function setup(recorder: Recorder, hold?: { reply: Promise<void>; started(): void }) {
   const transcriptions: string[] = [];
   const api = createApi({ address: "https://voice.example.test", token: "synthetic-key" }, async (url, request) => {
     transcriptions.push(request.method + " " + new URL(url).pathname);
+    if (hold) {
+      hold.started();
+      await hold.reply;
+    }
     return { status: 200, text: async () => JSON.stringify({ text }) };
   });
   const voice = createVoice({
@@ -91,4 +95,41 @@ test("voice ownership: cancel during recorder finalization prevents a not-yet-di
   expect(transcriptions).toEqual(["POST /api/v1/voice/transcriptions"]);
   expect(b.heard).toEqual([text]);
   expect(voice.phase()).toBe("idle");
+});
+
+test("voice ownership: a draft scope can cancel its own transcription but not a live microphone", async () => {
+  const scope = {};
+  const otherScope = {};
+  const reply = deferred<void>();
+  const dispatched = deferred<void>();
+  const seen = observer();
+  const who = { ...seen.listener, transcriptionScope: scope };
+  let hardwareCancels = 0;
+  const { voice, transcriptions } = setup({
+    start: async () => ({ bytes: () => 3, stop: async () => sample, cancel() { hardwareCancels++; } }),
+  }, { reply: reply.promise, started: () => dispatched.resolve(undefined) });
+  const starting = voice.start(who);
+  expect(voice.phase()).toBe("starting");
+  expect(voice.ownsTranscription(scope)).toBe(false);
+  voice.cancelTranscription(scope);
+  await starting;
+  expect(voice.phase()).toBe("recording");
+  expect(voice.ownsTranscription(scope)).toBe(false);
+  voice.cancelTranscription(scope);
+  expect(hardwareCancels).toBe(0);
+
+  const stopping = voice.stop(who);
+  await dispatched.promise;
+  expect(voice.ownsTranscription(scope)).toBe(true);
+  expect(voice.ownsTranscription(otherScope)).toBe(false);
+  voice.cancelTranscription(otherScope);
+  expect(voice.phase()).toBe("transcribing");
+  voice.cancelTranscription(scope);
+  expect(voice.ownsTranscription(scope)).toBe(false);
+  reply.resolve(undefined);
+  await stopping;
+  expect(voice.phase()).toBe("idle");
+  expect(seen.heard).toEqual([]);
+  expect(hardwareCancels).toBe(0);
+  expect(transcriptions).toEqual(["POST /api/v1/voice/transcriptions"]);
 });
