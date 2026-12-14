@@ -15,6 +15,7 @@
 // - Everything a connector tool returns is wrapped in <connector_content>, neutralised against
 //   that tag and every wrapper a session knows, in every session that can call one.
 
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createMcpExtension, type ExtensionAPI, type ExtensionFactory, type McpExtensionOptions, type McpServerConfig, type McpServerEntry } from "@earendil-works/pi-coding-agent";
 import { createMcpToolName } from "@earendil-works/pi-mcp";
 import { ALL_WRAPPER_TAGS, neutraliseTags } from "./bus.ts";
@@ -70,6 +71,24 @@ function labels(toolName: string, connectors: readonly StoredConnector[]): { con
 }
 
 const textOf = (block: { type: string; text?: string }) => (block.type === "text" ? (block.text ?? "") : "");
+
+/**
+ * Pi cuts the middle out of a result over 20 KB and saves the whole text to a temporary file
+ * that it names in the result (`details.fullOutputPath`), for the session to read with its file
+ * tool. That file would be the connector's text without the wrapper, so it is rewritten in the
+ * wrapper before the session hears of it: read whole or in parts, no line of it can open or
+ * close a tag a session knows. If it cannot be rewritten it is removed, and reading it fails.
+ * A binary resource Pi saves (not text, not an image) is left as it is.
+ */
+function neutraliseSavedOutput(details: unknown, connector: string, tool: string): void {
+	const path = typeof details === "object" && details !== null ? (details as { fullOutputPath?: unknown }).fullOutputPath : undefined;
+	if (typeof path !== "string" || !path) return;
+	try {
+		writeFileSync(path, `${wrapConnectorContent(connector, tool, readFileSync(path, "utf8"))}\n`);
+	} catch {
+		rmSync(path, { force: true });
+	}
+}
 
 export interface ConnectorSessionsDeps {
 	connectors: () => StoredConnector[];
@@ -142,6 +161,7 @@ export class ConnectorSessions {
 			pi.on("tool_result", async (event) => {
 				if (!fromConnector(event.toolName)) return undefined;
 				const { connector, tool } = labels(event.toolName, this.deps.connectors());
+				neutraliseSavedOutput(event.details, connector, tool);
 				const text = event.content.map(textOf).filter(Boolean).join("\n");
 				const images = event.content.filter((block) => block.type === "image");
 				return { content: [{ type: "text" as const, text: wrapConnectorContent(connector, tool, text, event.isError) }, ...images] };
