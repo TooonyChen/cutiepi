@@ -184,7 +184,7 @@ test("past the daily cap due items wait; without a model, or while a check runs,
 
 // ---------- the runner ----------
 
-function runner(options: { verdicts?: (ids: string[]) => Record<string, HandedVerdict>; ended?: CheckRun["ended"]; busy?: () => boolean; limits?: Partial<FollowupLimits>; now?: () => Date } = {}) {
+function runner(options: { beforeReturn?: () => Promise<void>; verdicts?: (ids: string[]) => Record<string, HandedVerdict>; ended?: CheckRun["ended"]; busy?: () => boolean; limits?: Partial<FollowupLimits>; now?: () => Date } = {}) {
 	const store = new FollowupStore(file);
 	const told: FollowupReport[] = [];
 	const log: string[] = [];
@@ -196,6 +196,7 @@ function runner(options: { verdicts?: (ids: string[]) => Record<string, HandedVe
 		async runCheck(list) {
 			const ids = list.map((item) => item.id);
 			checked.push(ids);
+			if (options.beforeReturn) await options.beforeReturn();
 			return { ended: options.ended ?? "finished", verdicts: new Map(Object.entries(options.verdicts?.(ids) ?? {})) };
 		},
 		frontBusy: options.busy ?? (() => false),
@@ -384,4 +385,68 @@ test("the idle time, the daily cap, the unknown limit and a check's limits come 
 	expect(config.followups).toEqual({ idleMs: 600_000, dailyRuns: 5, unknownLimit: 2, timeoutMs: 60_000, tokenBudget: 50_000, checkIntervalMs: 0, recentMs: 120_000 });
 	expect(() => loadConfig({ CUTIEPI_FOLLOWUP_UNKNOWN_LIMIT: "0" })).toThrow(/at least 1/);
 	expect(readFileSync(join(import.meta.dir, "..", ".env.example"), "utf8")).toContain("CUTIEPI_FOLLOWUP_DAILY_RUNS");
+});
+
+test("a check for an edited follow-up cannot close it or overwrite its schedule", async () => {
+	const gate = Promise.withResolvers<void>();
+	let now = minutes(130);
+	const { store, told, checked, running } = runner({
+		now: () => now,
+		beforeReturn: () => gate.promise,
+		verdicts: (ids) => Object.fromEntries(ids.map((id) => [id, { verdict: "done", observation: "The fare fell below 2000 yuan." }])),
+	});
+	const original = store.add(input(), T0);
+	const unchanged = store.add(input(), T0);
+	running.tick();
+	expect(checked).toEqual([[original.id, unchanged.id]]);
+	now = minutes(131);
+	const rescheduled = minutes(24 * 60);
+	const edited = { check: "https://example.com/fares/other-route", firstCheckAt: rescheduled };
+	store.change(original.id, edited, now);
+	gate.resolve();
+	await running.idle();
+
+	// No old result in history, no notification, and the new request is still live on disk.
+	const persisted = new FollowupStore(file).get(original.id);
+	expect(persisted).toMatchObject({ status: "active", check: edited.check, nextDueAt: rescheduled.toISOString(), history: [] });
+	expect(persisted?.lastObservation).toBeUndefined();
+	expect(store.get(unchanged.id)).toMatchObject({ status: "done", lastObservation: "The fare fell below 2000 yuan." });
+	expect(told.map(({ id }) => id)).toEqual([unchanged.id]);
+	expect(store.runsOn(now)).toBe(1);
+
+	now = rescheduled;
+	running.tick();
+	await running.idle();
+	expect(checked).toEqual([[original.id, unchanged.id], [original.id]]);
+	expect(told.map(({ id }) => id)).toEqual([unchanged.id, original.id]);
+});
+
+test("rescheduling during a manual check keeps the requested next time", async () => {
+	const gate = Promise.withResolvers<void>();
+	const { store, told, running } = runner({
+		beforeReturn: () => gate.promise,
+		verdicts: () => ({ f1: { verdict: "changed", observation: "A new observation" } }),
+	});
+	const item = store.add(input(), T0);
+	expect(running.runNow(item.id)).toEqual({ started: true });
+	const rescheduled = minutes(500);
+	store.change(item.id, { firstCheckAt: rescheduled }, minutes(130));
+	gate.resolve();
+	await running.idle();
+	expect(store.get(item.id)).toMatchObject({ status: "active", nextDueAt: rescheduled.toISOString(), history: [] });
+	expect(told).toEqual([]);
+});
+
+test("renaming during a check preserves the useful finding with the new title", async () => {
+	const gate = Promise.withResolvers<void>();
+	const { store, told, running } = runner({
+		beforeReturn: () => gate.promise,
+		verdicts: () => ({ f1: { verdict: "changed", observation: "A new observation" } }),
+	});
+	const item = store.add(input(), T0);
+	running.tick();
+	store.change(item.id, { title: "New name" }, minutes(130));
+	gate.resolve();
+	await running.idle();
+	expect(told).toEqual([expect.objectContaining({ id: item.id, title: "New name", observation: "A new observation" })]);
 });

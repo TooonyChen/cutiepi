@@ -369,6 +369,50 @@ test("an unchanged check is recorded and the front session is not woken", async 
 	expect(prompt).toContain("https://example.com/fares/sha-kix");
 });
 
+test("a person can redirect a follow-up during a live check without receiving its old finding", async () => {
+	const release = Promise.withResolvers<void>();
+	const next = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+	const source = "https://example.com/fares/new-route";
+	script(
+		() => ({
+			...call("followup_verdict", {
+				id: "f1",
+				verdict: "done",
+				observation: "The old fare fell to 1800 yuan.",
+				note: "The old fare is below 2000 yuan.",
+				evidence: ["https://example.com/fares/sha-kix"],
+			}),
+			waitUntil: release.promise,
+		}),
+		(last) => {
+			if (last.role === "user" && last.text === "Watch the new route tomorrow instead.") {
+				return call("followup_change", { id: "f1", check: source, next_check: next });
+			}
+			if (last.role === "tool" && last.text.startsWith("Changed follow-up")) return { text: "FRONT: I updated the watch." };
+			return undefined;
+		},
+	);
+	const running = await start();
+	const token = channelToken(dir);
+	const client = await connect(running.port, token);
+	addDue(running);
+	try {
+		running.followups.runner.tick();
+		await waitFor(() => llm.requests.some(isChecker), "the checker starts with the old watch");
+		expect(await client.say("Watch the new route tomorrow instead.")).toBe("FRONT: I updated the watch.");
+		release.resolve();
+		await running.followups.runner.idle();
+		const response = await fetch(`http://127.0.0.1:${running.port}/api/v1/followups/f1`, { headers: { authorization: `Bearer ${token}` } });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ followup: { check: source, status: "active", nextDueAt: next, history: [], checking: false } });
+		expect(running.followups.runner.pendingReports).toBe(0);
+		expect(llm.requests.filter(isFront).some((request) => lastMessageOf(request).text.includes('followup="f1"'))).toBe(false);
+	} finally {
+		release.resolve();
+		client.close();
+	}
+});
+
 test("a change reaches the person in one short message with the evidence, through the peer envelope", async () => {
 	script(changed);
 	const running = await start();
