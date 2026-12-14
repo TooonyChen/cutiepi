@@ -35,7 +35,8 @@ export const DEFAULT_REVIEW_LIMITS: ReviewLimits = {
 
 /** How a review session ended, and what it did. */
 export interface ReviewRun {
-	ended: "finished" | "timed_out" | "over_budget" | "failed" | "refused";
+	/** `not_created`: no session could be created for it, so nothing was reviewed; it is tried again, a bounded number of times. */
+	ended: "finished" | "timed_out" | "over_budget" | "failed" | "refused" | "not_created";
 	detail?: string;
 	/** What the skills index put down to the review. */
 	skills: ReviewedSkill[];
@@ -202,6 +203,12 @@ export class ReviewRunner {
 	private async review(review: Review): Promise<boolean> {
 		this.deps.log?.(`reviews: reviewing ${review.task}`);
 		const result = await this.deps.runReview(review, () => this.deps.store.started(review.task, this.now()));
+		if (result.ended === "not_created") {
+			// Nothing was reviewed: not a run of the day. It waits for the next look, within the cap on attempts.
+			const waits = this.deps.store.couldNotStart(review.task, result.detail ?? "unknown error", this.now());
+			this.deps.log?.(`reviews: no session could be created for the review of ${review.task} (${result.detail ?? "unknown error"}); ${waits ? "it waits for the next look" : "it is given up"}`);
+			return false;
+		}
 		if (result.ended === "refused" || !result.trace) {
 			// It never ran: it keeps its place and the next look tries again.
 			this.deps.store.stillQueued(review.task);

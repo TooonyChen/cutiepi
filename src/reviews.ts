@@ -226,6 +226,29 @@ export class ReviewStore {
 		this.notify(task);
 	}
 
+	/**
+	 * No session could be created for it (the model could not be reached or set up at that moment),
+	 * so nothing was reviewed. It counts as an attempt and waits for the next look, and does not
+	 * count against the daily cap. After as many attempts as a review interrupted by restarts gets,
+	 * it is given up as nothing kept, with the reason in its record. Returns whether it still waits.
+	 */
+	couldNotStart(task: string, detail: string, now: Date): boolean {
+		const review = this.find(task);
+		if (!review) return false;
+		review.attempts++;
+		delete review.startedAt;
+		const waits = review.attempts < ATTEMPTS_MAX;
+		if (waits) review.state = "queued";
+		else {
+			review.state = "nothing";
+			review.endedAt = now.toISOString();
+			review.trace = { ended: "failed", detail: `no session could be created for the review, ${review.attempts} times: ${detail}`, ms: 0, tokens: 0, steps: [] };
+		}
+		this.save();
+		this.notify(task);
+		return waits;
+	}
+
 	/** Reviews started on the local day of `now`. */
 	runsOn(now: Date): number {
 		const runs = this.data.runs;

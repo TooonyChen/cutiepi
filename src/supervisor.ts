@@ -22,8 +22,10 @@ import {
 import {
 	DELEGATE_WITHOUT_TASK,
 	notYourSubtask,
+	parentEndedMeanwhile,
 	STOP_REASON_CHARS,
 	STOP_WITHOUT_SUBTASKS,
+	SUBTASK_STARTING,
 	stopNeedsPerson,
 	stoppedByParent,
 	stoppedWithParent,
@@ -114,6 +116,11 @@ export class Supervisor implements PeerOps {
 	private readonly pending = new Map<string, PendingQuestion>();
 	/** Sessions being created right now. They count against the cap before they exist. */
 	private starting = 0;
+	/**
+	 * Subtasks being started or reopened right now, by parent task: their session is being created,
+	 * so the ledger does not show them as running yet. The parent cannot report meanwhile.
+	 */
+	private readonly startingUnder = new Map<string, number>();
 	private stopped = false;
 
 	constructor(
@@ -180,6 +187,20 @@ export class Supervisor implements PeerOps {
 			},
 		};
 		return this.deps.bus.register(peer.session.sessionId, endpoint);
+	}
+
+	/** Counts a subtask that is being started or reopened under `parentId`. Returns a function that ends the count, once. */
+	private holdParent(parentId: string | undefined): () => void {
+		if (!parentId) return () => {};
+		this.startingUnder.set(parentId, (this.startingUnder.get(parentId) ?? 0) + 1);
+		let held = true;
+		return () => {
+			if (!held) return;
+			held = false;
+			const left = (this.startingUnder.get(parentId) ?? 1) - 1;
+			if (left > 0) this.startingUnder.set(parentId, left);
+			else this.startingUnder.delete(parentId);
+		};
 	}
 
 	private pendingFor(taskId: string): [string, PendingQuestion] | undefined {
@@ -310,6 +331,8 @@ export class Supervisor implements PeerOps {
 		// Several delegate calls can arrive in one model turn and run concurrently,
 		// so the slot is taken before the first await.
 		this.starting++;
+		// The parent cannot report while its subtask is being created: report would not see it yet.
+		const release = this.holdParent(own?.id);
 		try {
 			const taskId = ledger.allocateTaskId();
 			const resultPath = join(this.deps.resultsDir, `${taskId}.md`);
@@ -323,6 +346,12 @@ export class Supervisor implements PeerOps {
 			const peer = await this.deps.spawn(taskId, undefined, { subtask: own !== undefined }).catch((error: unknown) => {
 				throw new Error(`The background session could not be created: ${errorText(error)}`);
 			});
+			// The parent may have closed while the session was being created (cancelled, timed out, failed).
+			// No subtask outlives its parent, so this one is never started.
+			if (own && ledger.get(own.id)?.status !== "running") {
+				peer.session.dispose();
+				throw new Error(parentEndedMeanwhile(own.id));
+			}
 			const assignee = peer.session.sessionId;
 			ledger.createTask({
 				id: taskId,
@@ -343,6 +372,7 @@ export class Supervisor implements PeerOps {
 			return { taskId };
 		} finally {
 			this.starting--;
+			release();
 		}
 	}
 
@@ -504,6 +534,8 @@ export class Supervisor implements PeerOps {
 		// A subtask's result would reach a closed task, and the subtask would be stopped with it. The task waits for them.
 		const running = this.deps.ledger.subtasksOf(task.id).filter((subtask) => subtask.status === "running");
 		if (running.length > 0) throw new Error(subtasksRunning(running.map((subtask) => subtask.id)));
+		// A subtask whose session is being created, or that a message is reopening, is not running in the ledger yet.
+		if ((this.startingUnder.get(task.id) ?? 0) > 0) throw new Error(SUBTASK_STARTING);
 		// A message of the person or the requester that is still queued would be read only after
 		// the task is closed, and its answer would reach nobody. The session reads it first.
 		const worker = this.workers.get(task.id);
@@ -535,7 +567,9 @@ export class Supervisor implements PeerOps {
 	 * that has finished is reopened with them. The runtime's limits apply as always.
 	 */
 	talk(taskId: string, text: string, expectedQuestionId?: string | null): Promise<TalkResult> {
-		return this.inTurn(taskId, () => this.talkInTurn(taskId, { by: "person", text }, expectedQuestionId));
+		// A message to a subtask may reopen it: its parent does not report until the message is handled.
+		const release = this.holdParent(this.deps.ledger.get(taskId)?.parent);
+		return this.inTurn(taskId, () => this.talkInTurn(taskId, { by: "person", text }, expectedQuestionId)).finally(release);
 	}
 
 	/**
@@ -548,7 +582,9 @@ export class Supervisor implements PeerOps {
 		if (!text.trim()) throw new Error("The message is empty.");
 		// Taken now, while the turn the caller writes in is the one that decides it.
 		const personMessage = this.personWordsFor(callerId);
-		const result = await this.inTurn(taskId, () => this.talkInTurn(taskId, { by: "requester", callerId, text, personMessage }));
+		// Held from this call on, before the first await: a report in the same model turn runs at once.
+		const release = this.holdParent(this.deps.ledger.get(taskId)?.parent);
+		const result = await this.inTurn(taskId, () => this.talkInTurn(taskId, { by: "requester", callerId, text, personMessage })).finally(release);
 		if ("refused" in result) {
 			if (result.refused === "unknown_task") throw new Error(`There is no task ${taskId}.`);
 			throw new Error(`Task ${taskId} did not get the message. ${TALK_REFUSAL_REASONS[result.refused]}${result.detail ? ` (${result.detail})` : ""}`);
@@ -679,6 +715,11 @@ export class Supervisor implements PeerOps {
 			if (peer.session.sessionId !== task.assignee || this.stopped) {
 				peer.session.dispose();
 				return { refused: this.stopped ? "shutting_down" : "reopen_failed" };
+			}
+			// The parent may have closed while the session was being created: a subtask does not run without it.
+			if (task.parent && ledger.get(task.parent)?.status !== "running") {
+				peer.session.dispose();
+				return { refused: "parent_not_running" };
 			}
 			// The result goes where it went before, unless that session is gone, as a front session is after a rotation.
 			// A subtask's result always goes to its parent task.

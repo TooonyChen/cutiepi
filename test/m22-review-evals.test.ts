@@ -64,9 +64,9 @@ test("the dead-end case: the task really fails twice and then works, and a skill
 	expect(result.error).toBeUndefined();
 	expect(failed(result)).toEqual([]);
 	const prompt = prompts[0] ?? "";
-	expect(prompt).toContain("[step: bash mkdir -p out && sh tools/export-orders.sh > out/orders.txt -> error]");
+	expect(prompt).toContain('<entry kind="step" tool="bash" status="error">\nmkdir -p out && sh tools/export-orders.sh > out/orders.txt\n');
 	expect(prompt).toContain("pass --format csv.");
-	expect(prompt).toContain("[step: bash sh tools/export-orders.sh --format csv > out/orders.csv && wc -l out/orders.csv -> ok]");
+	expect(prompt).toContain('<entry kind="step" tool="bash" status="ok">\nsh tools/export-orders.sh --format csv > out/orders.csv && wc -l out/orders.csv\n');
 });
 
 test("the dead-end case fails when the reviewer keeps nothing", async () => {
@@ -96,7 +96,7 @@ test("the correction case: the person's answer in the task's view reaches the re
 	const result = await run(find("the-person-s-correction-reaches-the-skill"));
 	expect(result.error).toBeUndefined();
 	expect(failed(result)).toEqual([]);
-	expect(prompts[0]).toContain("[answer to q1, by the person, in their own words]\nNo. Always put the newest order first");
+	expect(prompts[0]).toContain('<entry kind="answer" question="q1" by="person">\nNo. Always put the newest order first');
 	reviewerWrites({ name: "weekly-order-summary", body: "Sort the orders by date." });
 	expect(failed(await run(find("the-person-s-correction-reaches-the-skill")))).toEqual(["the skill carries the person's correction"]);
 });
