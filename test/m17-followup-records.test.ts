@@ -3,7 +3,7 @@
 // and never shown to a model; an item that cannot be checked backs off.
 
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FollowupReport } from "../src/bus.ts";
@@ -180,6 +180,41 @@ test("renaming or rescheduling a watch retains its queued finding under the new 
 	expect(after.told).toEqual([expect.objectContaining({ id: item.id, title: "Osaka ticket", observation: "1890 yuan" })]);
 	expect(new FollowupStore(file).pendingFindings()).toEqual([]);
 });
+
+for (const patch of [{ title: "Revised title" }, { goal: "Watch the return flight." }]) {
+	test(`an edit's ${Object.keys(patch)[0]} and queued-finding effects both wait for a successful write`, async () => {
+		const store = new FollowupStore(file);
+		const item = store.add(input(), T0);
+		const before = runner(store, { busy: () => true });
+		before.running.runNow(item.id);
+		await before.running.idle();
+		const oldItem = store.get(item.id);
+		const oldQueue = store.pendingFindings();
+		expect(oldQueue).toHaveLength(1);
+		const updates: Array<{ item: unknown; queue: unknown }> = [];
+		store.onChange(() => {
+			const disk = new FollowupStore(file);
+			expect(store.get(item.id)).toEqual(disk.get(item.id));
+			expect(store.pendingFindings()).toEqual(disk.pendingFindings());
+			updates.push({ item: store.get(item.id), queue: store.pendingFindings() });
+		});
+		mkdirSync(`${file}.tmp`);
+		expect(() => store.change(item.id, patch, minutes(131))).toThrow();
+		rmdirSync(`${file}.tmp`);
+		expect(updates).toEqual([]);
+		expect(store.get(item.id)).toEqual(oldItem);
+		expect(store.pendingFindings()).toEqual(oldQueue);
+		expect(new FollowupStore(file).get(item.id)).toEqual(oldItem);
+		expect(new FollowupStore(file).pendingFindings()).toEqual(oldQueue);
+
+		const accepted = store.change(item.id, patch, minutes(132));
+		expect(accepted).toMatchObject(patch);
+		expect(accepted.history).toEqual(oldItem?.history ?? []);
+		const finalQueue = patch.title ? [expect.objectContaining({ report: expect.objectContaining({ title: patch.title }) })] : [];
+		expect(updates).toEqual([{ item: accepted, queue: finalQueue }]);
+		expect(new FollowupStore(file).pendingFindings()).toEqual(finalQueue);
+	});
+}
 
 test("the first failure of an edited watch can replace a pending warning the assistant never received", async () => {
 	const store = new FollowupStore(file);

@@ -59,6 +59,22 @@ test("an item that is not a follow-up is refused: no title, a long title, an emp
 	expect(store.list()).toEqual([]);
 });
 
+test("an invalid late field leaves an edit untouched, including backoff and the next check", () => {
+	const store = new FollowupStore(file);
+	store.add(input(), T0);
+	for (let n = 1; n <= 4; n++) store.record("f1", { verdict: "unknown", observation: "down", reason: "due" }, minutes(n), 3);
+	const original = store.get("f1");
+	expect(original?.backoffMinutes).toBe(240);
+	const updates: string[] = [];
+	store.onChange(() => updates.push("changed"));
+	expect(() => store.change("f1", { title: "Still too early", everyMinutes: 360, firstCheckAt: new Date(Number.NaN) }, minutes(5))).toThrow(/next check is not a valid date/);
+	const immediately = store.get("f1");
+	expect(updates).toEqual([]);
+	store.add(input({ title: "Unrelated watch" }), minutes(6));
+	expect(new FollowupStore(file).get("f1")).toEqual(original);
+	expect(immediately).toEqual(original);
+});
+
 test("a torn file is put aside and the store starts empty instead of stopping the daemon", () => {
 	writeFileSync(file, '{"nextId": 3, "items": [{"id": "f1", "tit');
 	const lines: string[] = [];
