@@ -133,6 +133,7 @@ interface Run {
 	collected: string[];
 }
 const newRun = (): Run => ({ userPending: false, peerUrgent: false, keys: new Map(), collected: [] });
+const sendsImmediately = (run: Run): boolean => run.userPending || run.peerUrgent || run.keys.size === 0;
 
 /** What the front session writes when a trigger's result is not worth a message. */
 const SILENT = /^\s*\[silent\]\s*$/i;
@@ -686,8 +687,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		run = newRun();
 		target.unbindFromChannel = target.session.subscribe((event) => {
 			if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
-				// Streaming is for a client that is watching. Telegram gets the finished message.
-				to.send({ type: "assistant_delta", text: event.assistantMessageEvent.delta });
+				// Proactive text must reach the outbox before a client sees it, even as a draft:
+				// the finished reply may be silent, a duplicate, or held by quiet hours.
+				if (sendsImmediately(run)) to.send({ type: "assistant_delta", text: event.assistantMessageEvent.delta });
 				return;
 			}
 			if (event.type === "agent_settled") {
@@ -720,7 +722,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				.map((block) => block.text)
 				.join("");
 			if (!text || SILENT.test(text)) return;
-			if (run.userPending || run.peerUrgent || run.keys.size === 0) outbox.submit({ text, urgent: true });
+			if (sendsImmediately(run)) outbox.submit({ text, urgent: true });
 			else run.collected.push(text);
 		});
 	}
