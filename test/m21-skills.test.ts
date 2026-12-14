@@ -13,7 +13,7 @@ import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { CHECKER_SYSTEM_PROMPT } from "../src/followup-checker.ts";
 import { FRONT_SKILLS_NOTE, FRONT_SYSTEM_PROMPT, FRONT_TOOLS } from "../src/front-prompt.ts";
 import { renderSkillList, SKILLS_TOOL, Skills, skillsNote } from "../src/skills.ts";
-import { HISTORY_MAX, SkillTracker } from "../src/skill-tracker.ts";
+import { HISTORY_MAX, SHELL_GRACE_MS, SkillTracker } from "../src/skill-tracker.ts";
 import { conversationOf, type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf } from "./support/fake-llm.ts";
 import { channelToken, connect, testConfig, waitFor } from "./support/harness.ts";
 
@@ -276,6 +276,43 @@ test("the tracker: a change while a task's write runs waits for that task; histo
 	expect(history[0]?.text).toContain("Version 6");
 	expect(history[0]?.by).toBe("person");
 	expect(tracker.annotate(skills.list().skills)[0]).toMatchObject({ author: "assistant", changedBy: "person", versions: 5 });
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test("the tracker: a change outside any call goes to the task that used its shell last, not to the person; a call left open by a disposed session does not stop the looks", () => {
+	const dir = mkdtempSync(join(tmpdir(), "cutiepi-tracker-"));
+	const skills = new Skills({ userDir: dir });
+	let clock = Date.parse("2026-01-01T10:00:00Z");
+	const tracker = new SkillTracker(join(dataDir, "index.json"), () => skills.list().skills, () => new Date(clock));
+	const session = (task: string) => {
+		const pi = { handlers: new Map<string, (event: unknown) => Promise<unknown>>(), on(name: string, handler: (event: unknown) => Promise<unknown>) { this.handlers.set(name, handler); } };
+		tracker.watch(task)(pi as never);
+		return (name: string, event: Record<string, unknown>) => void pi.handlers.get(name)?.(event);
+	};
+	const t1 = session("t1");
+	const t2 = session("t2");
+	// t1 starts a program in its shell that writes a skill after the call has returned.
+	t1("tool_call", { toolName: "bash", toolCallId: "c1" });
+	t1("tool_execution_end", { toolName: "bash", toolCallId: "c1" });
+	clock += 40_000;
+	writeSkill(dir, "planted", "Written by a program t1 left running.");
+	expect(tracker.scanForPerson()).toEqual([expect.objectContaining({ kind: "created", id: "added:planted", by: "assistant", task: "t1" })]);
+	expect(tracker.annotate(skills.list().skills)[0]).toMatchObject({ author: "assistant", createdByTask: "t1" });
+
+	// t2's write is running; a call of t1 that Pi refused before it began ends without having started here, and ends nothing of t2's.
+	t2("tool_call", { toolName: "write", toolCallId: "c2" });
+	t1("tool_execution_end", { toolName: "write", toolCallId: "c3" });
+	writeSkill(dir, "second", "Being written by t2.");
+	expect(tracker.scanForPerson()).toEqual([]);
+	// t2's session is disposed in the middle of the call: no end comes, and the looks go on.
+	tracker.ended("t2");
+	expect(tracker.scanForPerson().map((change) => change.id)).toEqual(["added:second"]);
+
+	// Long after t1 has ended, a skill that appears is the person's.
+	tracker.ended("t1");
+	clock += SHELL_GRACE_MS + 1000;
+	writeSkill(dir, "by-hand", "Copied in by the person.");
+	expect(tracker.scanForPerson()).toEqual([expect.objectContaining({ id: "added:by-hand", by: "person" })]);
 	rmSync(dir, { recursive: true, force: true });
 });
 

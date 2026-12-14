@@ -444,7 +444,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				...(options.backgroundCompaction ? { compaction: options.backgroundCompaction } : {}),
 				...(resumeFile ? { resumeFile } : {}),
 				// A local connector's program ends with the task.
-				beforeDispose: () => connectors.sessions.close(taskId),
+				beforeDispose: () => {
+					// A session disposed in the middle of a call ends no call: the tracker is told instead.
+					skillTracker.ended(taskId);
+					return connectors.sessions.close(taskId);
+				},
 				// History can be searched and read, not the notes written: the notes come in the task prompt.
 				extensions: [
 					peer.extension,
