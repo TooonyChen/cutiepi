@@ -4,7 +4,7 @@
 // the peer envelope and under the rules for proactive messages.
 
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
@@ -163,6 +163,48 @@ test("a checker cannot write a file, run a command or call a peer tool, even whe
 	// Reading inside the workspace works, and the file is unchanged.
 	expect(toolTexts(llm.requests[3] as RecordedRequest).join("\n")).toContain("INSIDE-THE-WORKSPACE");
 	expect(collector.verdicts.get("f1")?.verdict).toBe("unknown");
+});
+
+test("a checker cannot leave the workspace through a link, however the path is spelled: the guard checks the path Pi opens", async () => {
+	const { session, workspace } = await checkerSession();
+	mkdirSync(join(dir, "keys"));
+	writeFileSync(join(dir, "keys", "secret.txt"), "SECRET-OUTSIDE-THE-WORKSPACE");
+	writeFileSync(join(dir, "keys", "shot 10.00 AM.txt".replace(" AM", "\u202FAM")), "SECRET-OUTSIDE-THE-WORKSPACE");
+	// Links a background task may have left in the workspace, with a space or an apostrophe in their names.
+	symlinkSync(join(dir, "keys"), join(workspace, "my keys"));
+	symlinkSync(join(dir, "keys"), join(workspace, "it\u2019s"));
+	symlinkSync(join(dir, "keys", "shot 10.00\u202FAM.txt"), join(workspace, "shot 10.00\u202FAM.txt"));
+	mkdirSync(join(workspace, "my notes"));
+	writeFileSync(join(workspace, "my notes", "a.txt"), "INSIDE-THE-WORKSPACE");
+	llm.setResponder((request) => {
+		if (request.seq === 1) {
+			return calls(
+				["read", { path: "my keys/secret.txt" }],
+				// Pi turns a Unicode space into a plain one, and tries other spellings of a file that is not there.
+				["read", { path: "my\u00a0keys/secret.txt" }],
+				["read", { path: "@my\u3000keys/secret.txt" }],
+				["read", { path: "it's/secret.txt" }],
+				["read", { path: "shot 10.00 AM.txt" }],
+				["ls", { path: "my\u2002keys" }],
+				["grep", { pattern: "SECRET", path: "my\u00a0keys" }],
+				["find", { pattern: "*.txt", path: "my\u00a0keys" }],
+				["read", { path: `file://${join(dir, "keys", "secret.txt")}` }],
+				["read", { path: "my keys/not-there.txt" }],
+			);
+		}
+		if (request.seq === 2) return calls(["read", { path: "my\u00a0notes/a.txt" }], ["read", { path: `file://${join(workspace, "my notes", "a.txt")}` }]);
+		return call("followup_verdict", { id: "f1", verdict: "unknown", observation: "Nothing to see." });
+	});
+	await session.prompt("check f1", { expandPromptTemplates: false });
+
+	const refused = toolTexts(llm.requests[1] as RecordedRequest);
+	expect(refused).toHaveLength(10);
+	for (const text of refused) expect(text).toContain("outside the workspace");
+	expect(refused.join("\n")).not.toContain("SECRET-OUTSIDE-THE-WORKSPACE");
+	// The same spellings of a path that stays inside are read as Pi reads them.
+	const read = toolTexts(llm.requests[2] as RecordedRequest);
+	expect(read).toHaveLength(2);
+	for (const text of read) expect(text).toContain("INSIDE-THE-WORKSPACE");
 });
 
 test("a checker with the endpoint's search gets only web_search on top, which reads through the endpoint, and still cannot write, run or delegate", async () => {
