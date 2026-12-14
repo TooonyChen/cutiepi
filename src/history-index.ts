@@ -30,7 +30,7 @@ export interface HistorySearchOptions {
 	onlySessions?: readonly string[];
 	/**
 	 * true: bring the index up to date first, however long that takes.
-	 * false: answer from the index as it is, and with nothing while it is being updated.
+	 * false: answer from the index as it is, or return nothing while an update is queued or running.
 	 */
 	upToDate: boolean;
 }
@@ -154,7 +154,7 @@ export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 	const pendingFile = join(options.dir, ".index-pending");
 	/** One zg run at a time: an index update and a query must not overlap. */
 	let queue: Promise<unknown> = Promise.resolve();
-	let updating = 0;
+	let pendingUpdates = 0;
 
 	async function zg(args: string[], timeout: number): Promise<string> {
 		const child = Bun.spawn([...command, ...args], {
@@ -236,21 +236,16 @@ export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 		const embedding = typeof embeddingOption === "function" ? embeddingOption() : embeddingOption;
 		const pending = syncViews(skipSessions);
 		if (!hasViews()) return;
-		updating++;
-		try {
-			if (!hadIndex || indexedModel() !== embedding) {
-				// Vectors of two models cannot be compared, so a change of model embeds everything again.
-				await zg(["--index", ...(hadIndex ? ["--rebuild"] : []), "--embedding", embedding], INDEX_TIMEOUT_MS);
-				writeFileSync(modelFile, `${embedding}\n`);
-			} else if (pending) {
-				await zg(["--index"], INDEX_TIMEOUT_MS);
-			} else {
-				return;
-			}
-			rmSync(pendingFile, { force: true });
-		} finally {
-			updating--;
+		if (!hadIndex || indexedModel() !== embedding) {
+			// Vectors of two models cannot be compared, so a change of model embeds everything again.
+			await zg(["--index", ...(hadIndex ? ["--rebuild"] : []), "--embedding", embedding], INDEX_TIMEOUT_MS);
+			writeFileSync(modelFile, `${embedding}\n`);
+		} else if (pending) {
+			await zg(["--index"], INDEX_TIMEOUT_MS);
+		} else {
+			return;
 		}
+		rmSync(pendingFile, { force: true });
 	}
 
 	/** Runs after everything already queued, and keeps the queue alive when it fails. */
@@ -260,16 +255,20 @@ export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 		return result;
 	}
 
-	async function run(query: string, search: HistorySearchOptions): Promise<HistoryHit[]> {
-		// zg reads the query as words. Punctuation is dropped so nothing in a user's
-		// message can be taken for an option or for query syntax.
-		const words = query.replace(/[^\p{L}\p{N}]+/gu, " ").trim().slice(0, 500);
-		if (!words || search.limit <= 0) return [];
+	/** Reserve the update before enqueuing, but keep the following read in the same queue slot. */
+	function enqueueUpdate<T>(excluded: ReadonlySet<string>, thenRead: () => T | Promise<T>): Promise<T> {
+		pendingUpdates++;
+		return enqueue(async () => {
+			try {
+				await update(excluded);
+			} finally {
+				pendingUpdates--;
+			}
+			return thenRead();
+		});
+	}
 
-		const excluded = new Set(search.excludeSessions ?? []);
-		const only = search.onlySessions ? new Set(search.onlySessions) : undefined;
-		if (only?.size === 0) return [];
-		if (search.upToDate) await update(excluded);
+	async function run(words: string, search: HistorySearchOptions, excluded: ReadonlySet<string>, only?: ReadonlySet<string>): Promise<HistoryHit[]> {
 		if (!indexExists()) return [];
 
 		const globs: string[] = [];
@@ -314,18 +313,21 @@ export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 		return hits;
 	}
 
-	let pendingUpdates = 0;
 	return {
 		search(query, search) {
+			// zg reads the query as words. Drop punctuation so it cannot become an option or query syntax.
+			const words = query.replace(/[^\p{L}\p{N}]+/gu, " ").trim().slice(0, 500);
+			const only = search.onlySessions ? new Set(search.onlySessions) : undefined;
+			if (!words || search.limit <= 0 || only?.size === 0) return Promise.resolve([]);
+
 			// A search that must not wait gives up at once while an update is queued or running.
-			if (!search.upToDate && (pendingUpdates > 0 || updating > 0)) return Promise.resolve([]);
-			return enqueue(() => run(query, search));
+			if (!search.upToDate && pendingUpdates > 0) return Promise.resolve([]);
+			const excluded = new Set(search.excludeSessions ?? []);
+			const read = () => run(words, search, excluded, only);
+			return search.upToDate ? enqueueUpdate(excluded, read) : enqueue(read);
 		},
 		refresh() {
-			pendingUpdates++;
-			return enqueue(() => update(new Set())).finally(() => {
-				pendingUpdates--;
-			});
+			return enqueueUpdate(new Set(), () => undefined);
 		},
 		idle: () => queue.then(() => undefined),
 	};
