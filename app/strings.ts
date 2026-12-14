@@ -750,6 +750,15 @@ export const s = {
   get stepOutput() {
     return t("app.stepOutput");
   },
+  get taskFiles() {
+    return t("app.taskFiles");
+  },
+  downloadTaskFile(name: string) {
+    return t("app.downloadTaskFile", { name });
+  },
+  get taskFileUnavailable() {
+    return t("app.taskFileUnavailable");
+  },
   get taskBack() {
     return t("app.taskBack");
   },

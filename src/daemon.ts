@@ -1,6 +1,7 @@
 // The long-running process: one front session bound to one user channel,
 // the background sessions it delegates to, and the memory that outlives both.
 
+import { artifactResponse, readTaskArtifact } from "./task-artifacts.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -995,6 +996,12 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		task: (id) => {
 			const task = ledger.get(id);
 			return task ? taskDetail(ledger, task, reviewOf(id)) : undefined;
+		},
+		taskArtifact: (id, artifactId) => {
+			const artifact = ledger.get(id)?.artifacts?.find(({ id: candidate }) => candidate === artifactId);
+			if (!artifact) return undefined;
+			const bytes = readTaskArtifact(paths.resultsDir, id, artifact);
+			return bytes && artifactResponse(artifact.name, bytes);
 		},
 		taskReview: (id) => (ledger.get(id) ? (reviews.store.get(id) ?? null) : undefined),
 		cancelTask: (id) => supervisor.kill(id, "cancelled by the user"),

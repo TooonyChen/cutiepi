@@ -60,6 +60,8 @@ export interface ApiDeps {
 	sendUserMessage(text: string): MessageView;
 	tasks(): TaskView[];
 	task(id: string): TaskDetail | undefined;
+	/** A published download, scoped to the person and the task. */
+	taskArtifact?(taskId: string, artifactId: string): Response | undefined;
 	cancelTask(id: string): Promise<boolean>;
 	/** A page of a task's conversation. Undefined when there is no such task. */
 	taskConversation(id: string, options: { limit: number; before?: number; after?: number }): { task: TaskView; live: boolean; entries: TaskEntryView[]; hasMore: boolean } | undefined;
@@ -215,6 +217,9 @@ export function createApi(deps: ApiDeps): Hono {
 	api.get("/tasks/:id", (c) => {
 		const task = deps.task(c.req.param("id"));
 		return task ? c.json({ task }) : c.json(fail("there is no such task"), 404);
+	});
+	api.get("/tasks/:id/artifacts/:artifactId", (c) => {
+		return deps.taskArtifact?.(c.req.param("id"), c.req.param("artifactId")) ?? c.json(fail("there is no such task artifact"), 404);
 	});
 	api.get("/tasks/:id/messages", (c) => {
 		const limit = wholeNumber(c.req.query("limit")) ?? 50;

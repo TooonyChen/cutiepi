@@ -1,6 +1,7 @@
 // The user channel: the only path between the front session and the person.
 // No Pi imports here.
 
+import type { TaskArtifact } from "./task-artifacts.ts";
 import type { FollowupView } from "./followups.ts";
 import type { ReviewView } from "./reviews.ts";
 
@@ -32,6 +33,7 @@ export type ClientMessage =
 /** A ledger entry as shown to the person. */
 export interface TaskView {
 	id: string;
+	artifacts?: readonly TaskArtifact[];
 	status: "running" | "done" | "failed";
 	brief: string;
 	failure?: string;

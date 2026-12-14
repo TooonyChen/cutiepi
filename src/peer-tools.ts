@@ -5,6 +5,7 @@
 // The session of a subtask gets only ask, report and progress: it cannot start a
 // task (there is one level), so it has none to write to, list or answer.
 
+import { ARTIFACT_COUNT } from "./task-artifacts.ts";
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { STOP_SUBTASK_DESCRIPTION, subtaskStopped } from "./subtasks.ts";
@@ -14,7 +15,7 @@ export interface PeerOps {
 	delegate(callerId: string, brief: string, options?: { toolCallId?: string }): Promise<{ taskId: string }>;
 	ask(callerId: string, question: string, signal: AbortSignal | undefined, toolCallId?: string): Promise<string>;
 	reply(callerId: string, questionId: string, text: string): void;
-	report(callerId: string, summary: string, status: "done" | "failed"): { taskId: string };
+	report(callerId: string, summary: string, status: "done" | "failed", artifacts?: readonly string[]): { taskId: string };
 	describeTasks(callerId: string): string;
 	/** The requester writes to a task it gave: steers it while it works, or reopens it once it has finished. */
 	message(callerId: string, taskId: string, text: string): Promise<{ outcome: "steered" | "reopened" }>;
@@ -112,6 +113,7 @@ export function createPeerTools(ops: PeerOps, options: { subtask?: boolean; stop
 			promptSnippet: "Close your current task with a short summary for the requester",
 			parameters: Type.Object({
 				summary: Type.String({ description: "What was done and what was found, in a few sentences." }),
+				artifacts: Type.Optional(Type.Array(Type.String(), { maxItems: ARTIFACT_COUNT, description: "Optional downloadable deliverables. Give filenames, not paths, from your task export directory. 5 MiB per file, 20 MiB per task." })),
 				status: Type.Optional(
 					Type.Union([Type.Literal("done"), Type.Literal("failed")], {
 						description: "Use failed when the task could not be completed. Defaults to done.",
@@ -119,7 +121,7 @@ export function createPeerTools(ops: PeerOps, options: { subtask?: boolean; stop
 				),
 			}),
 			async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-				const { taskId } = ops.report(ctx.sessionManager.getSessionId(), params.summary, params.status ?? "done");
+				const { taskId } = ops.report(ctx.sessionManager.getSessionId(), params.summary, params.status ?? "done", params.artifacts);
 				// The task is closed, so there is nothing left for another model turn to do.
 				return { ...text(`Task ${taskId} closed. Stop here.`), terminate: true };
 			},

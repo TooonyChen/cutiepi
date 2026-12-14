@@ -4,6 +4,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+import type { TaskArtifact } from "./task-artifacts.ts";
+
 export type TaskStatus = "running" | "done" | "failed";
 
 export interface Question {
@@ -71,6 +73,8 @@ export interface Task {
 	brief: string;
 	/** File that holds the full result. Only a summary travels over the bus. */
 	resultPath: string;
+	/** Immutable snapshots the task explicitly published, including earlier reports. */
+	artifacts?: TaskArtifact[];
 	/** Raw transcript of the assignee. */
 	transcript?: string;
 	summary?: string;
@@ -104,7 +108,7 @@ interface LedgerFile {
 	tasks: Task[];
 }
 
-export type TaskOutcome = { status: "done"; summary: string } | { status: "failed"; failure: string; summary?: string; stoppedByParent?: true };
+export type TaskOutcome = ({ status: "done"; summary: string } | { status: "failed"; failure: string; summary?: string; stoppedByParent?: true }) & { artifacts?: TaskArtifact[] };
 
 export class Ledger {
 	private data: LedgerFile = { nextTask: 1, nextQuestion: 1, tasks: [] };
@@ -241,6 +245,7 @@ export class Ledger {
 		const time = this.now().toISOString();
 		task.status = outcome.status;
 		if (outcome.summary !== undefined) task.summary = outcome.summary;
+		if (outcome.artifacts?.length) task.artifacts = [...(task.artifacts ?? []), ...outcome.artifacts];
 		if (outcome.status === "failed") task.failure = outcome.failure;
 		if (outcome.status === "failed" && outcome.stoppedByParent) task.stoppedByParent = true;
 		task.finishedAt = time;

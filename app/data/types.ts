@@ -10,8 +10,15 @@ export interface Message {
   text: string;
 }
 
+export interface TaskArtifact {
+  id: string;
+  name: string;
+  size: number;
+}
+
 export interface TaskView {
   id: string;
+  artifacts?: readonly TaskArtifact[];
   status: "running" | "done" | "failed";
   brief: string;
   failure?: string;

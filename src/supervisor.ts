@@ -32,6 +32,7 @@ import {
 	subtasksRunning,
 	UNREAD_SUBTASK_RESULT,
 } from "./subtasks.ts";
+import { prepareTaskExports, snapshotTaskArtifacts } from "./task-artifacts.ts";
 import { sessionEntryCount } from "./transcript.ts";
 
 /** Tokens one model call spent, as the supervisor counts them. */
@@ -297,6 +298,7 @@ export class Supervisor implements PeerOps {
 		try {
 			const taskId = ledger.allocateTaskId();
 			const resultPath = join(this.deps.resultsDir, `${taskId}.md`);
+			const exportPath = prepareTaskExports(this.deps.resultsDir, taskId);
 			const peer = await this.deps.spawn(taskId, undefined, { subtask: own !== undefined }).catch((error: unknown) => {
 				throw new Error(`The background session could not be created: ${errorText(error)}`);
 			});
@@ -316,7 +318,7 @@ export class Supervisor implements PeerOps {
 			const reference = this.deps.taskReference?.(callerId, origin) ?? {};
 			// The person's words are attached only to what the front session sends; a subtask's prompt never carries them.
 			if (own) delete reference.personMessage;
-			bus.send({ type: "task", taskId, from: callerId, to: assignee, brief, resultPath, ...reference });
+			bus.send({ type: "task", taskId, from: callerId, to: assignee, brief, resultPath, exportPath, ...reference });
 			return { taskId };
 		} finally {
 			this.starting--;
@@ -473,7 +475,7 @@ export class Supervisor implements PeerOps {
 		waiting.settle({ answer: renderAnswer({ by: "requester", text, personMessage }) });
 	}
 
-	report(callerId: string, summary: string, status: "done" | "failed"): { taskId: string } {
+	report(callerId: string, summary: string, status: "done" | "failed", files: readonly string[] = []): { taskId: string } {
 		const task = this.deps.ledger.runningTaskOf(callerId);
 		if (!task) throw new Error("report is only available while you are working on a delegated task.");
 		// A subtask's result would reach a closed task, and the subtask would be stopped with it. The task waits for them.
@@ -486,7 +488,8 @@ export class Supervisor implements PeerOps {
 		const requester = (worker?.unreadMessages ?? 0) > 0;
 		if (person || requester) throw new Error(person && requester ? UNREAD_MESSAGES : person ? UNREAD_PERSON_MESSAGE : UNREAD_REQUESTER_MESSAGE);
 		if ((worker?.unreadResults ?? 0) > 0) throw new Error(UNREAD_SUBTASK_RESULT);
-		this.close(task.id, status === "done" ? { status, summary } : { status, failure: "reported as failed by the session", summary });
+		const artifacts = files.length ? { artifacts: snapshotTaskArtifacts(this.deps.resultsDir, task.id, files, task.artifacts ?? []) } : {};
+		this.close(task.id, status === "done" ? { status, summary, ...artifacts } : { status, failure: "reported as failed by the session", summary, ...artifacts });
 		return { taskId: task.id };
 	}
 
