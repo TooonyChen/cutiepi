@@ -107,6 +107,8 @@ export const appControls: Record<string, (daemon: Daemon) => void> = {
     daemon.taskDelta("t4", "我比较了三家，");
     daemon.taskDelta("t4", "A 最便宜。");
   },
+  // A message that is a tool call alone often starts with a line break and no words.
+  blankDelta: (daemon) => daemon.taskDelta("t4", "\n\n"),
   said: (daemon) => daemon.putEntry("t4", { n: daemon.nextN("t4"), at: new Date().toISOString(), kind: "assistant", text: "我比较了三家，A 最便宜。" }),
   step: (daemon) => nextStep(daemon, "<script>alert(1)</script> & **not bold**"),
   // The connection drops; while it is down the task writes two entries nobody is told about.

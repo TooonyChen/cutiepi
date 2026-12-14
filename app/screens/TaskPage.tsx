@@ -879,7 +879,8 @@ export function TaskPage(props: {
           </Each>
           <If when={conversation.streaming() !== null}>
             <AssistantMessage>
-              <AssistantMarkdown markdown={conversation.streaming() ?? ""} streaming />
+              {/* After a reconnect the pieces may be a message's tail: an ellipsis says its beginning is missing. */}
+              <AssistantMarkdown markdown={`${conversation.streamingPartial() ? "… " : ""}${conversation.streaming() ?? ""}`} streaming />
             </AssistantMessage>
           </If>
           <If when={working()}>

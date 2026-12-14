@@ -4,7 +4,7 @@
 // The store creates one per open page and routes the socket's task events to it.
 // No UI here.
 
-import { batch, signal } from "nsh";
+import { batch, computed, signal } from "nsh";
 import { type Api, ApiError } from "./api";
 import type { ClientEvent, TaskEntry, TaskView } from "./types";
 
@@ -58,8 +58,26 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
   const entries = signal<TaskEntry[]>([]);
   const hasOlder = signal(false);
   const loadingOlder = signal(false);
-  /** What the session is writing now, from the deltas; the next assistant entry replaces it. */
-  const streaming = signal<string | null>(null);
+  /** The pieces of the message the session is writing now, as they came; null between messages. */
+  const written = signal<string | null>(null);
+  /**
+   * What the session is writing now, to show: null between messages, and while only blank
+   * space has come (a message that is a tool call alone often starts with a line break).
+   */
+  const streaming = computed(() => {
+    const text = written();
+    return text !== null && text.trim() !== "" ? text : null;
+  });
+  /**
+   * The text shown may lack its beginning: the socket came back and nothing has yet said that
+   * the message that was being written has ended, so the pieces coming now may be its tail.
+   */
+  const streamingPartial = signal(false);
+  /** The message being written has ended (an entry after it, or the task no longer works). */
+  const endMessage = () => {
+    written.set(null);
+    streamingPartial.set(false);
+  };
   const pending = signal<PendingTaskMessage[]>([]);
   let closed = false;
   let loading: Promise<void> | null = null;
@@ -81,6 +99,8 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
     if (incoming.length === 0) return;
     batch(() => {
       const known = new Map(entries().map((e) => [e.n, e]));
+      const newest = entries().at(-1)?.n ?? 0;
+      let ended = false;
       let waiting = pending();
       for (const entry of incoming) {
         if (typeof entry?.n !== "number") continue;
@@ -92,6 +112,10 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
              ((previous.status === "ok" || previous.status === "error") && entry.status === "interrupted"))) continue;
         const fresh = previous === undefined;
         known.set(entry.n, entry);
+        // An entry after all those known comes once the message being written is over: its
+        // own text as an entry, a step it called, a result, or someone else's words. Entries up
+        // to the follow acknowledgement were there before any piece now shown was sent.
+        if (fresh && entry.n > Math.max(newest, followThrough)) ended = true;
         const text = fresh ? personText(entry) : undefined;
         if (text !== undefined) {
           const i = waiting.findIndex((p) => p.text === text.trim());
@@ -100,6 +124,7 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
       }
       entries.set([...known.values()].sort(byN));
       pending.set(waiting);
+      if (ended) endMessage();
     });
   }
 
@@ -209,6 +234,7 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
     hasOlder,
     loadingOlder,
     streaming,
+    streamingPartial,
     pending,
 
     /** Follows the task on the socket and fetches its newest page. */
@@ -278,24 +304,30 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
     onEntry(entry: TaskEntry) {
       batch(() => {
         merge([entry]);
-        if (entry.kind === "assistant") streaming.set(null);
+        if (entry.kind === "assistant") endMessage();
       });
     },
     onDelta(text: string) {
-      streaming.set((streaming() ?? "") + text);
+      written.set((written() ?? "") + text);
     },
     onTask(view: TaskView) {
       taskVersion++;
-      task.set(view);
+      batch(() => {
+        task.set(view);
+        // A task that finished, was stopped or waits for an answer writes nothing more.
+        if (view.status !== "running" || view.waiting) endMessage();
+      });
     },
     /** The socket is open again: follow again and fetch what was missed. */
     onReconnect() {
-      streaming.set(null);
+      // What was shown is dropped; pieces that come before the next entry may be a message's tail.
+      written.set(null);
+      streamingPartial.set(true);
       reconnectOnNextAck = true;
       deps.send({ type: "follow_task", taskId: id });
     },
     onDisconnect() {
-      streaming.set(null);
+      written.set(null);
     },
   };
 }

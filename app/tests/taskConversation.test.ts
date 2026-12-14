@@ -175,3 +175,78 @@ test("an inferred interruption does not replace a completed result received live
   await turn();
   expect(view.entries()).toEqual([completed]);
 });
+
+const ready = async () => {
+  const made = setup();
+  made.view.start();
+  made.view.onFollowing(1);
+  made.requests[0]!.resolve(page([said(1)]));
+  await turn();
+  return made;
+};
+
+test("streamed text ends with the message: a step, a result or a task that stopped or waits clears it, not only an assistant entry", async () => {
+  const { view } = await ready();
+  view.onDelta("Looking");
+  expect(view.streaming()).toBe("Looking");
+  view.onEntry(step(2, "running"));
+  expect(view.streaming()).toBe(null);
+  // The step's own result (the same n) ends nothing that is written after it.
+  view.onDelta("Found it");
+  view.onEntry(step(2, "ok"));
+  expect(view.streaming()).toBe("Found it");
+  view.onEntry({ n: 3, at, kind: "result", status: "failed", failure: "cancelled by the user" });
+  expect(view.streaming()).toBe(null);
+  view.onDelta("Half a sen");
+  view.onTask({ ...task, status: "failed" });
+  expect(view.streaming()).toBe(null);
+  view.onDelta("May I");
+  view.onTask({ ...task, waiting: true });
+  expect(view.streaming()).toBe(null);
+  // A task event that only counts tokens ends nothing.
+  view.onDelta("Still writing");
+  view.onTask({ ...task, tokens: 99 });
+  expect(view.streaming()).toBe("Still writing");
+});
+
+test("blank streamed text is nothing to show, and what follows it shows whole", async () => {
+  const { view } = await ready();
+  view.onDelta("\n\n");
+  expect(view.streaming()).toBe(null);
+  view.onDelta("Now words");
+  expect(view.streaming()).toBe("\n\nNow words");
+});
+
+test("after a reconnect the pieces are marked as possibly a tail until an entry says the message ended", async () => {
+  const { requests, view } = await ready();
+  view.onDelta("The first half");
+  expect(view.streamingPartial()).toBe(false);
+  view.onDisconnect();
+  expect(view.streaming()).toBe(null);
+  view.onReconnect();
+  view.onFollowing(1);
+  await turn();
+  requests.at(-1)?.resolve(page([]));
+  await turn();
+  view.onDelta(" and its end.");
+  expect(view.streaming()).toBe(" and its end.");
+  expect(view.streamingPartial()).toBe(true);
+  view.onEntry(said(2));
+  expect(view.streaming()).toBe(null);
+  expect(view.streamingPartial()).toBe(false);
+  view.onDelta("A whole message");
+  expect(view.streamingPartial()).toBe(false);
+});
+
+test("the first page and entries up to the follow acknowledgement do not end the message being written", async () => {
+  const { requests, view } = setup();
+  view.start();
+  view.onFollowing(2);
+  view.onDelta("Writing while the page loads");
+  requests[0]!.resolve(page([said(1)]));
+  await turn();
+  requests[1]?.resolve(page([said(2)]));
+  await turn();
+  expect(view.entries().map((e) => e.n)).toEqual([1, 2]);
+  expect(view.streaming()).toBe("Writing while the page loads");
+});

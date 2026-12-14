@@ -668,3 +668,21 @@ test("header: tasks at work say so, counted, once nothing waits for the person; 
   await waiting.waitFor("text:1 件事在等你");
   expect(waiting.texts()).not.toContain("1 个任务在进行");
 });
+
+test("live: blank streamed text shows no bubble and keeps the headline; a step ends text that never became an entry", async () => {
+  const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
+  await app.waitFor("text:正在运行 10 条命令");
+  await app.waitUntil(() => calls(app).includes('WS {"type":"follow_task","taskId":"t4"}'));
+  await app.waitUntil(() => app.shows("id:task-headline"));
+  await app.press("id:ctl-blankDelta");
+  await app.wait(150);
+  expect(app.shows("id:task-headline")).toBe(true);
+  // Words that were being written when the session went on to its next step go with it.
+  await app.press("id:ctl-delta");
+  await app.waitUntil(() => has(app, "我比较了三家，A 最便宜。"));
+  expect(app.shows("id:task-headline")).toBe(false);
+  await app.press("id:ctl-step");
+  await app.waitFor("text:正在运行 11 条命令");
+  await app.waitUntil(() => app.shows("id:task-headline"));
+  expect(has(app, "我比较了三家，A 最便宜。")).toBe(false);
+});
