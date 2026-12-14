@@ -2,7 +2,7 @@
 // is handed over once; each check keeps a record of what it did, readable through the API
 // and never shown to a model; an item that cannot be checked backs off.
 
-import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -379,6 +379,134 @@ test("a finding that waits for a busy front session reaches it after a restart, 
 	await Bun.sleep(300);
 	expect(frontWakes()).toBe(1);
 	expect(third.followups.runner.pendingReports).toBe(0);
+});
+
+test("a requested watch is quiet until its one useful completion reaches the person after restart", async () => {
+	const requestText = "Tell me once the sample field guide is ready.";
+	const acknowledgment = "I’ll keep an eye on the sample field guide.";
+	const notification = "The sample field guide is ready. (sample-guide.txt)";
+	const morning = new Date(2026, 11, 13, 6);
+	const afterMidnight = (hours: number, minutes = 0) => new Date(2026, 11, 13, hours, minutes);
+	const workspace = join(dir, "workspace");
+	const status = join(workspace, "sample-guide.txt");
+	mkdirSync(workspace);
+	writeFileSync(status, "GUIDE_PENDING");
+	llm.setResponder((request) => {
+		const last = lastMessageOf(request);
+		if (isChecker(request)) {
+			if (last.role === "user") return call("read", { path: "sample-guide.txt" });
+			if (last.text.includes("GUIDE_PENDING")) {
+				return call("followup_verdict", { id: "f1", verdict: "changed", observation: "Still being reviewed.", note: "Review is in progress.", evidence: ["sample-guide.txt: GUIDE_PENDING"] });
+			}
+			if (last.text.includes("GUIDE_READY")) {
+				return call("followup_verdict", { id: "f1", verdict: "done", observation: "Guide ready.", note: "The sample field guide is ready.", evidence: ["sample-guide.txt: GUIDE_READY"] });
+			}
+			return { text: "done" };
+		}
+		if (last.text === requestText) return call("followup_add", {
+			title: "Sample field guide",
+			goal: "Watch the sample field guide and tell the person only when it is ready.",
+			check: "Read sample-guide.txt in the workspace.",
+			end_when: "The file says GUIDE_READY.",
+			every_hours: 1,
+		});
+		if (last.text.startsWith("Added follow-up")) return { text: acknowledgment };
+		if (last.text.includes('followup="f1"')) return { text: last.text.includes('verdict="done"') ? notification : "[silent]" };
+		return { text: "OK" };
+	});
+	const options: Partial<Config> = {
+		quietHours: "00:00-06:00",
+		followups: { ...DEFAULT_FOLLOWUP_LIMITS, idleMs: 30 * 60_000, checkIntervalMs: 0 },
+	};
+	// The daemon clock is controlled for idle/quiet hours; failure deadlines must use real elapsed time.
+	const until = async (condition: () => boolean, what: string) => {
+		const deadline = performance.now() + 4000;
+		while (!condition()) {
+			if (performance.now() >= deadline) throw new Error(`timed out waiting for ${what}`);
+			await Bun.sleep(10);
+		}
+	};
+	const token = () => channelToken(dir);
+	const syncSocket = async (channel: Awaited<ReturnType<typeof connect>>) => {
+		const from = channel.send({ type: "list_followups" });
+		await until(() => channel.received.slice(from).some((message) => message.type === "followups"), "the WebSocket event barrier");
+	};
+	const api = async (path: string, running: Daemon) => {
+		const result = await fetch(`http://127.0.0.1:${running.port}/api/v1${path}`, { headers: { authorization: `Bearer ${token()}` } });
+		expect(result.status).toBe(200);
+		return result.json() as Promise<{ messages?: { text: string }[]; followup?: unknown }>;
+	};
+	const checkerTurnCount = () => llm.requests.filter((req) => isChecker(req) && lastMessageOf(req).role === "user").length;
+	const deltas = (messages: Awaited<ReturnType<typeof connect>>["received"]) =>
+		messages.flatMap((message) => (message.type === "assistant_delta" ? [message.text] : [])).join("");
+	let client: Awaited<ReturnType<typeof connect>> | undefined;
+	try {
+		setSystemTime(afterMidnight(1));
+		const first = await start(options);
+		client = await connect(first.port, token());
+		expect(await client.say(requestText)).toBe(acknowledgment);
+		expect(deltas(client.received)).toContain(acknowledgment);
+		expect(first.triggers.list()).toEqual([]);
+		expect((await api("/followups/f1", first)).followup).toMatchObject({ title: "Sample field guide", status: "active", nextDueAt: afterMidnight(2).toISOString() });
+		await until(() => !first.frontBusy, "the acknowledgment to finish");
+
+		const afterUser = client.received.length;
+		setSystemTime(afterMidnight(1, 31));
+		first.followups.runner.tick();
+		await first.followups.runner.idle();
+		await until(() => llm.requests.some((req) => isFront(req) && lastMessageOf(req).text.includes('verdict="changed"')), "the quiet-hours no-op summary");
+		await until(() => !first.frontBusy, "the quiet summary to finish");
+		await syncSocket(client);
+		expect((await api("/messages", first)).messages?.map(({ text }) => text)).toEqual([requestText, acknowledgment]);
+		expect(deltas(client.received.slice(afterUser))).toBe("");
+		expect(client.said()).toEqual([acknowledgment]);
+		expect(first.outbox.pending()).toEqual([]);
+		expect(first.followups.store.get("f1")?.history).toMatchObject([{ reason: "idle", verdict: "changed" }]);
+
+		setSystemTime(afterMidnight(2, 32));
+		writeFileSync(status, "GUIDE_READY");
+		first.followups.runner.tick();
+		await first.followups.runner.idle();
+		await until(() => first.outbox.pending().some(({ text }) => text === notification), "one delayed completion");
+		expect(first.outbox.pending()).toMatchObject([{ text: notification, notBefore: morning.toISOString() }]);
+		await syncSocket(client);
+		expect((await api("/messages", first)).messages?.map(({ text }) => text)).toEqual([requestText, acknowledgment]);
+		expect(deltas(client.received.slice(afterUser))).toBe("");
+		expect(client.said()).toEqual([acknowledgment]);
+		expect((await api("/followups/f1", first)).followup).toMatchObject({ status: "done", history: [{ reason: "idle", verdict: "changed" }, { reason: "due", verdict: "done" }] });
+		expect(checkerTurnCount()).toBe(2);
+
+		client.close();
+		await first.stop();
+		setSystemTime(afterMidnight(5, 59));
+		const second = await start(options);
+		client = await connect(second.port, token());
+		await second.outbox.flush();
+		expect(client.said()).toEqual([]);
+		expect(second.outbox.pending()).toMatchObject([{ text: notification, notBefore: morning.toISOString() }]);
+		setSystemTime(morning);
+		await second.outbox.flush();
+		await until(() => client?.said().includes(notification) === true, "the released completion");
+		expect(client.said()).toEqual([notification]);
+		expect(second.outbox.pending()).toEqual([]);
+		expect((await api("/messages", second)).messages?.map(({ text }) => text)).toEqual([requestText, acknowledgment, notification]);
+
+		client.close();
+		await second.stop();
+		const third = await start(options);
+		client = await connect(third.port, token());
+		third.followups.runner.tick();
+		await third.followups.runner.idle();
+		await third.outbox.flush();
+		await syncSocket(client);
+		expect(third.outbox.pending()).toEqual([]);
+		expect(client.said()).toEqual([]);
+		expect(checkerTurnCount()).toBe(2);
+		expect((await api("/messages", third)).messages?.filter(({ text }) => text === notification)).toHaveLength(1);
+	} finally {
+		client?.close();
+		setSystemTime();
+	}
 });
 
 test("ending a watch via the API suppresses its queued message without suppressing another watch", async () => {
