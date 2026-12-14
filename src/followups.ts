@@ -289,8 +289,9 @@ export class FollowupStore {
 
 	/** Changes what an active item watches or how often. What it found so far stays. */
 	change(id: string, patch: FollowupPatch, now: Date): Followup {
-		const item = this.active(id);
-		const before = { ...item };
+		const before = this.active(id);
+		// Validate a draft; a later invalid field must not publish an earlier one.
+		const item = { ...before };
 		if (patch.title !== undefined) item.title = title(patch.title);
 		if (patch.goal !== undefined) item.goal = field("goal", patch.goal, FIELD_MAX);
 		if (patch.check !== undefined) item.check = field("check", patch.check, FIELD_MAX);
@@ -312,15 +313,20 @@ export class FollowupStore {
 			item.unknownReported = false;
 		}
 		// Keep the recorded history, but don't hand the assistant a finding about a different watch.
+		let findings = this.data.findings;
 		if (!sameWatch(before, item)) {
 			// A warning we withdraw before handoff must not count as already delivered.
-			if (this.data.findings?.some(({ report }) => report.id === id && report.outcome === "unknown")) item.unknownReported = false;
-			this.dropFindings(id);
-		} else if (item.title !== before.title && this.data.findings) {
-			this.data.findings = this.data.findings.map((finding) => (finding.report.id === id ? { ...finding, report: { ...finding.report, title: item.title } } : finding));
+			if (findings?.some(({ report }) => report.id === id && report.outcome === "unknown")) item.unknownReported = false;
+			findings = findings?.filter((finding) => finding.report.id !== id);
+		} else if (item.title !== before.title && findings) {
+			findings = findings.map((finding) => (finding.report.id === id ? { ...finding, report: { ...finding.report, title: item.title } } : finding));
 		}
 		item.updatedAt = now.toISOString();
-		this.save();
+		this.save(true, {
+			...this.data,
+			items: this.data.items.map((existing) => (existing === before ? item : existing)),
+			...(findings ? { findings } : {}),
+		});
 		return copy(item);
 	}
 
@@ -459,10 +465,12 @@ export class FollowupStore {
 		return item;
 	}
 
-	private save(notify = true): void {
+	private save(notify = true, next = this.data): void {
 		const temporary = `${this.file}.tmp`;
-		writeFileSync(temporary, `${JSON.stringify(this.data, null, 2)}\n`, { mode: 0o600 });
+		writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
 		renameSync(temporary, this.file);
+		// An edit and its pending findings become visible together only after a successful write.
+		this.data = next;
 		if (!notify) return;
 		for (const listener of this.listeners) listener();
 	}

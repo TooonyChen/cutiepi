@@ -355,6 +355,38 @@ test("the person asks to keep an eye on something: the front session adds a foll
 	expect(FRONT_SYSTEM_PROMPT).toContain("a follow-up watches a state and reports only when it changes, a trigger runs a task on a schedule");
 });
 
+test("a front-session follow-up edit refused for its interval doesn't change or later persist its other fields", async () => {
+	script(changed, (last) => {
+		if (last.role === "user" && last.text === "Rename and check every half hour.") {
+			return call("followup_change", { id: "f1", title: "Wrong title", check: "https://example.com/fares/wrong-route", every_hours: 0.5 });
+		}
+		if (last.role === "user" && last.text === "Just check every four hours.") {
+			return call("followup_change", { id: "f1", every_hours: 4 });
+		}
+		if (last.role === "tool" && last.text.includes("at most once an hour")) return { text: "FRONT: The interval was refused." };
+		if (last.role === "tool" && last.text.startsWith("Changed follow-up")) return { text: "FRONT: I changed the interval." };
+		return undefined;
+	});
+	const running = await start();
+	const token = channelToken(dir);
+	const client = await connect(running.port, token);
+	const original = addDue(running);
+	const view = async () => {
+		const response = await fetch(`http://127.0.0.1:${running.port}/api/v1/followups/f1`, { headers: { authorization: `Bearer ${token}` } });
+		expect(response.status).toBe(200);
+		return (await response.json() as { followup: unknown }).followup;
+	};
+	try {
+		expect(await client.say("Rename and check every half hour.")).toBe("FRONT: The interval was refused.");
+		const refused = await view();
+		expect(await client.say("Just check every four hours.")).toBe("FRONT: I changed the interval.");
+		expect(await view()).toMatchObject({ title: original.title, check: original.check, everyMinutes: 240 });
+		expect(refused).toMatchObject({ title: original.title, check: original.check, everyMinutes: original.everyMinutes, nextDueAt: original.nextDueAt });
+	} finally {
+		client.close();
+	}
+});
+
 test("an unchanged check is recorded and the front session is not woken", async () => {
 	script(() => call("followup_verdict", { id: "f1", verdict: "unchanged", observation: "Still 2380 yuan." }));
 	const running = await start();
