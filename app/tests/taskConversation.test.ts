@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import type { Api } from "../data/api";
-import { createTaskConversation } from "../data/taskConversation";
+import { createTaskConversation, showsSent } from "../data/taskConversation";
 import type { StepEntry, TaskConversationPage, TaskEntry, TaskView } from "../data/types";
 
 const at = "2026-12-14T15:00:00.000Z";
@@ -249,4 +249,70 @@ test("the first page and entries up to the follow acknowledgement do not end the
   await turn();
   expect(view.entries().map((e) => e.n)).toEqual([1, 2]);
   expect(view.streaming()).toBe("Writing while the page loads");
+});
+
+/** A conversation with one page loaded, whose sends the daemon accepts as given. */
+async function sending(first: TaskEntry[], outcome: "steered" | "answered" = "steered") {
+  const pages: Array<(p: TaskConversationPage) => void> = [];
+  const api = {
+    taskMessages: () => new Promise<TaskConversationPage>((resolve) => pages.push(resolve)),
+    postTaskContinuation: async () => ({ delivered: true, outcome }),
+    postTaskAnswer: async (_id: string, questionId: string) => ({ delivered: true, outcome: "answered", questionId }),
+  } as unknown as Api;
+  const view = createTaskConversation({ api, send: () => true, fail(e) { throw e; }, onTooOld() {} }, task.id);
+  view.start();
+  view.onFollowing(first.at(-1)?.n ?? 0);
+  pages[0]!(page(first, true));
+  await turn();
+  return { view, pages };
+}
+const person = (n: number, text: string, more: object = {}): TaskEntry => ({ n, at, kind: "person", text, ...more });
+
+test("a sent message is settled only by an entry that came after it, not by older words with the same text", async () => {
+  const { view, pages } = await sending([said(5), person(6, "ok")]);
+  await view.send("ok");
+  expect(view.pending().map((p) => p.text)).toEqual(["ok"]);
+  // Scrolling back brings an older "ok": the message sent now still waits.
+  const older = view.loadOlder();
+  await turn();
+  pages[1]!(page([person(2, "ok")]));
+  await older;
+  expect(view.pending()).toHaveLength(1);
+  view.onEntry(person(7, "ok"));
+  expect(view.pending()).toEqual([]);
+});
+
+test("a sent message the daemon shows cut or with a secret taken out is still settled", async () => {
+  const { view } = await sending([said(1)]);
+  await view.send("use the key sk-made-up-secret-value for the staging server");
+  view.onEntry(person(2, "use the key [redacted] for the staging server"));
+  expect(view.pending()).toEqual([]);
+  const long = "x".repeat(50);
+  await view.send(long);
+  view.onEntry(person(3, long.slice(0, 20), { truncated: true }));
+  expect(view.pending()).toEqual([]);
+  // Other words of the person (from another device) settle nothing.
+  await view.send("stop after the first page");
+  view.onEntry(person(4, "carry on"));
+  expect(view.pending()).toHaveLength(1);
+});
+
+test("an answer is settled by the answer entry of its question, whatever text the daemon shows", async () => {
+  const { view } = await sending([said(1), { n: 2, at, kind: "question", questionId: "q7", text: "Which one?" }]);
+  await view.send("the second", "q7");
+  view.onEntry({ n: 3, at, kind: "answer", questionId: "q6", text: "the second", answeredBy: "person" });
+  expect(view.pending()).toHaveLength(1);
+  view.onEntry({ n: 4, at, kind: "answer", questionId: "q7", text: "the [redacted]", answeredBy: "person" });
+  expect(view.pending()).toEqual([]);
+});
+
+test("showsSent: equal text, a cut text's start, and parts around replaced secrets in order", () => {
+  expect(showsSent("hello", false, "hello")).toBe(true);
+  expect(showsSent("hell", false, "hello")).toBe(false);
+  expect(showsSent("hell", true, "hello")).toBe(true);
+  expect(showsSent("a [redacted] b", false, "a secretvalue b")).toBe(true);
+  expect(showsSent("a [redacted] b", false, "a secretvalue c")).toBe(false);
+  expect(showsSent("a [redacted] b", false, "a  b")).toBe(false);
+  expect(showsSent("[redacted]", false, "secretvalue")).toBe(true);
+  expect(showsSent("a [redacted] b", true, "a secretvalue b and more")).toBe(true);
 });

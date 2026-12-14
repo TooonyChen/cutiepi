@@ -25,6 +25,10 @@ export type TaskSendResult =
 export interface PendingTaskMessage {
   key: string;
   text: string;
+  /** The newest entry known when it was sent: only a later entry can be the one that shows it. */
+  after: number;
+  /** The question it answers, when it was sent as an answer. */
+  questionId?: string;
 }
 
 export interface TaskConversationDeps {
@@ -42,11 +46,46 @@ export type TaskConversation = ReturnType<typeof createTaskConversation>;
 
 const byN = (a: TaskEntry, b: TaskEntry) => a.n - b.n;
 
-/** The person's own words, as an entry shows them: a direct message, or an answer they gave. */
-function personText(entry: TaskEntry): string | undefined {
-  if (entry.kind === "person") return entry.text;
-  if (entry.kind === "answer" && entry.answeredBy === "person") return entry.text;
-  return undefined;
+/** What the daemon puts in place of one of its own secrets in an entry's text. */
+const REDACTED = "[redacted]";
+
+/**
+ * Whether an entry's text can be what was sent. The daemon cuts a long text (`truncated`) and
+ * replaces its own secrets with [redacted], so the entry may hold less than was sent: the parts
+ * between the replacements must be there in order, from the start, and to the end unless cut.
+ */
+export function showsSent(entryText: string, truncated: boolean, sent: string): boolean {
+  if (entryText.trim() === sent) return true;
+  const parts = (truncated ? entryText.trimStart() : entryText.trim()).split(REDACTED);
+  if (parts.length === 1 && !truncated) return false;
+  const first = parts[0] as string;
+  if (!sent.startsWith(first)) return false;
+  let at = first.length;
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i] as string;
+    const last = i === parts.length - 1;
+    // A secret is never empty, so the next part starts at least one character on.
+    if (last && !truncated) return sent.length - part.length > at && sent.endsWith(part);
+    const found = sent.indexOf(part, at + 1);
+    if (found < 0) return false;
+    at = found + part.length;
+  }
+  return true;
+}
+
+/**
+ * Whether a new entry is the one that shows a message sent here: it came after the message was
+ * sent, and it is the answer to the question the message answered, or the person's words with
+ * the text sent (as far as the daemon shows it).
+ */
+function settles(entry: TaskEntry, sent: PendingTaskMessage): boolean {
+  if (entry.n <= sent.after) return false;
+  if (entry.kind === "answer" && entry.answeredBy === "person") {
+    if (sent.questionId !== undefined && entry.questionId !== undefined) return entry.questionId === sent.questionId;
+    return showsSent(entry.text, false, sent.text);
+  }
+  if (entry.kind === "person") return showsSent(entry.text, entry.truncated === true, sent.text);
+  return false;
 }
 
 export function createTaskConversation(deps: TaskConversationDeps, id: string) {
@@ -116,9 +155,8 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
         // own text as an entry, a step it called, a result, or someone else's words. Entries up
         // to the follow acknowledgement were there before any piece now shown was sent.
         if (fresh && entry.n > Math.max(newest, followThrough)) ended = true;
-        const text = fresh ? personText(entry) : undefined;
-        if (text !== undefined) {
-          const i = waiting.findIndex((p) => p.text === text.trim());
+        if (fresh) {
+          const i = waiting.findIndex((p) => settles(entry, p));
           if (i >= 0) waiting = [...waiting.slice(0, i), ...waiting.slice(i + 1)];
         }
       }
@@ -265,7 +303,8 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
       const text = raw.trim();
       if (!text) return { ok: false, reason: "empty" };
       const key = `tp${++seq}`;
-      pending.set([...pending(), { key, text }]);
+      const after = entries().at(-1)?.n ?? 0;
+      pending.set([...pending(), { key, text, after, ...(questionId !== undefined ? { questionId } : {}) }]);
       try {
         const answer = questionId === undefined ? await deps.api.postTaskContinuation(id, text) : await deps.api.postTaskAnswer(id, questionId, text);
         // The entry that shows it arrives on the socket; without one, the next catch-up brings it.
