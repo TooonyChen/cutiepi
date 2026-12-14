@@ -130,7 +130,7 @@ export function createStore(options: StoreOptions) {
   let triggerTimer: unknown = undefined;
   let scheduleViewers = 0;
   /** Only the newest in-flight detail request for each task may update the cache. */
-  const detailRequests = new Map<string, symbol>();
+  const detailRequests = new Map<string, { view: TaskView | undefined }>();
 
   const maxId = () => {
     const list = messages();
@@ -218,8 +218,17 @@ export function createStore(options: StoreOptions) {
         const detail = cached[task.id];
         // Reconnect may have missed the live event for an already opened task.
         const changed = detail && (detail.updatedAt !== task.updatedAt || detail.status !== task.status || detail.waiting !== task.waiting);
-        // The live event, explicit open or ready may already be fetching these details.
-        if (!detailRequests.has(task.id) && (task.waiting || changed)) void loadTask(task.id);
+        const pending = detailRequests.get(task.id);
+        if (pending) {
+          const seen = pending.view;
+          // Do not duplicate a compatible fetch, but its response can predate a
+          // question or completion the list now knows about.
+          const newer = !seen || task.updatedAt > seen.updatedAt ||
+            (task.updatedAt === seen.updatedAt && (task.status !== seen.status || task.waiting !== seen.waiting));
+          if (newer) void loadTask(task.id, task);
+        } else if (task.waiting || changed) {
+          void loadTask(task.id, task);
+        }
       }
     } catch (error) {
       fail(error);
@@ -281,9 +290,9 @@ export function createStore(options: StoreOptions) {
     }
   }
 
-  async function loadTask(id: string): Promise<TaskDetail | undefined> {
+  async function loadTask(id: string, view = tasks().find((task) => task.id === id)): Promise<TaskDetail | undefined> {
     if (stopped) return undefined;
-    const request = Symbol();
+    const request = { view };
     detailRequests.set(id, request);
     try {
       const { task } = await api.task(id);
@@ -303,7 +312,7 @@ export function createStore(options: StoreOptions) {
     const i = list.findIndex((t) => t.id === task.id);
     tasks.set(i >= 0 ? [...list.slice(0, i), task, ...list.slice(i + 1)] : [...list, task]);
     // An open detail still follows the task while its first fetch is pending.
-    if (details()[task.id] || detailRequests.has(task.id) || task.waiting) void loadTask(task.id);
+    if (details()[task.id] || detailRequests.has(task.id) || task.waiting) void loadTask(task.id, task);
   }
 
   function handle(event: ServerEvent) {
@@ -319,9 +328,9 @@ export function createStore(options: StoreOptions) {
         void catchUp(event.lastMessageId);
         // Replace pre-ready reads directly: an open detail must not depend on the
         // list succeeding, and each retry stays discoverable on another ready.
-        const reconnectDetails = [...detailRequests.keys()];
+        const reconnectDetails = [...detailRequests];
         detailRequests.clear();
-        for (const id of reconnectDetails) void loadTask(id);
+        for (const [id, request] of reconnectDetails) void loadTask(id, request.view);
         void refreshTasks();
         void refreshTriggers();
         void refreshBrowser();

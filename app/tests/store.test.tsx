@@ -601,9 +601,9 @@ for (const overlapping of [false, true]) {
     if (overlapping) {
       // Another ready arrives while both the replacement detail and former list are held.
       reconnect();
-      // A waiting view on the newer list ordinarily loads its detail, but the reissued
-      // explicit detail should already be in flight, not be superseded by this list.
-      reads[2]!(200, [{ ...detailStarted, waiting: true }]);
+      // The newer list confirms the same nonwaiting view the explicit fetch
+      // already knows about, so it must not supersede that fetch.
+      reads[2]!(200);
     }
     reads[1]!(503);
     await flush();
@@ -618,6 +618,46 @@ for (const overlapping of [false, true]) {
     expect(x.store.connection()).toBe("open");
     expect(x.store.details().t1?.summary).toBe(detailSummary);
     expect(x.requests).toHaveLength(expected.length);
+    x.store.stop();
+  });
+}
+
+for (const waiting of [true, false]) {
+  test(waiting
+    ? "task details: the list can reveal a question before an older first expansion returns"
+    : "task details: a newer nonwaiting cached result supersedes an older in-flight detail", async () => {
+    const taskList = [detailStarted];
+    const x = heldTaskDetails(taskList);
+    await flush();
+    if (!waiting) {
+      const prime = x.store.loadTask("t1");
+      x.requests[0]!.answer({ ...detailStarted, questions: [] });
+      await prime;
+    }
+    const original = x.store.loadTask("t1");
+    const oldIndex = waiting ? 0 : 1;
+    expect(x.requests).toHaveLength(oldIndex + 1);
+    // No WS task event was received. A question can share the prior ledger timestamp,
+    // while a completed task supplies a later timestamp and no longer waits.
+    const live = waiting ? { ...detailStarted, waiting: true } : detailFinished;
+    const next = waiting
+      ? { ...live, questions: [{ id: "q2", text: "Do you want breakfast?", askedAt: at(2) }] }
+      : { ...live, questions: [], summary: detailSummary };
+    taskList[0] = live;
+    await x.store.refreshTasks();
+    expect(x.requests).toHaveLength(oldIndex + 2);
+    await x.store.refreshTasks();
+    expect(x.requests).toHaveLength(oldIndex + 2); // Same state, already being read.
+    if (!waiting) {
+      taskList[0] = detailStarted; // An older bulk snapshot cannot invalidate the newer detail request.
+      await x.store.refreshTasks();
+      expect(x.requests).toHaveLength(oldIndex + 2);
+    }
+    x.requests[oldIndex + 1]!.answer(next);
+    await flush();
+    x.requests[oldIndex]!.answer({ ...detailStarted, questions: [] });
+    await original;
+    expect(x.store.details().t1).toEqual(next);
     x.store.stop();
   });
 }
