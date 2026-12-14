@@ -70,6 +70,12 @@ export function startReviews(deps: ReviewServiceDeps): Reviews {
 		return `Removed the skill ${name}.`;
 	};
 
+	/** The author rule of `remove`, for the reviewer's write guard: a skill the person added is not the review's to change. */
+	const personSkill = (folder: string): boolean => {
+		const skill = deps.skillViews().find((candidate) => candidate.id === `added:${folder}`);
+		return skill !== undefined && skill.author !== "assistant";
+	};
+
 	async function runReview(review: Review, started: () => void): Promise<ReviewRun> {
 		const task = deps.ledger.get(review.task);
 		if (!task) return { ended: "failed", detail: "the task is gone", skills: [], trace: { ended: "failed", detail: "the task is gone", ms: 0, tokens: 0, steps: [] } };
@@ -98,6 +104,7 @@ export function startReviews(deps: ReviewServiceDeps): Reviews {
 							skillsDir: deps.skillsDir,
 							verdict,
 							remove,
+							personSkill,
 							watch: deps.tracker.watch(task.id, { review: true }),
 							observers: [calls.extension, ...deps.requestLog(label)],
 						}),
