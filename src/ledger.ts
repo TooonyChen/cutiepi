@@ -243,23 +243,32 @@ export class Ledger {
 		const task = this.mustGet(taskId);
 		if (task.status !== "running") return false;
 		const time = this.now().toISOString();
-		task.status = outcome.status;
-		if (outcome.summary !== undefined) task.summary = outcome.summary;
-		if (outcome.artifacts?.length) task.artifacts = [...(task.artifacts ?? []), ...outcome.artifacts];
-		if (outcome.status === "failed") task.failure = outcome.failure;
-		if (outcome.status === "failed" && outcome.stoppedByParent) task.stoppedByParent = true;
-		task.finishedAt = time;
-		delete task.progress;
-		(task.events ??= []).push({
-			kind: "closed",
-			at: time,
+		const next: Task = {
+			...task,
 			status: outcome.status,
+			finishedAt: time,
+			updatedAt: time,
 			...(outcome.summary !== undefined ? { summary: outcome.summary } : {}),
+			...(outcome.artifacts?.length ? { artifacts: [...(task.artifacts ?? []), ...outcome.artifacts] } : {}),
 			...(outcome.status === "failed" ? { failure: outcome.failure } : {}),
-			...(anchor !== undefined ? { anchor } : {}),
 			...(outcome.status === "failed" && outcome.stoppedByParent ? { stoppedByParent: true as const } : {}),
-		});
-		this.touch(task);
+			events: [...(task.events ?? []), {
+				kind: "closed",
+				at: time,
+				status: outcome.status,
+				...(outcome.summary !== undefined ? { summary: outcome.summary } : {}),
+				...(outcome.status === "failed" ? { failure: outcome.failure } : {}),
+				...(anchor !== undefined ? { anchor } : {}),
+				...(outcome.status === "failed" && outcome.stoppedByParent ? { stoppedByParent: true as const } : {}),
+			}],
+		};
+		delete next.progress;
+		// Commit the task and its artifact IDs before changing either the live object or
+		// the task feed. A failed disk write leaves the running task available to retry.
+		this.save({ ...this.data, tasks: this.data.tasks.map((other) => other === task ? next : other) });
+		Object.assign(task, next);
+		delete task.progress;
+		this.changed(task);
 		return true;
 	}
 
@@ -324,9 +333,9 @@ export class Ledger {
 	}
 
 	/** Writes through a temporary file so a crash cannot leave a half-written ledger. */
-	private save(): void {
+	private save(data: LedgerFile = this.data): void {
 		const tmp = `${this.file}.tmp`;
-		writeFileSync(tmp, `${JSON.stringify(this.data, null, 2)}\n`);
+		writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
 		renameSync(tmp, this.file);
 	}
 }

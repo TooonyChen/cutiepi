@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TaskDetail } from "../src/channel.ts";
 import { dataPaths } from "../src/config.ts";
 import { startDaemon } from "../src/daemon.ts";
 import { FRONT_SYSTEM_PROMPT } from "../src/front-prompt.ts";
+import { Ledger } from "../src/ledger.ts";
 import { prepareTaskExports, snapshotTaskArtifacts } from "../src/task-artifacts.ts";
 import { startFakeLlm, lastMessageOf, systemPromptOf } from "./support/fake-llm.ts";
 import { channelToken, connect, testConfig, waitFor } from "./support/harness.ts";
@@ -125,6 +126,138 @@ test("publication refuses unsafe names, links, directories, tallies and partial 
 
 		symlinkSync(exports, join(root, ".exports", "t2"), "dir");
 		expect(() => snapshotTaskArtifacts(root, "t2", ["ok.csv"], [])).toThrow();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("an unusable optional export directory does not prevent delegation or a text report", async () => {
+	const root = mkdtempSync(join(tmpdir(), "cutiepi-optional-artifacts-"));
+	const paths = dataPaths(root);
+	const llm = startFakeLlm();
+	let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+	let client: Awaited<ReturnType<typeof connect>> | undefined;
+	const logs: string[] = [];
+	let firstPrompt = "", publicationFailed = false;
+	try {
+		mkdirSync(paths.resultsDir, { recursive: true });
+		writeFileSync(join(paths.resultsDir, ".exports"), "a file blocks the export directory");
+		llm.setResponder((request) => {
+			const last = lastMessageOf(request);
+			if (systemPromptOf(request).startsWith(FRONT_SYSTEM_PROMPT)) {
+				if (last.role === "tool") return { text: "Started." };
+				if (last.text.startsWith("<peer_message")) return { text: "Done." };
+				return { toolCalls: [{ name: "delegate", args: { brief: last.text } }] };
+			}
+			if (last.role === "tool") {
+				publicationFailed = last.text.includes("Not a private task directory");
+				return { toolCalls: [{ name: "report", args: { summary: "Text result still works." } }] };
+			}
+			firstPrompt = last.text;
+			return { toolCalls: [{ name: "report", args: { summary: "Result", artifacts: ["unavailable.csv"] } }] };
+		});
+		daemon = await startDaemon(testConfig(root, llm), (line) => logs.push(line));
+		client = await connect(daemon.port, channelToken(root));
+		await client.say("Make a report");
+		await waitFor(() => daemon?.ledger.get("t1")?.status === "done", "text report to finish");
+		expect(firstPrompt).not.toContain("report.artifacts");
+		expect(publicationFailed).toBe(true);
+		expect(logs.some((line) => line.includes("task t1 export directory unavailable"))).toBe(true);
+		expect(daemon.ledger.get("t1")?.artifacts).toBeUndefined();
+		expect(readFileSync(join(paths.resultsDir, "t1.md"), "utf8")).toBe("Text result still works.\n");
+	} finally {
+		client?.close();
+		await daemon?.stop();
+		await llm.stop();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a failed ledger commit rolls back publication, but a failed notification after commit keeps it", async () => {
+	const root = mkdtempSync(join(tmpdir(), "cutiepi-artifact-commit-"));
+	const paths = dataPaths(root);
+	const llm = startFakeLlm();
+	let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+	let client: Awaited<ReturnType<typeof connect>> | undefined;
+	const ledgerTemp = paths.ledgerFile + ".tmp";
+	try {
+		llm.setResponder((request) => {
+			if (!systemPromptOf(request).startsWith(FRONT_SYSTEM_PROMPT)) return { hang: true };
+			if (lastMessageOf(request).role === "tool") return { text: "Started." };
+			return { toolCalls: [{ name: "delegate", args: { brief: "Generate output." } }] };
+		});
+		daemon = await startDaemon(testConfig(root, llm));
+		const running = daemon;
+		const token = channelToken(root);
+		client = await connect(daemon.port, token);
+		await client.say("Generate output.");
+		const task = daemon.ledger.get("t1");
+		if (!task) throw new Error("Task was not delegated.");
+		daemon.ledger.setProgress(task.id, "About to publish.");
+		const before = structuredClone(task);
+		const output = join(paths.resultsDir, ".exports", task.id, "output.csv");
+		const snapshots = join(paths.resultsDir, ".artifacts", task.id);
+		writeFileSync(output, "original");
+		const report = () => running.supervisor.report(task.assignee, "Published.", "done", ["output.csv"]);
+		mkdirSync(ledgerTemp); // Force the temp write to fail after the snapshot is written.
+		expect(report).toThrow();
+		expect(daemon.ledger.get(task.id)).toEqual(before);
+		expect(new Ledger(paths.ledgerFile).get(task.id)).toEqual(before);
+		expect(readdirSync(snapshots)).toEqual([]);
+		rmdirSync(ledgerTemp);
+
+		// Failure after the atomic ledger write must not be treated as a failed commit.
+		const unregister = daemon.ledger.onChange((changed) => {
+			if (changed.id === task.id && changed.status === "done") throw new Error("test notification failed");
+		});
+		try {
+			expect(report).toThrow("test notification failed");
+		} finally {
+			unregister();
+		}
+		const committed = new Ledger(paths.ledgerFile).get(task.id);
+		const id = committed?.artifacts?.[0]?.id;
+		if (!id) throw new Error("The committed task did not have an artifact.");
+		expect(committed?.status).toBe("done");
+		expect(daemon.ledger.get(task.id)).toEqual(committed);
+		expect(readdirSync(snapshots)).toEqual([id]);
+		const response = await fetch("http://127.0.0.1:" + daemon.port + "/api/v1/tasks/" + task.id + "/artifacts/" + id, {
+			headers: { authorization: "Bearer " + token },
+		});
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("original");
+	} finally {
+		rmSync(ledgerTemp, { recursive: true, force: true });
+		client?.close();
+		await daemon?.stop();
+		await llm.stop();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("the aggregate byte limit applies across reports and reopenings", () => {
+	const root = mkdtempSync(join(tmpdir(), "cutiepi-artifact-budget-"));
+	try {
+		const file = join(root, "ledger.json");
+		const ledger = new Ledger(file);
+		const id = ledger.allocateTaskId();
+		ledger.createTask({ id, requester: "front", assignee: "worker", brief: "Make deliverables.", resultPath: join(root, "result.md") });
+		const exports = prepareTaskExports(root, id);
+		const names = ["one.csv", "two.csv", "three.csv", "four.csv"];
+		for (const name of names) {
+			const path = join(exports, name);
+			writeFileSync(path, "");
+			truncateSync(path, 5 * 1024 * 1024);
+		}
+		const artifacts = snapshotTaskArtifacts(root, id, names, []);
+		expect(ledger.finish(id, { status: "done", summary: "Files.", artifacts })).toBe(true);
+		const resumed = new Ledger(file);
+		expect(resumed.reopen(id, { anchor: 0, by: "person" })).toBe(true);
+		const previous = resumed.get(id)?.artifacts ?? [];
+		expect(previous).toEqual(artifacts);
+		writeFileSync(join(exports, "extra.csv"), "x");
+		expect(() => snapshotTaskArtifacts(root, id, ["extra.csv"], previous)).toThrow("20 MiB per task");
+		expect(readdirSync(join(root, ".artifacts", id)).sort()).toEqual(artifacts.map(({ id: artifactId }) => artifactId).sort());
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

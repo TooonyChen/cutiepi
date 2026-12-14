@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { type Bus, carriesPersonWords, type Endpoint, renderAnswer } from "./bus.ts";
-import type { Ledger, Task } from "./ledger.ts";
+import type { Ledger, Task, TaskOutcome } from "./ledger.ts";
 import type { PeerOps, SendPeerMessage } from "./peer-tools.ts";
 import {
 	messageWhileWaiting,
@@ -32,7 +32,7 @@ import {
 	subtasksRunning,
 	UNREAD_SUBTASK_RESULT,
 } from "./subtasks.ts";
-import { prepareTaskExports, snapshotTaskArtifacts } from "./task-artifacts.ts";
+import { discardTaskArtifacts, prepareTaskExports, snapshotTaskArtifacts } from "./task-artifacts.ts";
 import { sessionEntryCount } from "./transcript.ts";
 
 /** Tokens one model call spent, as the supervisor counts them. */
@@ -298,7 +298,13 @@ export class Supervisor implements PeerOps {
 		try {
 			const taskId = ledger.allocateTaskId();
 			const resultPath = join(this.deps.resultsDir, `${taskId}.md`);
-			const exportPath = prepareTaskExports(this.deps.resultsDir, taskId);
+			let exportPath: string | undefined;
+			try {
+				exportPath = prepareTaskExports(this.deps.resultsDir, taskId);
+			} catch (error) {
+				// Downloads are optional. A text-only result still works with the standard result path.
+				this.deps.log?.(`task ${taskId} export directory unavailable: ${errorText(error)}`);
+			}
 			const peer = await this.deps.spawn(taskId, undefined, { subtask: own !== undefined }).catch((error: unknown) => {
 				throw new Error(`The background session could not be created: ${errorText(error)}`);
 			});
@@ -318,7 +324,7 @@ export class Supervisor implements PeerOps {
 			const reference = this.deps.taskReference?.(callerId, origin) ?? {};
 			// The person's words are attached only to what the front session sends; a subtask's prompt never carries them.
 			if (own) delete reference.personMessage;
-			bus.send({ type: "task", taskId, from: callerId, to: assignee, brief, resultPath, exportPath, ...reference });
+			bus.send({ type: "task", taskId, from: callerId, to: assignee, brief, resultPath, ...(exportPath ? { exportPath } : {}), ...reference });
 			return { taskId };
 		} finally {
 			this.starting--;
@@ -488,8 +494,19 @@ export class Supervisor implements PeerOps {
 		const requester = (worker?.unreadMessages ?? 0) > 0;
 		if (person || requester) throw new Error(person && requester ? UNREAD_MESSAGES : person ? UNREAD_PERSON_MESSAGE : UNREAD_REQUESTER_MESSAGE);
 		if ((worker?.unreadResults ?? 0) > 0) throw new Error(UNREAD_SUBTASK_RESULT);
-		const artifacts = files.length ? { artifacts: snapshotTaskArtifacts(this.deps.resultsDir, task.id, files, task.artifacts ?? []) } : {};
-		this.close(task.id, status === "done" ? { status, summary, ...artifacts } : { status, failure: "reported as failed by the session", summary, ...artifacts });
+		const staged = snapshotTaskArtifacts(this.deps.resultsDir, task.id, files, task.artifacts ?? []);
+		const artifacts = staged.length ? { artifacts: staged } : {};
+		try {
+			if (!this.close(task.id, status === "done" ? { status, summary, ...artifacts } : { status, failure: "reported as failed by the session", summary, ...artifacts })) {
+				throw new Error("The task was already closed.");
+			}
+		} catch (error) {
+			// Disk failure leaves the task unchanged. If something after the commit (such as
+			// a feed listener or the result notification) threw, these IDs are already live.
+			const committed = new Set(this.deps.ledger.get(task.id)?.artifacts?.map(({ id }) => id));
+			discardTaskArtifacts(this.deps.resultsDir, task.id, staged.filter(({ id }) => !committed.has(id)));
+			throw error;
+		}
 		return { taskId: task.id };
 	}
 
@@ -781,7 +798,7 @@ export class Supervisor implements PeerOps {
 	 */
 	private close(
 		taskId: string,
-		outcome: { status: "done"; summary: string } | { status: "failed"; failure: string; summary?: string; stoppedByParent?: true },
+		outcome: TaskOutcome,
 		{ notify = true, wake = true }: { notify?: boolean; wake?: boolean } = {},
 	): boolean {
 		const { ledger, bus } = this.deps;

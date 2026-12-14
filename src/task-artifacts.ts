@@ -110,13 +110,23 @@ export function snapshotTaskArtifacts(results: string, taskId: string, names: re
 		}
 		return saved;
 	} catch {
-		for (const { id } of saved) {
-			try {
-				unlinkSync(join(snapshots, id));
-			} catch { /* Not visible without a ledger entry. */ }
-		}
+		discardTaskArtifacts(results, taskId, saved);
 		throw new Error("Could not publish the requested files. Use regular, complete files in your export directory (up to 5 MiB each and 20 MiB per task).");
 	}
+}
+
+/** Remove only this report's uncommitted snapshots; never touch previous reports. */
+export function discardTaskArtifacts(results: string, taskId: string, artifacts: readonly TaskArtifact[]): void {
+	if (!artifacts.length) return;
+	try {
+		const snapshots = taskDirectory(results, ".artifacts", taskId, false);
+		for (const { id } of artifacts) {
+			if (!ARTIFACT_ID.test(id)) continue;
+			try {
+				unlinkSync(join(snapshots, id));
+			} catch { /* No ledger entry exposes the file, even if it could not be removed. */ }
+		}
+	} catch { /* The directory might already have gone away. */ }
 }
 
 export function readTaskArtifact(results: string, taskId: string, artifact: TaskArtifact): Uint8Array<ArrayBuffer> | undefined {

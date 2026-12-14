@@ -119,7 +119,9 @@ share link; a token in the URL does not grant access.
 The task must put each file in the export directory named in its starting brief and
 pass just the filename. Only regular, flat files are supported: at most five files,
 5 MiB per file and 20 MiB total over the task's reports. The runtime copies the finished
-bytes. Edits to drafts after publishing do not change snapshots; reopening a task does
+bytes before committing the task's artifact IDs. A failed ledger write does not publish the
+files or close the running task. If export storage is unavailable, the task can still return
+a text report. Edits to drafts after publishing do not change snapshots; reopening a task does
 not remove previously published files. Published files stay with the task on the daemon's
 disk. This boundary restricts publication and downloads through the feature, not task code
 running with the daemon user's filesystem permissions. No uploads, previews, or forwarding
