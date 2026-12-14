@@ -18,6 +18,8 @@ import {
 	parseModelFields,
 	resolveSettings,
 	sameJson,
+	sameOrigin,
+	SAVED_KEY_STAYS,
 	type SettingsView,
 	settingsView,
 	type TelegramStatus,
@@ -134,7 +136,8 @@ export class SettingsController {
 	 * the saved value for this call only. A background model that is not set up separately is
 	 * the main model, and one that is takes the main model's endpoint, key and effort where it
 	 * has none of its own (as resolveSettings does); a checker model the same, after the
-	 * background model.
+	 * background model. The saved key goes to the saved address only: a request that names an
+	 * address on another server has to bring that server's key.
 	 */
 	private requested(body: unknown, keys: readonly ("baseUrl" | "id" | "apiKey" | "effort")[], what: string): CheckedModel | Invalid {
 		if (typeof body !== "object" || body === null || Array.isArray(body)) return { invalid: true, error: "send a JSON object", field: "" };
@@ -147,6 +150,8 @@ export class SettingsController {
 		if (!parsed.ok) return { invalid: true, error: parsed.error, field: parsed.field };
 		const saved = modelIn(this.settings, raw.which);
 		const pick = <T>(override: T | null | undefined, fallback: T | null) => (override !== undefined ? override : fallback);
+		const elsewhere = typeof parsed.fields.baseUrl === "string" && !sameOrigin(parsed.fields.baseUrl, saved.baseUrl);
+		if (elsewhere && parsed.fields.apiKey === undefined && saved.apiKey) return { invalid: true, error: `apiKey: ${SAVED_KEY_STAYS}`, field: "apiKey" };
 		return {
 			baseUrl: pick(parsed.fields.baseUrl, saved.baseUrl),
 			id: pick(parsed.fields.id, saved.id),

@@ -443,6 +443,44 @@ test("the voice test sends a short tone made in code and reports ok or the error
 	expect(logLines.join("\n")).not.toContain(OTHER_VOICE_KEY.slice(0, 10));
 });
 
+test("the voice test never sends the saved key to another server, and never quotes a page of the address it tested", async () => {
+	await start(configured());
+	const seen: Array<string | null> = [];
+	const other = Bun.serve({
+		port: 0,
+		fetch: (request) => {
+			seen.push(request.headers.get("authorization"));
+			return new Response("PRIVATE-PAGE-TEXT of an internal service", { status: 400 });
+		},
+	});
+	try {
+		const elsewhere = `http://127.0.0.1:${other.port}/v1`;
+		// The saved style is qwen, which needs a key: the request has to bring the other server's.
+		const refused = await api("/settings/voice/test", "POST", { baseUrl: elsewhere });
+		expect(refused.status).toBe(400);
+		expect(refused.body.field).toBe("apiKey");
+		expect(seen).toEqual([]);
+		// A self-hosted server may need no key: it is asked without the saved one.
+		const keyless = await api("/settings/voice/test", "POST", { baseUrl: elsewhere, style: "openai", id: "local-asr" });
+		expect(keyless.body).toMatchObject({ ok: false, code: "provider_refused" });
+		expect(seen).toEqual([null]);
+		expect(keyless.text).not.toContain("PRIVATE-PAGE-TEXT");
+		// With its own key the other server is tested, and still only the status comes back.
+		const own = await api("/settings/voice/test", "POST", { baseUrl: elsewhere, apiKey: OTHER_VOICE_KEY });
+		expect(seen.at(-1)).toBe(`Bearer ${OTHER_VOICE_KEY}`);
+		expect(own.body.error).toContain("HTTP 400");
+		expect(own.text).not.toContain("PRIVATE-PAGE-TEXT");
+		expect(seen.join("\n")).not.toContain(VOICE_KEY);
+		expect(logLines.join("\n")).not.toContain("PRIVATE-PAGE-TEXT");
+		// Another path on the saved server is the saved address: the saved key goes with it.
+		asr.requiredKey = VOICE_KEY;
+		asr.reply = { text: "" };
+		expect((await api("/settings/voice/test", "POST", { baseUrl: `${asr.url}/` })).body.ok).toBe(true);
+	} finally {
+		await other.stop(true);
+	}
+});
+
 test("a change of the voice settings applies to the next recording, without a restart", async () => {
 	await start();
 	expect((await upload(WEBM, "audio/webm")).body.code).toBe("not_configured");

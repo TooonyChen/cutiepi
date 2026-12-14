@@ -6,6 +6,7 @@
 
 import { type Transcription, type TranscriptionCode, transcribe } from "./transcriber.ts";
 import { checkFormat, testTone, voiceLimits, type VoiceLimits, wavSeconds } from "./voice-formats.ts";
+import { SAVED_KEY_STAYS, sameOrigin } from "./settings.ts";
 import { type EffectiveVoice, parseVoicePatch, voiceTarget } from "./voice-settings.ts";
 
 export const NOT_CONFIGURED_REASON = "Speech to text is not set up. Choose a provider under voice in the app's settings.";
@@ -84,7 +85,8 @@ export class VoiceService {
 
 	/**
 	 * Sends a short tone made in code to the provider, with the saved settings and the
-	 * fields of the body over them for this check only. Nothing is saved. Any transcript,
+	 * fields of the body over them for this check only. Nothing is saved. An address on
+	 * another server than the saved one never gets the saved key. Any transcript,
 	 * an empty one included, means the address, the model and the key work.
 	 */
 	async test(body: unknown): Promise<VoiceTestOutcome> {
@@ -92,6 +94,13 @@ export class VoiceService {
 		if (!parsed.ok) return { invalid: true, error: parsed.error, field: parsed.field };
 		const saved = this.options.settings();
 		const given = parsed.next;
+		// The saved key goes to the saved address only: another server gets the key the request brings, or none.
+		const elsewhere = typeof given.baseUrl === "string" && !sameOrigin(given.baseUrl, saved.baseUrl);
+		if (elsewhere && given.apiKey === undefined && saved.apiKey) {
+			const style = given.style ?? saved.style;
+			if (style === "qwen") return { invalid: true, error: `apiKey: ${SAVED_KEY_STAYS}`, field: "apiKey" };
+			given.apiKey = null;
+		}
 		const voice: EffectiveVoice = {
 			style: given.style ?? saved.style,
 			baseUrl: given.baseUrl !== undefined ? given.baseUrl : saved.baseUrl,

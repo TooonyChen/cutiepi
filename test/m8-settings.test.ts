@@ -295,6 +295,39 @@ test("the model test sends one request and says whether it worked, without the k
 	expect(logLines.join("\n")).not.toContain(MAIN_KEY);
 });
 
+test("a test of an address on another server never carries the saved key, and never quotes a page of it", async () => {
+	await start();
+	await patch({ models: { main: { apiKey: MAIN_KEY } } });
+	const seen: Array<string | null> = [];
+	const other = Bun.serve({
+		port: 0,
+		fetch: (request) => {
+			seen.push(request.headers.get("authorization"));
+			return new Response("PRIVATE-PAGE-TEXT of an internal service", { status: 400 });
+		},
+	});
+	try {
+		const elsewhere = `http://127.0.0.1:${other.port}/v1`;
+		for (const route of ["test", "list", "search-test"]) {
+			const refused = await api(`/settings/models/${route}`, "POST", { which: "main", baseUrl: elsewhere });
+			expect({ route, status: refused.status, field: refused.body.field }).toEqual({ route, status: 400, field: "apiKey" });
+		}
+		expect(seen).toEqual([]);
+		for (const route of ["test", "list", "search-test"]) {
+			const own = await api(`/settings/models/${route}`, "POST", { which: "main", baseUrl: elsewhere, apiKey: OTHER_KEY });
+			expect(own.body.ok).toBe(false);
+			expect(own.body.error).toContain("HTTP 400");
+			expect(own.text).not.toContain("PRIVATE-PAGE-TEXT");
+		}
+		expect(seen).toEqual([`Bearer ${OTHER_KEY}`, `Bearer ${OTHER_KEY}`, `Bearer ${OTHER_KEY}`]);
+		// Another path on the saved server is still the saved address.
+		llm.setRequiredKey(MAIN_KEY);
+		expect((await api("/settings/models/test", "POST", { which: "main", baseUrl: `${llm.url}/v1/` })).body.ok).toBe(true);
+	} finally {
+		await other.stop(true);
+	}
+});
+
 test("clients are told when the settings change", async () => {
 	await start();
 	const client = await connect((daemon as Daemon).port, channelToken(dataDir));

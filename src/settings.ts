@@ -270,6 +270,19 @@ export function redactSecrets(text: string, secrets: ReadonlyArray<string | null
 	return out;
 }
 
+/** Whether two endpoint addresses are the same server: scheme, host and port. False when either is absent or not an address. */
+export function sameOrigin(a: string | null | undefined, b: string | null | undefined): boolean {
+	if (!a || !b) return false;
+	try {
+		return new URL(a).origin === new URL(b).origin;
+	} catch {
+		return false;
+	}
+}
+
+/** What a test of another address says when the request gave no key for it. */
+export const SAVED_KEY_STAYS = "the saved API key is only sent to the saved address. Give the key of the address to test";
+
 // ---------- changes ----------
 
 export type PatchResult = { ok: true; next: StoredSettings } | { ok: false; error: string; field: string };
