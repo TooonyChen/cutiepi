@@ -129,6 +129,8 @@ export function createStore(options: StoreOptions) {
   let triggerRefreshing = false;
   let triggerTimer: unknown = undefined;
   let scheduleViewers = 0;
+  /** Only the newest in-flight detail request for each task may update the cache. */
+  const detailRequests = new Map<string, symbol>();
 
   const maxId = () => {
     const list = messages();
@@ -208,10 +210,16 @@ export function createStore(options: StoreOptions) {
     }
   }
 
-  async function refreshTasks() {
+  async function refreshTasks(reconnectDetails?: ReadonlySet<string>) {
     try {
       tasks.set((await api.tasks()).tasks);
-      for (const task of tasks()) if (task.waiting) void loadTask(task.id);
+      const cached = details();
+      for (const task of tasks()) {
+        const detail = cached[task.id];
+        // Reconnect may have missed the live event for an already opened task.
+        const changed = detail && (detail.updatedAt !== task.updatedAt || detail.status !== task.status || detail.waiting !== task.waiting);
+        if (task.waiting || changed || detailRequests.has(task.id) || reconnectDetails?.has(task.id)) void loadTask(task.id);
+      }
     } catch (error) {
       fail(error);
     }
@@ -273,13 +281,19 @@ export function createStore(options: StoreOptions) {
   }
 
   async function loadTask(id: string): Promise<TaskDetail | undefined> {
+    if (stopped) return undefined;
+    const request = Symbol();
+    detailRequests.set(id, request);
     try {
       const { task } = await api.task(id);
+      if (stopped || detailRequests.get(id) !== request) return undefined;
       details.set({ ...details(), [id]: task });
       return task;
     } catch (error) {
-      fail(error);
+      if (!stopped && detailRequests.get(id) === request) fail(error);
       return undefined;
+    } finally {
+      if (detailRequests.get(id) === request) detailRequests.delete(id);
     }
   }
 
@@ -287,8 +301,8 @@ export function createStore(options: StoreOptions) {
     const list = tasks();
     const i = list.findIndex((t) => t.id === task.id);
     tasks.set(i >= 0 ? [...list.slice(0, i), task, ...list.slice(i + 1)] : [...list, task]);
-    // A detail on screen follows its task; a new question needs its text.
-    if (details()[task.id] || task.waiting) void loadTask(task.id);
+    // An open detail still follows the task while its first fetch is pending.
+    if (details()[task.id] || detailRequests.has(task.id) || task.waiting) void loadTask(task.id);
   }
 
   function handle(event: ServerEvent) {
@@ -302,7 +316,10 @@ export function createStore(options: StoreOptions) {
         connection.set("open");
         lastError.set(null);
         void catchUp(event.lastMessageId);
-        void refreshTasks();
+        // Old HTTP results must not affect the freshly authenticated connection.
+        const reconnectDetails = new Set(detailRequests.keys());
+        detailRequests.clear();
+        void refreshTasks(reconnectDetails);
         void refreshTriggers();
         void refreshBrowser();
         void daemonSettings.refresh();
@@ -360,6 +377,7 @@ export function createStore(options: StoreOptions) {
     const closing = socket;
     socket = null;
     open = false;
+    detailRequests.clear();
     unconfirmSocketSends();
     awaitingReply.set(false);
     streaming.set(null);

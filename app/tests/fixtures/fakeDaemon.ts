@@ -83,6 +83,7 @@ export function createFakeDaemon() {
     { session: "s0", title: "去大阪的行程", endedAt: iso(1, 20), messages: 4, points: [{ text: "12 月 20 日出发，24 日回", from: 1, to: 3 }] },
   ];
   let socket: SocketHandlers | null = null;
+  let heldTaskDetail: { id: string; until: Promise<void> } | undefined;
   /**
    * `refuseNewSession`: a refusal code POST /session/new answers 409 with.
    * `noSettings`: a daemon too old to have settings (404 on /settings).
@@ -310,6 +311,15 @@ export function createFakeDaemon() {
         setTimeout(() => push({ type: "task", task: view(t) }), 0);
         return json(200, { cancelled: true });
       }
+      if (heldTaskDetail?.id === t.id) {
+        const hold = heldTaskDetail;
+        heldTaskDetail = undefined;
+        const snapshot = JSON.stringify({ task: t });
+        calls.push("Held task details " + t.id);
+        await hold.until;
+        calls.push("Released task details " + t.id);
+        return { status: 200, text: async () => snapshot };
+      }
       return json(200, { task: t });
     }
     if (path === "/triggers") return json(200, { triggers });
@@ -409,6 +419,16 @@ export function createFakeDaemon() {
     },
     history,
     tasks,
+    holdNextTaskDetail(id: string, until: Promise<void>) {
+      heldTaskDetail = { id, until };
+    },
+    changeTask(id: string, change: (task: TaskDetail) => void) {
+      const task = tasks.find((t) => t.id === id);
+      if (!task) return;
+      change(task);
+      task.updatedAt = new Date().toISOString();
+      push({ type: "task", task: view(task) });
+    },
     browser,
     fetchImpl,
     openSocket,

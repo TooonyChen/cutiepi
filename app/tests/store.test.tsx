@@ -486,6 +486,98 @@ test("task events update the list, and a waiting task loads its question", async
   expect(store.waitingTasks()).toEqual([]);
 });
 
+const detailStarted: TaskView = { id: "t1", status: "running", brief: "Review notes", tokens: 0, createdAt: at(1), updatedAt: at(2), waiting: false };
+const detailFinished: TaskView = { ...detailStarted, status: "done", updatedAt: at(3), finishedAt: at(3) };
+const detailSummary = "Synthetic task result";
+function heldTaskDetails(taskList: TaskView[]) {
+  const daemon = fakeDaemon();
+  const sockets = fakeSockets();
+  const clock = fakeClock();
+  const requests: Array<{ id: string; answer(task: object, status?: number): void }> = [];
+  const json = (body: unknown, status = 200) => ({ status, text: async () => JSON.stringify(body) });
+  const fetch: HttpFetch = (url, request) => {
+    const path = new URL(url).pathname;
+    if (path === "/api/v1/tasks" && request.method === "GET") return Promise.resolve(json({ tasks: taskList }));
+    const task = path.match(/^\/api\/v1\/tasks\/(t\d+)$/);
+    if (task && request.method === "GET") {
+      return new Promise((resolve) => requests.push({ id: task[1]!, answer: (body, status = 200) => resolve(json(status === 200 ? { task: body } : body, status)) }));
+    }
+    return daemon.fetchImpl(url, request);
+  };
+  const store = createStore({
+    api: createApi({ address: "127.0.0.1:4717", token: "secret" }, fetch),
+    openSocket: sockets.open, scheduler: clock.scheduler,
+  });
+  const ready = () => sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  store.start();
+  ready();
+  return { store, sockets, clock, requests, ready };
+}
+
+test("task details: first expansion follows live changes and older HTTP cannot erase the newer result", async () => {
+  const unseen: TaskView = { ...detailStarted, id: "t2" };
+  const { store, sockets, requests } = heldTaskDetails([detailStarted, unseen]);
+  await flush();
+  expect(requests).toHaveLength(0); // An ordinary running task should not prefetch.
+  const first = store.loadTask("t1");
+  sockets.emit({ type: "task", task: detailFinished });
+  expect(requests.map((request) => request.id)).toEqual(["t1", "t1"]);
+  requests[1]!.answer({ ...detailFinished, summary: detailSummary, questions: [] });
+  await flush();
+  expect(store.details().t1?.summary).toBe(detailSummary);
+  requests[0]!.answer({ ...detailStarted, questions: [] });
+  await first;
+  expect(store.details().t1?.summary).toBe(detailSummary);
+  expect(store.details().t1?.status).toBe("done");
+
+  sockets.emit({ type: "task", task: unseen });
+  expect(requests).toHaveLength(2);
+  const awaiting = { ...unseen, waiting: true };
+  sockets.emit({ type: "task", task: awaiting });
+  expect(requests.map((request) => request.id)).toEqual(["t1", "t1", "t2"]);
+  requests[2]!.answer({ ...awaiting, questions: [{ id: "q1", text: "Need a decision?", askedAt: at(3) }] });
+  await flush();
+  expect(store.details().t2?.questions[0]?.text).toBe("Need a decision?");
+  store.stop();
+});
+
+test("task details: reconnect refreshes changed cached results and retires pre-ready results or errors", async () => {
+  const other = { ...detailStarted, id: "t2" };
+  const taskList = [detailStarted, other];
+  const { store, sockets, clock, requests, ready } = heldTaskDetails(taskList);
+  await flush();
+  const cached = store.loadTask("t1");
+  requests[0]!.answer({ ...detailStarted, questions: [] });
+  await cached;
+  const obsolete = store.loadTask("t2"); // First task expansion still in flight when reconnected.
+  sockets.last().handlers.onClose();
+  clock.advance(500);
+  taskList[0] = detailFinished; // Finished on a different client without a live event to this one.
+  ready();
+  await flush();
+  expect(requests.map((request) => request.id)).toEqual(["t1", "t2", "t1", "t2"]);
+  requests[1]!.answer({ error: "Rejected on the old connection" }, 401);
+  await obsolete;
+  expect(store.connection()).toBe("open");
+  expect(store.lastError()).toBe(null);
+  requests[2]!.answer({ ...detailFinished, summary: detailSummary, questions: [] });
+  requests[3]!.answer({ ...other, questions: [] });
+  await flush();
+  expect(store.details().t1?.summary).toBe(detailSummary);
+  expect(store.details().t2?.status).toBe("running");
+
+  const beforeStop = store.loadTask("t1");
+  store.stop();
+  store.start();
+  ready();
+  await flush();
+  expect(requests).toHaveLength(5); // Same cached task metadata; don't eagerly reread it.
+  requests[4]!.answer({ ...detailStarted, questions: [] });
+  await beforeStop;
+  expect(store.details().t1?.summary).toBe(detailSummary);
+  store.stop();
+});
+
 test("a rejected token stops reconnecting", async () => {
   const { clock, sockets, store } = setup("wrong");
   store.start();
