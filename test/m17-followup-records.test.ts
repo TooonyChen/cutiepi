@@ -11,9 +11,10 @@ import { renderServerMessage } from "../src/channel.ts";
 import type { Config } from "../src/config.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { CHECKER_SYSTEM_PROMPT } from "../src/followup-checker.ts";
-import { type CheckRun, DEFAULT_FOLLOWUP_LIMITS, FollowupRunner, planChecks } from "../src/followup-runner.ts";
-import { type CheckTrace, FollowupStore, followupView, MAX_BACKOFF_MINUTES, TRACE_STEPS_MAX, TRACES_KEPT } from "../src/followups.ts";
+import { type CheckRun, DEFAULT_FOLLOWUP_LIMITS, FINDING_RETRY_MS, FollowupRunner, planChecks } from "../src/followup-runner.ts";
+import { type CheckTrace, FINDING_ATTEMPTS_MAX, FollowupStore, followupView, MAX_BACKOFF_MINUTES, TRACE_STEPS_MAX, TRACES_KEPT } from "../src/followups.ts";
 import { FRONT_SYSTEM_PROMPT } from "../src/front-prompt.ts";
+import { Outbox } from "../src/outbox.ts";
 import { STEP_OUTPUT_CHARS } from "../src/task-conversation.ts";
 import { type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf } from "./support/fake-llm.ts";
 import { type FakeTelegram, startFakeTelegram } from "./support/fake-telegram.ts";
@@ -71,7 +72,11 @@ function runner(store: FollowupStore, options: { busy?: () => boolean; run?: Che
 		},
 		now: () => minutes(130),
 	});
-	return { running, told };
+	/** The front session answers every finding it holds: the outcome is durable and the finding leaves the store. */
+	const answer = () => {
+		for (const { key, offeredAt } of store.pendingFindings()) if (offeredAt) running.settled(key);
+	};
+	return { running, told, answer };
 }
 
 // ---------- findings survive a restart and are handed over once ----------
@@ -94,6 +99,9 @@ test("the verdict and the finding are saved in one write; after a restart the fi
 	expect(after.told.map((report) => [report.id, report.outcome, report.note])).toEqual([["f1", "changed", "The fare fell to 1890 yuan."]]);
 	after.running.flush();
 	expect(after.told).toHaveLength(1);
+	// It stays on disk, in flight, until the front session has answered it.
+	expect(new FollowupStore(file).pendingFindings()).toEqual([expect.objectContaining({ key: "f1#1", attempts: 1, offeredAt: minutes(130).toISOString() })]);
+	after.answer();
 
 	// Another restart: nothing is handed over again.
 	const again = runner(new FollowupStore(file));
@@ -125,6 +133,8 @@ test("a finding the front session could not take stays in the store; a deleted i
 	take = true;
 	running.flush();
 	expect(told).toHaveLength(1);
+	expect(new FollowupStore(file).pendingFindings()).toEqual([expect.objectContaining({ key: "f1#1", attempts: 1 })]);
+	running.settled("f1#1");
 	expect(new FollowupStore(file).pendingFindings()).toEqual([]);
 
 	store.record("f1", { verdict: "changed", observation: "1790", note: "Lower.", evidence: ["x"], reason: "due" }, minutes(200), 3, (effect) => ({ ...told[0], id: effect.item.id }) as FollowupReport);
@@ -161,6 +171,7 @@ for (const patch of [
 		const after = runner(reopened);
 		after.running.start();
 		expect(after.told.map(({ id, outcome }) => [id, outcome])).toEqual([["f2", "done"]]);
+		after.answer();
 		expect(new FollowupStore(file).pendingFindings()).toEqual([]);
 		after.running.flush();
 		expect(after.told).toHaveLength(1);
@@ -178,6 +189,7 @@ test("renaming or rescheduling a watch retains its queued finding under the new 
 	const after = runner(new FollowupStore(file));
 	after.running.start();
 	expect(after.told).toEqual([expect.objectContaining({ id: item.id, title: "Osaka ticket", observation: "1890 yuan" })]);
+	after.answer();
 	expect(new FollowupStore(file).pendingFindings()).toEqual([]);
 });
 
@@ -644,11 +656,11 @@ test("the Telegram help names /followups", async () => {
 	}
 });
 
-// Append to test/m17-followup-records.test.ts in disposable exact feature checkout.
 // Real local daemon and fake loopback provider; requires a writable temp directory.
-test("an interrupted finding remains visible in Activity without replay after SIGKILL", async () => {
+test("a finding the daemon was killed holding is offered again once after the restart, and reaches the person once", async () => {
 	const matches = (request: RecordedRequest) => isFront(request) && lastMessageOf(request).text.includes('followup="f1"');
 	const wakes = () => llm.requests.filter(matches).length;
+	const notification = "The requested field guide is ready.";
 	llm.setResponder((request) => {
 		if (isChecker(request)) return lastMessageOf(request).role === "user"
 			? call("followup_verdict", { id: "f1", verdict: "done", observation: "GUIDE_READY", note: "The requested field guide is ready.", evidence: ["fixture: GUIDE_READY"] })
@@ -685,34 +697,46 @@ test("an interrupted finding remains visible in Activity without replay after SI
 		const response = await fetch(root + "/followups/f1/check", { method: "POST", headers });
 		expect(response.status).toBe(202);
 		await waitFor(() => wakes() === 1, "the first front request blocked before response");
+		// The item has ended; its finding is on disk, in flight, with no answer from the front session yet.
 		const atCrash = new FollowupStore(file);
-		expect(atCrash.get("f1")).toMatchObject({ status: "done", history: [{ verdict: "done", note: "The requested field guide is ready.", notification: "unconfirmed" }] });
-		expect(atCrash.pendingFindings()).toEqual([]);
+		expect(atCrash.get("f1")).toMatchObject({ status: "done", history: [{ verdict: "done", note: notification }] });
+		expect(atCrash.get("f1")?.history[0]?.notification).toBeUndefined();
+		expect(atCrash.pendingFindings()).toEqual([expect.objectContaining({ key: "f1#1", attempts: 1, offeredAt: expect.any(String) })]);
 		const before = await fetch(root + "/messages", { headers });
 		expect(await before.json()).toMatchObject({ messages: [] });
 		child.kill("SIGKILL");
 		await child.exited;
 		expect(child.signalCode).toBe("SIGKILL");
 
+		// After the restart the front session answers.
+		llm.setResponder((request) => (matches(request) ? { text: notification } : { text: "ready" }));
 		const restarted = await start({ quietHours: "off" });
 		const client = await connect(restarted.port, channelToken(dir));
 		try {
-			const from = client.send({ type: "list_followups" });
-			const pushed = await client.next("followups", from);
-			expect(pushed).toMatchObject({ followups: [{ id: "f1", history: [{ notification: "unconfirmed" }] }] });
-			const detail = await fetch("http://127.0.0.1:" + restarted.port + "/api/v1/followups/f1", { headers });
-			expect(await detail.json()).toMatchObject({ followup: { id: "f1", history: [{ observation: "GUIDE_READY", notification: "unconfirmed" }] } });
-			await Bun.sleep(200);
-			await restarted.outbox.flush();
-			expect(wakes()).toBe(1);
+			await waitFor(() => client.said().includes(notification), "the finding after the restart");
+			await waitFor(() => restarted.followups.store.pendingFindings().length === 0, "the finding to leave the store");
+			expect(wakes()).toBe(2);
+			expect(client.said()).toEqual([notification]);
 			expect(restarted.followups.store.get("f1")?.status).toBe("done");
-			expect(restarted.followups.runner.runNow("f1")).toEqual({ refused: "not_active" });
-			expect(restarted.followups.store.pendingFindings()).toEqual([]);
-			expect(restarted.outbox.pending()).toEqual([]);
-			expect(client.said()).toEqual([]);
-			expect(restarted.timeline.page({ limit: 10 }).entries).toEqual([]);
+			expect(restarted.followups.store.checkOf("f1", 1)?.notification).toBeUndefined();
 		} finally {
 			client.close();
+		}
+		await restarted.stop();
+		daemon = undefined;
+
+		// Another restart offers it no more.
+		const third = await start({ quietHours: "off" });
+		const again = await connect(third.port, channelToken(dir));
+		try {
+			third.followups.runner.flush();
+			await Bun.sleep(200);
+			await third.outbox.flush();
+			expect(wakes()).toBe(2);
+			expect(again.said()).toEqual([]);
+			expect(third.timeline.page({ limit: 10 }).entries.filter((entry) => entry.text === notification)).toHaveLength(1);
+		} finally {
+			again.close();
 		}
 	} finally {
 		if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -720,7 +744,7 @@ test("an interrupted finding remains visible in Activity without replay after SI
 	}
 });
 
-test("a rejected pre-dispatch reservation generates no front offer and stays recoverable", async () => {
+test("a refused write before dispatch generates no front offer and the finding stays waiting", async () => {
 	const store = new FollowupStore(file);
 	store.add(input(), T0);
 	const before = runner(store, { busy: () => true });
@@ -733,17 +757,18 @@ test("a rejected pre-dispatch reservation generates no front offer and stays rec
 		after.running.flush();
 		expect(after.told).toEqual([]);
 		expect(store.checkOf("f1", 1)?.notification).toBeUndefined();
-		expect(new FollowupStore(file).pendingFindings()).toHaveLength(1);
+		expect(new FollowupStore(file).pendingFindings()).toEqual([expect.not.objectContaining({ offeredAt: expect.anything() })]);
 	} finally {
 		rmdirSync(file + ".tmp");
 	}
 	after.running.flush();
 	expect(after.told).toHaveLength(1);
-	expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBe("unconfirmed");
+	expect(new FollowupStore(file).pendingFindings()).toEqual([expect.objectContaining({ key: "f1#1", attempts: 1, offeredAt: expect.any(String) })]);
+	expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBeUndefined();
 });
 
 for (const reply of ["Confirmed fixture update.", "[silent]"]) {
-	test("a pure automatic final answer clears uncertain handoff: " + reply, async () => {
+	test("an automatic final answer settles the finding: " + reply, async () => {
 		llm.setResponder((request) => {
 			const last = lastMessageOf(request);
 			if (isChecker(request)) return last.role === "user"
@@ -772,7 +797,7 @@ for (const reply of ["Confirmed fixture update.", "[silent]"]) {
 }
 
 // Append to the same real daemon test file; current fake checker and front both loopback only.
-test("a real user reply during a finding still goes out under quiet hours without confirming the finding", async () => {
+test("a real user reply during a finding still goes out under quiet hours, and the finding the front session answered is settled", async () => {
 	const direct = "Ordinary concurrent fixture request.";
 	const answer = "Ordinary fixture response.";
 	const release = Promise.withResolvers<void>();
@@ -801,7 +826,7 @@ test("a real user reply during a finding still goes out under quiet hours withou
 		expect(current.followups.runner.runNow("f1")).toEqual({ started: true });
 		await waitFor(() => llm.requests.some((request) => isFront(request) && lastMessageOf(request).text.includes('followup="f1"')), "the first proactive provider input", 5_000);
 		await firstProvider.promise;
-		expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBe("unconfirmed");
+		expect(new FollowupStore(file).pendingFindings()).toEqual([expect.objectContaining({ key: "f1#1", offeredAt: expect.any(String) })]);
 		const from = client.send({ type: "user_message", text: direct });
 		expect((await client.next("user_message", from)).text).toBe(direct);
 		release.resolve();
@@ -812,7 +837,9 @@ test("a real user reply during a finding still goes out under quiet hours withou
 		const mixedProvider = requests[1];
 		expect(mixedProvider && lastMessageOf(mixedProvider).text).toContain(direct);
 		expect(JSON.stringify(mixedProvider?.body.messages)).toContain("followup=");
-		expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBe("unconfirmed");
+		// The front session read the finding and ended its turn normally: a deliberate answer, not offered again.
+		await waitFor(() => new FollowupStore(file).pendingFindings().length === 0, "the answered finding to leave the store");
+		expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBeUndefined();
 		expect(current.outbox.pending()).toEqual([]);
 	} finally {
 		release.resolve();
@@ -820,8 +847,7 @@ test("a real user reply during a finding still goes out under quiet hours withou
 	}
 });
 
-// Append to test/m17-followup-records.test.ts after the #41 V0 tests.
-test("a deferred notification update reaches subscribed Activity after reserve, without reloading", async () => {
+test("a finding that waited for the person's turn stays on disk in flight while the front session answers it, and leaves once it has", async () => {
 	const firstRelease = Promise.withResolvers<void>();
 	const reportRelease = Promise.withResolvers<void>();
 	const direct = "Hold this synthetic user request.";
@@ -844,17 +870,14 @@ test("a deferred notification update reaches subscribed Activity after reserve, 
 		expect(running.followups.runner.runNow("f1")).toEqual({ started: true });
 		await running.followups.runner.idle();
 		expect(running.followups.runner.pendingReports).toBe(1);
-		const at = client.received.length;
+		expect(new FollowupStore(file).pendingFindings()).toEqual([expect.not.objectContaining({ offeredAt: expect.anything() })]);
 		firstRelease.resolve();
 		await waitFor(() => llm.requests.some(isReport), "deferred report reaches the front", 5_000);
-		expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBe("unconfirmed");
-		await waitFor(() => client.received.slice(at).some((event) => event.type === "followups_changed"
-			&& event.followups.find((item) => item.id === "f1")?.history[0]?.notification === "unconfirmed"), "live Activity notification status", 2_000);
-		// Same client without list or detail refresh gets successful status cleanup.
-		const beforeClear = client.received.length;
+		expect(new FollowupStore(file).pendingFindings()).toEqual([expect.objectContaining({ key: "f1#1", attempts: 1, offeredAt: expect.any(String) })]);
+		expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBeUndefined();
 		reportRelease.resolve();
-		await waitFor(() => client.received.slice(beforeClear).some((event) => event.type === "followups_changed"
-			&& event.followups.find((item) => item.id === "f1")?.history.some((check) => check.n === 1 && check.notification === undefined)), "live cleanup", 2_000);
+		await waitFor(() => new FollowupStore(file).pendingFindings().length === 0 && !running.frontBusy, "the deliberate silence to settle the finding", 5_000);
+		expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBeUndefined();
 		expect(client.said()).toEqual(["Initial user answer."]);
 	} finally {
 		firstRelease.resolve();
@@ -863,7 +886,7 @@ test("a deferred notification update reaches subscribed Activity after reserve, 
 	}
 });
 
-test("status publishes once after handoff or rollback, and a throwing observer cannot change either", async () => {
+test("a failed attempt waits a while, the attempts are bounded, and a throwing observer cannot stop a handoff or the give-up", async () => {
 	const store = new FollowupStore(file);
 	store.add(input(), T0);
 	const before = runner(store, { busy: () => true });
@@ -875,43 +898,53 @@ test("status publishes once after handoff or rollback, and a throwing observer c
 	store.onChange(() => { notified.push(new FollowupStore(file).checkOf("f1", 1)?.notification); });
 	let take = false;
 	let offers = 0;
+	let clock = minutes(130);
+	const log: string[] = [];
 	const staged = new FollowupRunner({
 		store, limits: { ...DEFAULT_FOLLOWUP_LIMITS, checkIntervalMs: 0 }, runCheck: async () => changedRun,
 		frontBusy: () => false, lastPersonAt: () => undefined, ready: () => true,
-		tell: () => { offers++; return take; }, now: () => minutes(130),
+		tell: () => { offers++; return take; }, now: () => clock, log: (line) => log.push(line),
 	});
+	const onDisk = () => new FollowupStore(file).pendingFindings();
+	// Nobody took it: the attempt did not happen.
 	staged.flush();
 	expect(offers).toBe(1);
-	expect(notified).toEqual([]);
-	expect(new FollowupStore(file).pendingFindings()).toHaveLength(1);
-	await Promise.resolve();
-	expect(notified).toEqual([undefined]); // One coherent rollback snapshot, never transient unknown.
+	expect(onDisk()).toEqual([expect.not.objectContaining({ attempts: expect.anything() })]);
 
 	mkdirSync(file + ".tmp");
 	try {
 		staged.flush();
-		await Promise.resolve();
-		expect(offers).toBe(1);
-		expect(notified).toEqual([undefined]); // Failed reserve committed no change.
+		expect(offers).toBe(1); // A refused write offers nothing.
 	} finally {
 		rmdirSync(file + ".tmp");
 	}
 
 	take = true;
+	for (let attempt = 1; attempt <= FINDING_ATTEMPTS_MAX; attempt++) {
+		staged.flush();
+		expect(offers).toBe(1 + attempt);
+		expect(onDisk()).toEqual([expect.objectContaining({ attempts: attempt, offeredAt: clock.toISOString() })]);
+		// The front session's turn failed.
+		staged.failed("f1#1");
+		if (attempt === FINDING_ATTEMPTS_MAX) break;
+		expect(onDisk()).toEqual([expect.objectContaining({ attempts: attempt, retryAt: new Date(clock.getTime() + FINDING_RETRY_MS).toISOString() })]);
+		staged.flush();
+		expect(offers).toBe(1 + attempt); // Not before its time.
+		clock = new Date(clock.getTime() + FINDING_RETRY_MS);
+	}
+	// Past the limit it is no longer offered, and the check says so.
+	expect(onDisk()).toEqual([]);
+	expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBe("unconfirmed");
+	expect(log).toContain("follow-ups: gave up handing f1#1 to the front session; its check shows the notification as unconfirmed");
+	clock = new Date(clock.getTime() + 10 * FINDING_RETRY_MS);
 	staged.flush();
-	expect(offers).toBe(2); // The poisoned observer didn't prevent dispatch.
-	expect(notified).toEqual([undefined]);
+	expect(offers).toBe(1 + FINDING_ATTEMPTS_MAX);
+	expect(notified).toEqual([]);
 	await Promise.resolve();
-	expect(notified).toEqual([undefined, "unconfirmed"]);
-	expect(new FollowupStore(file).pendingFindings()).toEqual([]);
-
-	store.clearFindingUncertainty("f1#1");
-	await Promise.resolve();
-	expect(notified).toEqual([undefined, "unconfirmed", undefined]);
+	expect(notified).toEqual(["unconfirmed"]); // Published once, despite the throwing observer.
 });
 
-// Append to test/m17-followup-records.test.ts at feature 9da639a.
-test("a definitely pending finding waits through no-model boots and offers once when a model is saved", async () => {
+test("a waiting finding waits through no-model boots and offers once when a model is saved; one past its attempts is given up at boot", async () => {
 	const store = new FollowupStore(file);
 	const seed = (title: string) => {
 		const item = store.add(input({ title }), T0);
@@ -923,7 +956,11 @@ test("a definitely pending finding waits through no-model boots and offers once 
 	};
 	const waiting = seed("A pending finding");
 	const attempted = seed("An earlier uncertain attempt");
-	expect(store.reserveFinding(attempted + "#1")?.key).toBe(attempted + "#1");
+	// Its last attempt was in flight when the daemon stopped.
+	for (let attempt = 1; attempt <= FINDING_ATTEMPTS_MAX; attempt++) {
+		expect(store.offerFinding(attempted + "#1", minutes(attempt))?.attempts).toBe(attempt);
+		if (attempt < FINDING_ATTEMPTS_MAX) store.returnFinding(attempted + "#1");
+	}
 	const automatic = "The pending fixture update is ready.";
 	llm.setResponder(() => ({ text: automatic }));
 	const noModel = { model: { contextWindow: 128_000, maxTokens: 1024 } };
@@ -980,6 +1017,173 @@ test("a definitely pending finding waits through no-model boots and offers once 
 	} finally {
 		LiveModels.prototype.sync = originalSync;
 		allowSync.resolve();
+		client.close();
+	}
+});
+
+// ---------- a finding stays on disk until the front session's answer to it is durable ----------
+
+/** Waits on real elapsed time: the tests below move the daemon's clock. */
+async function until(condition: () => boolean, what: string, ms = 10_000) {
+	const deadline = performance.now() + ms;
+	while (!condition()) {
+		if (performance.now() >= deadline) throw new Error(`timed out waiting for ${what}`);
+		await Bun.sleep(10);
+	}
+}
+
+/** Moves the daemon's clock past the wait after a failed attempt. */
+const pastRetry = () => setSystemTime(new Date(Date.now() + FINDING_RETRY_MS + 1000));
+
+const isAbout = (id: string) => (request: RecordedRequest) => isFront(request) && lastMessageOf(request).text.includes(`followup="${id}"`);
+const wakesAbout = (id: string) => llm.requests.filter(isAbout(id)).length;
+const verdictsFor = (prompt: string, verdict: "changed" | "done" = "done"): FakeReply => ({
+	toolCalls: [...prompt.matchAll(/<item id="(f\d+)"/g)].map(([, id]) => ({
+		name: "followup_verdict",
+		args: { id, verdict, observation: `${id} ready`, note: `Watch ${id} is ready.`, evidence: [`fixture: ${id}`] },
+	})),
+});
+
+test("a finding whose front turn fails is offered again a while later, up to the bound, and then shows as unconfirmed", async () => {
+	llm.setResponder((request) => {
+		if (isChecker(request)) return lastMessageOf(request).role === "user" ? verdictsFor(lastMessageOf(request).text) : { text: "done" };
+		if (isAbout("f1")(request)) return { refuse: { status: 400, message: "fixture: the model request failed" } };
+		return { text: "ok" };
+	});
+	const running = await start({ quietHours: "off" });
+	const client = await connect(running.port, channelToken(dir));
+	const onDisk = () => new FollowupStore(file).pendingFindings();
+	try {
+		addItem(running);
+		expect(running.followups.runner.runNow("f1")).toEqual({ started: true });
+		await running.followups.runner.idle();
+		for (let attempt = 1; attempt <= FINDING_ATTEMPTS_MAX; attempt++) {
+			await until(() => wakesAbout("f1") === attempt && !running.frontBusy && onDisk().every((finding) => !finding.offeredAt), `attempt ${attempt} to fail`);
+			if (attempt === FINDING_ATTEMPTS_MAX) break;
+			expect(onDisk()).toEqual([expect.objectContaining({ key: "f1#1", attempts: attempt, retryAt: expect.any(String) })]);
+			expect(running.followups.store.checkOf("f1", 1)?.notification).toBeUndefined();
+			// Not offered again at once: a model that fails now likely fails a moment later too.
+			running.followups.runner.flush();
+			await Bun.sleep(100);
+			expect(wakesAbout("f1")).toBe(attempt);
+			pastRetry();
+			running.followups.runner.flush();
+		}
+		// Past the bound it is not offered again, and Activity and the API say no notification was confirmed.
+		expect(onDisk()).toEqual([]);
+		expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBe("unconfirmed");
+		const detail = await fetch(`http://127.0.0.1:${running.port}/api/v1/followups/f1`, { headers: { authorization: `Bearer ${channelToken(dir)}` } });
+		expect(await detail.json()).toMatchObject({ followup: { id: "f1", status: "done", history: [{ verdict: "done", notification: "unconfirmed" }] } });
+		pastRetry();
+		running.followups.runner.flush();
+		await Bun.sleep(100);
+		expect(wakesAbout("f1")).toBe(FINDING_ATTEMPTS_MAX);
+		expect(client.said()).toEqual([]);
+	} finally {
+		setSystemTime();
+		client.close();
+	}
+});
+
+test("a finding whose message the outbox took before a crash is not offered again after the restart; one whose turn never ended is", async () => {
+	// The data directory as a crash leaves it: both findings in flight, and the outbox holding the
+	// front session's message about f1, written just before the store would have been updated.
+	const store = new FollowupStore(file);
+	for (const title of ["First watch", "Second watch"]) {
+		const item = store.add(input({ title }), T0);
+		store.record(item.id, { verdict: "done", observation: "Ready", note: `${title} is ready.`, reason: "due" }, minutes(1), 3, (effect) => ({
+			id: effect.item.id, title, goal: item.goal, endWhen: item.endWhen, outcome: "done", checkedAt: minutes(1).toISOString(),
+			observation: "Ready", note: `${title} is ready.`, evidence: ["fixture: Ready"],
+		}));
+		expect(store.offerFinding(`${item.id}#1`, minutes(2))?.attempts).toBe(1);
+	}
+	const first = "The first watch is ready.";
+	const second = "The second watch is ready.";
+	const outbox = new Outbox({ file: join(dir, "outbox.json"), deliver: async () => false });
+	expect(outbox.submit({ text: first, urgent: false, key: "followup-f1#1", keyWindowMs: 60 * 60_000 })).toBe("queued");
+	await outbox.flush();
+
+	llm.setResponder((request) => {
+		if (isAbout("f1")(request)) return { text: "A second message about the first watch." };
+		if (isAbout("f2")(request)) return { text: second };
+		return { text: "ok" };
+	});
+	const running = await start({ quietHours: "off" });
+	const client = await connect(running.port, channelToken(dir));
+	try {
+		await until(() => client.said().includes(first) && client.said().includes(second), "both messages");
+		await until(() => running.followups.store.pendingFindings().length === 0 && !running.frontBusy, "both findings to leave the store");
+		expect(wakesAbout("f1")).toBe(0);
+		expect(wakesAbout("f2")).toBe(1);
+		expect([...client.said()].sort()).toEqual([first, second]);
+		expect(running.followups.store.checkOf("f1", 1)?.notification).toBeUndefined();
+		expect(running.followups.store.checkOf("f2", 1)?.notification).toBeUndefined();
+		running.followups.runner.flush();
+		await Bun.sleep(100);
+		expect(wakesAbout("f1")).toBe(0);
+		expect(client.said()).toHaveLength(2);
+	} finally {
+		client.close();
+	}
+});
+
+test("a finding in flight whose watch is edited or withdrawn meanwhile is discarded; another one is offered again", async () => {
+	const gates = new Map(["f1", "f2", "f3"].map((id) => [id, Promise.withResolvers<void>()]));
+	let f2Answers = false;
+	llm.setResponder((request) => {
+		// A change keeps each watch active, so the person can still edit or end it.
+		if (isChecker(request)) return lastMessageOf(request).role === "user" ? verdictsFor(lastMessageOf(request).text, "changed") : { text: "done" };
+		for (const [id, gate] of gates) {
+			if (!isAbout(id)(request)) continue;
+			if (id === "f2" && f2Answers) return { text: "Watch f2 is ready." };
+			return { refuse: { status: 400, message: "fixture: the model request failed" }, waitUntil: gate.promise };
+		}
+		return { text: "ok" };
+	});
+	const running = await start({ quietHours: "off" });
+	const client = await connect(running.port, channelToken(dir));
+	const headers = { authorization: `Bearer ${channelToken(dir)}` };
+	const settledAfter = (id: string, wakes: number) => until(() => wakesAbout(id) === wakes && !running.frontBusy
+		&& running.followups.store.pendingFindings().every((finding) => !finding.offeredAt), `the turn about ${id} to end`);
+	const offer = async (id: string) => {
+		expect(running.followups.runner.runNow(id)).toEqual({ started: true });
+		await running.followups.runner.idle();
+		await until(() => wakesAbout(id) === 1, `${id} to reach the front session`);
+		expect(running.followups.store.pendingFindings()).toEqual([expect.objectContaining({ key: `${id}#1`, offeredAt: expect.any(String) })]);
+	};
+	try {
+		for (let i = 0; i < 3; i++) addItem(running);
+		// f1 is edited while the front session holds its finding.
+		await offer("f1");
+		running.followups.store.change("f1", { goal: "Watch the return flight instead." }, new Date());
+		gates.get("f1")?.resolve();
+		await settledAfter("f1", 1);
+		// f3 is withdrawn through the API while the front session holds its finding.
+		await offer("f3");
+		const ended = await fetch(`http://127.0.0.1:${running.port}/api/v1/followups/f3/end`, { method: "POST", headers });
+		expect(ended.status).toBe(200);
+		gates.get("f3")?.resolve();
+		await settledAfter("f3", 1);
+		// f2's turn fails with nothing changed: it waits for another attempt.
+		await offer("f2");
+		gates.get("f2")?.resolve();
+		await settledAfter("f2", 1);
+		expect(running.followups.store.pendingFindings()).toEqual([expect.objectContaining({ key: "f2#1", attempts: 1, retryAt: expect.any(String) })]);
+
+		f2Answers = true;
+		pastRetry();
+		running.followups.runner.flush();
+		await until(() => client.said().includes("Watch f2 is ready."), "the second attempt about f2");
+		await until(() => running.followups.store.pendingFindings().length === 0 && !running.frontBusy, "f2 to leave the store");
+		pastRetry();
+		running.followups.runner.flush();
+		await Bun.sleep(100);
+		expect([wakesAbout("f1"), wakesAbout("f2"), wakesAbout("f3")]).toEqual([1, 2, 1]);
+		expect(client.said()).toEqual(["Watch f2 is ready."]);
+		for (const id of ["f1", "f3"]) expect(running.followups.store.checkOf(id, 1)?.notification).toBeUndefined();
+	} finally {
+		for (const gate of gates.values()) gate.resolve();
+		setSystemTime();
 		client.close();
 	}
 });

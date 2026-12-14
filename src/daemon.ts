@@ -31,7 +31,7 @@ import { createHistoryTools, createMemoryTools } from "./memory-tools.ts";
 import { listLocalEmbeddingModels } from "./embedding-models.ts";
 import { LiveModels } from "./live-models.ts";
 import { Notes } from "./notes.ts";
-import { Outbox, type OutboxDelivery, parseQuietHours } from "./outbox.ts";
+import { Outbox, type OutboxDelivery, parseQuietHours, type SubmitOutcome } from "./outbox.ts";
 import { createPeerTools, PEER_PROTOCOL_NOTE } from "./peer-tools.ts";
 import { createModelLog, type ModelLog } from "./model-log.ts";
 import { requestLogExtension } from "./request-log.ts";
@@ -133,11 +133,14 @@ interface Run {
 	/** Triggers whose results woke this run, with how long a second message about each counts as a duplicate. */
 	keys: Map<string, number>;
 	collected: string[];
-	/** Only set for one exact finding and one complete output in a pure live cycle. */
-	presentation?: { key: string; text: string };
-	presentationDisqualified?: true;
+	/** Follow-up findings handed to the front session for this run, by key (`f1#3`). */
+	findings: Set<string>;
+	/** Of those, the ones the model really read in this run. */
+	consumed: Set<string>;
+	/** How the front session's last message of the run ended. */
+	lastStop?: string;
 }
-const newRun = (): Run => ({ userPending: false, peerUrgent: false, keys: new Map(), collected: [] });
+const newRun = (): Run => ({ userPending: false, peerUrgent: false, keys: new Map(), collected: [], findings: new Set(), consumed: new Set() });
 const sendsImmediately = (run: Run): boolean => run.userPending || run.peerUrgent || run.keys.size === 0;
 
 /** What the front session writes when a trigger's result is not worth a message. */
@@ -510,6 +513,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	/** When the person last wrote in the main conversation. Follow-up checks wait while they talk. */
 	const lastUserEntry = [...timeline.page({ limit: 500 }).entries].reverse().find((entry) => entry.role === "user");
 	let lastPersonAt: Date | undefined = lastUserEntry ? new Date(lastUserEntry.at) : undefined;
+	/** Set once the outbox exists: a finding whose message is in it reached the person and is not offered again. */
+	let outboxForFollowups: Outbox | undefined;
 	const followups: Followups = startFollowups({
 		dataDir: config.dataDir,
 		workspaceDir: config.workspaceDir,
@@ -528,6 +533,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		front: () => ({ sessionId: front.session.sessionId, busy: front.session.isStreaming || rotating || models.behind(front.session) }),
 		lastPersonAt: () => lastPersonAt,
 		ready: () => models.ready,
+		delivered: (key) => outboxForFollowups?.carries(`followup-${key}`),
 		// Read-only connector tools of the connectors assigned to the checker, read when a check starts.
 		connectors: () => connectors.sessions.checker(),
 		redact,
@@ -722,28 +728,30 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	function closeRun(clean = false): void {
 		const finished = run;
 		run = newRun();
-		/** False when the outbox dropped what was said as a duplicate: then nothing was queued for the person. */
-		let accepted = true;
+		let submitted: SubmitOutcome | undefined;
 		if (finished.collected.length > 0) {
-			accepted =
-				outbox.submit({
-					text: finished.collected.join("\n\n"),
-					urgent: false,
-					key: [...finished.keys.keys()].sort().join("+"),
-					keyWindowMs: Math.max(...finished.keys.values()),
-				}) !== "duplicate";
+			submitted = outbox.submit({
+				text: finished.collected.join("\n\n"),
+				urgent: false,
+				key: [...finished.keys.keys()].sort().join("+"),
+				keyWindowMs: Math.max(...finished.keys.values()),
+			});
 		}
-		const owner = finished.presentation;
-		if (
-			clean && accepted && owner && !finished.presentationDisqualified && !sendsImmediately(finished) && finished.keys.size === 1 &&
-			(SILENT.test(owner.text) ? finished.collected.length === 0 : finished.collected.length === 1 && finished.collected[0] === owner.text)
-		) {
-			// A durable source bookkeeping failure must not interrupt Pi, regular chat,
-			// or the existing Outbox path. A crash in this gap leaves an honest unknown.
-			setTimeout(() => {
-				try { followups.store.clearFindingUncertainty(owner.key); }
-				catch { log("follow-ups: could not confirm the notification handoff"); }
-			}, 0);
+		// A finding leaves the store only once its outcome is durable: the outbox took the message
+		// (whose key names it, so a crash before this point does not say it twice), or the front
+		// session read it and ended its turn normally without a message (`[silent]`, or holding it).
+		// Otherwise it is offered again, up to the attempt limit.
+		const answered = clean && finished.lastStop !== undefined && finished.lastStop !== "error" && finished.lastStop !== "aborted";
+		for (const key of finished.findings) {
+			try {
+				if (submitted === "queued" || submitted === "held") followups.runner.settled(key);
+				// The outbox dropped what was said as a duplicate: nothing new was queued for the person.
+				else if (answered && finished.consumed.has(key)) followups.runner.settled(key, submitted === "duplicate" ? "unconfirmed" : undefined);
+				else followups.runner.failed(key);
+			} catch {
+				// Bookkeeping must not interrupt Pi or regular chat. The finding stays in flight; a restart settles it.
+				log("follow-ups: could not record the outcome of a finding");
+			}
 		}
 	}
 
@@ -760,21 +768,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			if (event.type === "agent_end") {
 				// The public Pi event gives *fresh consumed* messages, unlike a
 				// non-waking transcript append or the bus accepting a queued handoff.
-				const messages = event.messages.filter((message) => message.role !== "system");
-				const [input, output] = messages;
-				if (
-					!event.willRetry && messages.length === 2 &&
-					input?.role === "custom" && input.customType === "peer.result" &&
-					output?.role === "assistant" && output.stopReason === "stop"
-				) {
-					const key = followups.presentationKey(input.details);
-					const text = output.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("");
-					if (key && text.trim() && !run.presentation) {
-						run.presentation = { key, text };
-						return;
-					}
+				for (const message of event.messages) {
+					if (message.role !== "custom" || message.customType !== "peer.result") continue;
+					const key = followups.presentationKey(message.details);
+					if (key) run.consumed.add(key);
 				}
-				run.presentationDisqualified = true;
 				return;
 			}
 			if (event.type === "agent_settled") {
@@ -788,10 +786,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				// A review that waited for the person is looked at again; it still waits while they write.
 				setTimeout(() => reviews.runner.tick(), 0);
 				// A turn the guard stopped may be started again. What started it still holds then.
-				if (guarding) {
-					run.presentationDisqualified = true;
-					return;
-				}
+				if (guarding) return;
 				retriedAfterSilence = false;
 				closeRun(!event.aborted);
 				return;
@@ -799,6 +794,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			if (event.type !== "message_end" || event.message.role !== "assistant") return;
 			lastActivityAt = new Date();
 			const message = event.message;
+			run.lastStop = message.stopReason;
 			// The guard cut this message off. Half a sentence is not sent.
 			if (message.stopReason === "aborted") return;
 			if (message.stopReason === "error") {
@@ -1309,6 +1305,10 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	}
 
 	const outbox = new Outbox({ file: paths.outboxFile, quietHours: parseQuietHours(settings.effective.quietHours, settings.effective.quietHoursTimezone), deliver, onDue: announce, log });
+	// Findings the last process left with the front session are settled against the outbox
+	// before its first flush can forget an old message.
+	outboxForFollowups = outbox;
+	followups.runner.recover();
 	const outboxTimer = setInterval(() => void outbox.flush(), OUTBOX_RETRY_MS);
 	outboxTimer.unref();
 	await settings.start();
@@ -1344,8 +1344,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			// The key names the finding (the item and the number of its check), not the item: an item is
 			// checked more often than its interval (an idle conversation, a check asked for now), and a
 			// second finding about it is news, never a duplicate of the first.
-			const finding = followups.presentationKey(message.presentation) ?? message.followup.id;
-			run.keys.set(`followup-${finding}`, followups.duplicateWindowMs(message.followup.id));
+			const finding = followups.presentationKey(message.presentation);
+			if (finding) run.findings.add(finding);
+			run.keys.set(`followup-${finding ?? message.followup.id}`, followups.duplicateWindowMs(message.followup.id));
 		} else if (message.type === "result" && message.trigger) {
 			const minIntervalS = triggers.list().find((trigger) => trigger.name === message.trigger)?.minIntervalS ?? 0;
 			// Half the trigger's own spacing: enough to catch a second message about one

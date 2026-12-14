@@ -155,6 +155,15 @@ export class Outbox {
 		return this.data.pending;
 	}
 
+	/**
+	 * Whether a message about this key waits here or was handed over in the last day. A message
+	 * about several subjects carries their keys joined by "+".
+	 */
+	carries(key: string): boolean {
+		const about = (entry: { key?: string }) => entry.key !== undefined && entry.key.split("+").includes(key);
+		return this.data.pending.some(about) || this.data.sent.some(about);
+	}
+
 	submit(message: OutboxMessage): SubmitOutcome {
 		const text = message.text.trim();
 		const now = this.now();
