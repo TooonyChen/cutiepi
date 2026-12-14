@@ -10,6 +10,7 @@ export type PeerMessage =
 			to: string;
 			brief: string;
 			resultPath: string;
+			exportPath?: string;
 			/** The durable notes when the task started, as reference data. */
 			notes?: string;
 			/** The person's latest message of the main conversation, word for word, when the front session delegated in a turn the person started. */
@@ -233,6 +234,7 @@ export function renderPeerMessage(message: PeerMessage): string {
 				...(reference ? [reference, ""] : []),
 				"How to finish:",
 				`- Write the full result to this file: ${message.resultPath}`,
+				...(message.exportPath ? [`- To return a downloadable file to the person, write it to ${message.exportPath} and list its filename (not its path) in report.artifacts. Only publish files intended as deliverables.`] : []),
 				"- Then call the report tool with a short summary. That closes the task.",
 				"- If you cannot proceed without a decision only the requester can make, call the ask tool with one specific question and wait for the answer.",
 				"- Before an outward step (merging or pushing to a shared branch, sending a message to anyone but the person, spending money, deleting what cannot be restored, accepting terms) that you do not have the person's own words for, stop and call ask, naming the step. Your instructions say what counts as the person's own words.",

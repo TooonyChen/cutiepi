@@ -547,6 +547,7 @@ export function createStore(options: StoreOptions) {
     waitingTasks,
     replying,
     taskPages,
+    fetchTaskArtifact: api.artifact,
     /** The daemon's settings: models, history search, Telegram, quiet hours, voice. */
     daemonSettings,
     /** Speech to text in the composer. */

@@ -39,6 +39,7 @@ import type {
 export interface HttpResponse {
   status: number;
   text(): Promise<string>;
+  blob?(): Promise<Blob>;
 }
 
 export interface HttpRequest {
@@ -138,6 +139,14 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
     postMessage: (text: string) => call<{ message: Message }>("POST", "/messages", { text }),
     tasks: () => call<{ tasks: TaskView[] }>("GET", "/tasks"),
     task: (id: string) => call<{ task: TaskDetail }>("GET", `/tasks/${encodeURIComponent(id)}`),
+    async artifact(taskId: string, artifactId: string): Promise<Blob> {
+      const response = await fetchImpl(`${base}/tasks/${encodeURIComponent(taskId)}/artifacts/${encodeURIComponent(artifactId)}`, {
+        method: "GET",
+        headers: { authorization: `Bearer ${connection.token}` },
+      });
+      if (response.status !== 200 || !response.blob) throw new ApiError(response.status, "The file is unavailable.");
+      return response.blob();
+    },
     /** A page of the task's own conversation. A daemon from before task conversations answers 404. */
     taskMessages: (id: string, p: { limit?: number; before?: number; after?: number }) =>
       call<TaskConversationPage>("GET", `/tasks/${encodeURIComponent(id)}/messages${q(p)}`),

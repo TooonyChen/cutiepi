@@ -17,7 +17,7 @@
 // when the daemon refuses a message because the parent has finished, the composer gives way to
 // a shadcn-nsh Alert that says to write to the parent, with a way to open it.
 
-import { Text, View, cleanup, effect, signal, windowSize } from "nsh";
+import { Text, View, cleanup, effect, platform, signal, windowSize } from "nsh";
 import { Button } from "../components/Button";
 import { AssistantMarkdown, AssistantMessage, AssistantText, Conversation, DateSeparator, NoticeRow, Turn, UserMessage } from "../components/Conversation";
 import { Icon } from "../components/Icon";
@@ -41,6 +41,8 @@ import { Pressable } from "../components/ui/pressable";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "../components/ui/code-block";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { toast } from "../components/ui/toast";
+import { saveWebArtifact } from "../data/webArtifact";
+import type { TaskArtifact } from "../data/types";
 import { dayLabel, duration, shortTime } from "../data/format";
 import { taskLabel } from "../data/names";
 import type { Store } from "../data/store";
@@ -494,6 +496,19 @@ export function TaskPage(props: {
     return current ? taskLabel(current, store.triggers()) : props.id;
   };
   const running = () => task()?.status === "running";
+  const downloading = signal<string | null>(null);
+  async function download(artifact: TaskArtifact) {
+    if (downloading() !== null) return;
+    downloading.set(artifact.id);
+    try {
+      const bytes = await store.fetchTaskArtifact(props.id, artifact.id);
+      saveWebArtifact(bytes, artifact.name);
+    } catch {
+      toast.error(s.taskFileUnavailable, { id: "task-artifact", testID: "task-artifact-error" });
+    } finally {
+      downloading.set(null);
+    }
+  }
   /** The parent of a subtask, as the list or its detail shows it; asked for once when neither has it. */
   const parentId = () => task()?.parent;
   const parentTask = (): TaskView | undefined => {
@@ -738,6 +753,27 @@ export function TaskPage(props: {
           <Each of={blocks()} key={(b: TaskBlock) => b.key}>
             {(block) => <BlockView block={block()} now={now()} ctx={subtaskContext} />}
           </Each>
+          <If when={platform.os === "web" && task()?.artifacts?.length}>
+            <Turn>
+              <Card class="max-w-[620px]" testID="task-artifacts">
+                <CardHeader><CardTitle>{s.taskFiles}</CardTitle></CardHeader>
+                <CardContent class="flex-col items-start gap-2">
+                  <Each of={task()?.artifacts ?? []} key={(file: TaskArtifact) => file.id}>
+                    {(file) => (
+                      <Button variant="secondary" size="sm" class="max-w-full"
+                        leading={<Icon glyph="file" size={15} />}
+                        label={file().name}
+                        disabled={downloading() !== null}
+                        accessibilityLabel={s.downloadTaskFile(file().name)}
+                        onPress={() => void download(file())}
+                        testID={`task-artifact-${file().id}`}
+                      />
+                    )}
+                  </Each>
+                </CardContent>
+              </Card>
+            </Turn>
+          </If>
           <Each of={conversation.pending()} key={(p: PendingTaskMessage) => p.key}>
             {(p) => <UserMessage text={p().text} pending />}
           </Each>

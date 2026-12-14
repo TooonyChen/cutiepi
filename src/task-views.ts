@@ -24,6 +24,7 @@ export function taskView(ledger: Ledger, task: Task, review?: ReviewView): TaskV
 		id: task.id,
 		status: task.status,
 		brief: task.brief,
+		...(task.artifacts?.length ? { artifacts: task.artifacts.map(({ id, name, size }) => ({ id, name, size })) } : {}),
 		...(task.failure ? { failure: task.failure } : {}),
 		tokens: task.tokens.input + task.tokens.output,
 		createdAt: task.createdAt,

@@ -108,6 +108,30 @@ The history is what the user saw. It is not emptied when the assistant's convers
 
 `POST /api/v1/tasks/:id/cancel` answers `{"cancelled": true}`, or `false` when the task had already ended.
 
+When a task explicitly returns files with `report.artifacts`, its view also includes an `artifacts`
+array of `{ id, name, size }` (byte counts, no host paths). Absent means no published files.
+`GET /api/v1/tasks/:id/artifacts/:artifactId` requires the same **Authorization header** as
+other API routes. It returns the snapshot as an attachment with `application/octet-stream`,
+or 404 for an absent file or one belonging to another task. Bytes do not travel over the
+socket. The web app downloads them from the task's Files card. The download is not a
+share link; a token in the URL does not grant access.
+
+The task must put each file in the export directory named in its starting brief and
+pass just the filename. Only regular, flat files are supported: at most five files,
+5 MiB per file and 20 MiB total over the task's reports. The runtime copies the finished
+bytes before committing the task's artifact IDs. A failed ledger write does not publish the
+files or close the running task. If export storage is unavailable, the task can still return
+a text report. Edits to drafts after publishing do not change snapshots; reopening a task does
+not remove previously published files. Published files stay with the task on the daemon's
+disk. This boundary restricts publication and downloads through the feature, not task code
+running with the daemon user's filesystem permissions. No uploads, previews, or forwarding
+to Telegram are provided by this route.
+
+For the packaged web download integration test, run `nsh package . --target web` in
+`app/`, then set `CUTIEPI_ARTIFACT_CHROMIUM` to a Chromium executable and run
+`bun test test/task-artifacts.test.ts` from the repository root. Without that variable the
+test still checks the runtime, persisted bytes, scope, and HTTP access without a browser.
+
 Since M9 a task in these answers may also carry `reopened`: how often it was reopened after it had finished, by the person or, since M10, by the assistant with its `message` tool (absent when never). A question in `GET /api/v1/tasks/:id` may carry `answeredBy`: `requester` (the session that delegated the task answered, normally the assistant on the person's behalf) or `person` (the person answered in the task's view). A question without it was answered by the requester.
 
 Since M15 a question the requester answered carries `withPersonMessage`: `true` when the daemon attached the person's latest message of the main conversation to the answer, because the assistant answered in a turn that message started, and `false` otherwise. Only the person's own words approve an outward step (merging, sending, paying, deleting, accepting terms), so a client can show "answered by the assistant, with your message". It is absent for the person's own answers and in records from before M15.

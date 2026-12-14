@@ -1142,6 +1142,18 @@ app.taskBack:
   en: Back
   zh: 返回
 
+app.taskFiles:
+  en: Files
+  zh: 文件
+
+app.downloadTaskFile:
+  en: Download %{name}
+  zh: 下载 %{name}
+
+app.taskFileUnavailable:
+  en: Could not download this file.
+  zh: 无法下载此文件。
+
 app.taskStatusRunning:
   en: Running
   zh: 正在做

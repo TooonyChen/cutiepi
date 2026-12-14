@@ -13,7 +13,7 @@ export const httpFetch: HttpFetch = async (url, request) => {
     headers: request.headers,
     ...(request.body !== undefined ? { body: request.body } : {}),
   });
-  return { status: response.status, text: () => response.text() };
+  return { status: response.status, text: () => response.text(), blob: () => response.blob() };
 };
 
 export function socketOpener(connection: Connection): OpenSocket {
