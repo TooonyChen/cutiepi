@@ -16,7 +16,7 @@ import type { ServerMessage, TaskEntryView } from "../src/channel.ts";
 import type { Config } from "../src/config.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { FRONT_SYSTEM_PROMPT } from "../src/front-prompt.ts";
-import { SUBTASKS_NOTE, subtaskCapRefusal, UNREAD_SUBTASK_RESULT } from "../src/subtasks.ts";
+import { SUBTASK_STARTING, SUBTASKS_NOTE, subtaskCapRefusal, UNREAD_SUBTASK_RESULT } from "../src/subtasks.ts";
 import { REPORT_REMINDER } from "../src/task-talk.ts";
 import { conversationOf, type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf, toolNamesOf } from "./support/fake-llm.ts";
 import { channelToken, connect, testConfig, waitFor } from "./support/harness.ts";
@@ -511,6 +511,72 @@ test("a subtask is reopened under its parent while the parent runs, refused once
 	await waitFor(() => d.ledger.get("t1")?.summary === "Quick part redone.", "the reopened parent to report");
 	expect(d.ledger.get("t2")).toMatchObject({ status: "done", summary: "Quick part, third take.", parent: "t1" });
 	expect(d.ledger.get("t2")?.events?.filter((event) => event.kind === "reopened").map((event) => (event.kind === "reopened" ? event.by : ""))).toEqual(["person", "requester"]);
+});
+
+test("a parent that delegates and reports in one turn is not closed over the subtask that is still starting", async () => {
+	script({
+		t1: ({ last, request }) => {
+			if (last.role === "user" && last.text.includes("<task id=")) return { toolCalls: [{ name: "delegate", args: { brief: "The other half." } }, { name: "report", args: { summary: "Done early." } }] };
+			if (seen(request, resultFrom("t2"))) return call("report", { summary: "With the other half." });
+			return { text: "PARENT: waiting." };
+		},
+		t2: reports("Other half done.", { delayMs: 300 }),
+	});
+	const { d, client } = await start();
+	await client.say("DO: Whole job.");
+	await waitFor(() => d.ledger.get("t1")?.status === "done", "the parent to report");
+	// The early report was refused: the subtask's session was being created, so the ledger did not show it yet.
+	expect(toolResultsOf("t1", SUBTASK_STARTING)).toHaveLength(1);
+	expect(d.ledger.get("t1")?.summary).toBe("With the other half.");
+	expect(d.ledger.get("t2")).toMatchObject({ parent: "t1", status: "done" });
+	await waitFor(() => d.supervisor.liveSessions === 0, "every session to stop");
+});
+
+test("a parent cancelled while its delegate creates the session leaves no subtask behind", async () => {
+	script({
+		t1: ({ last }) => (last.role === "user" && last.text.includes("<task id=") ? call("delegate", { brief: "Never to start." }) : { text: "PARENT: idle." }),
+		t2: () => ({ hang: true }),
+	});
+	const { d, client } = await start();
+	await client.say("DO: Whole job.");
+	await waitFor(() => requestsOf("t1").length === 1, "the parent to work");
+	// The delegate call has taken the subtask's id and is creating its session: the subtask is not in the ledger yet.
+	const nextTask = () => (d.ledger as unknown as { data: { nextTask: number } }).data.nextTask;
+	for (let i = 0; i < 5000 && nextTask() < 3; i++) await new Promise((resolve) => setImmediate(resolve));
+	const created = d.ledger.get("t2") !== undefined;
+	await d.supervisor.kill("t1", "cancelled by the user");
+	await waitFor(() => d.supervisor.liveSessions === 0, "every session to stop");
+	await Bun.sleep(300);
+	expect(d.ledger.get("t1")).toMatchObject({ status: "failed", failure: "killed: cancelled by the user" });
+	// Either the subtask was never recorded, or it was there in time and stopped with its parent. It never runs on.
+	expect(d.ledger.list().filter((task) => task.status === "running")).toEqual([]);
+	if (!created) expect(d.ledger.get("t2")).toBeUndefined();
+	expect(requestsOf("t2")).toHaveLength(created ? requestsOf("t2").length : 0);
+	expect(d.supervisor.liveSessions).toBe(0);
+});
+
+test("a parent that reopens a subtask and reports in one turn waits for the reopened subtask", async () => {
+	script({
+		t1: ({ last, request }) => {
+			if (last.role === "user" && last.text.includes("<task id=")) return call("delegate", { brief: "A part." });
+			if (last.role === "tool") return { text: "PARENT: waiting." };
+			const results = conversationOf(request).filter(([, t]) => t.startsWith(resultFrom("t2"))).length;
+			if (results === 1) return { toolCalls: [{ name: "message", args: { taskId: "t2", text: "Do it once more." } }, { name: "report", args: { summary: "Done early." } }] };
+			if (results === 2) return call("report", { summary: "With the second take." });
+			return { text: "PARENT: waiting." };
+		},
+		t2: ({ request }) => {
+			const takes = conversationOf(request).filter(([, t]) => t.includes("has been reopened")).length;
+			return call("report", { summary: ["First take.", "Second take."][takes] ?? "?" }, { delayMs: 200 });
+		},
+	});
+	const { d, client } = await start();
+	await client.say("DO: Whole job.");
+	await waitFor(() => d.ledger.get("t1")?.status === "done", "the parent to report");
+	expect(toolResultsOf("t1", SUBTASK_STARTING)).toHaveLength(1);
+	expect(d.ledger.get("t1")?.summary).toBe("With the second take.");
+	expect(d.ledger.get("t2")).toMatchObject({ parent: "t1", status: "done", summary: "Second take." });
+	await waitFor(() => d.supervisor.liveSessions === 0, "every session to stop");
 });
 
 test("the front session neither lists nor writes to a subtask, also once its parent has ended", async () => {
