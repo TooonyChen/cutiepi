@@ -347,6 +347,7 @@ function runnerWorld(limits: Partial<ReviewLimits> = {}, signals = { toolCalls: 
 			task: (id) => tasks.get(id),
 			runReview: async (review: Review, started: () => void): Promise<ReviewRun> => {
 				if (state.outcome === "refused") return { ended: "refused", detail: "live_sessions_full", skills: [] };
+				if (state.outcome === "not_created") return { ended: "not_created", detail: "the session could not be created: no route to the model", skills: [] };
 				started();
 				runs.push(review.task);
 				state.mostAtOnce = Math.max(state.mostAtOnce, ++atOnce);
@@ -449,6 +450,41 @@ test("a review that finds no place under the cap on live sessions waits, and run
 	await world.runner.idle();
 	expect(world.runs).toEqual(["t1"]);
 	expect(world.store.get("t1")?.state).toBe("nothing");
+});
+
+test("a review whose session could not be created waits and is tried again, is not a run of the day, and is given up after two attempts", async () => {
+	const world = runnerWorld({ dailyRuns: 1 });
+	world.state.outcome = "not_created";
+	world.runner.taskChanged(task("t1", "done"));
+	await world.runner.idle();
+	// Nothing was reviewed: it keeps its place, with one attempt put down, and the day's one run is not spent.
+	expect(world.store.get("t1")).toMatchObject({ state: "queued", attempts: 1 });
+	expect(world.store.get("t1")?.trace).toBeUndefined();
+	expect(world.store.runsOn(world.state.now)).toBe(0);
+	// The next look finds the model again: the review runs, under the daily cap of one.
+	world.state.outcome = "finished";
+	world.runner.tick();
+	await world.runner.idle();
+	expect(world.runs).toEqual(["t1"]);
+	expect(world.store.get("t1")?.state).toBe("nothing");
+	expect(world.store.get("t1")?.trace?.ended).toBe("finished");
+	expect(world.store.runsOn(world.state.now)).toBe(1);
+
+	// A session that can never be created does not keep the review waiting for ever: the attempt cap of a restart applies.
+	const stuck = runnerWorld({}, undefined, join(dir, "reviews-stuck.json"));
+	stuck.state.outcome = "not_created";
+	stuck.runner.taskChanged(task("t2", "done"));
+	await stuck.runner.idle();
+	expect(stuck.store.get("t2")).toMatchObject({ state: "queued", attempts: 1 });
+	stuck.runner.tick();
+	await stuck.runner.idle();
+	expect(stuck.store.get("t2")).toMatchObject({ state: "nothing", attempts: 2 });
+	expect(stuck.store.get("t2")?.trace).toMatchObject({ ended: "failed", detail: "no session could be created for the review, 2 times: the session could not be created: no route to the model" });
+	expect(stuck.store.runsOn(stuck.state.now)).toBe(0);
+	expect(stuck.runs).toEqual([]);
+	stuck.runner.tick();
+	await stuck.runner.idle();
+	expect(stuck.store.get("t2")?.attempts).toBe(2);
 });
 
 test("a reopened task leaves the queue, and after it ends again only what came after the earlier review counts", async () => {

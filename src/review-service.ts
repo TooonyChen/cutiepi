@@ -92,6 +92,8 @@ export function startReviews(deps: ReviewServiceDeps): Reviews {
 		const changes: SkillChange[] = [];
 		const stopListening = deps.tracker.onChange((seen) => changes.push(...seen.filter((change) => change.review && change.task === task.id)));
 		const startedAt = Date.now();
+		/** Whether the review's session came to exist. A failure before that reviewed nothing. */
+		let created = false;
 		let outcome: Awaited<ReturnType<Supervisor["runDetached"]>>;
 		try {
 			outcome = await deps.supervisor.runDetached({
@@ -109,6 +111,7 @@ export function startReviews(deps: ReviewServiceDeps): Reviews {
 							observers: [calls.extension, ...deps.requestLog(label)],
 						}),
 					);
+					created = true;
 					calls.attach(session);
 					trace.attach(session);
 					started();
@@ -122,6 +125,8 @@ export function startReviews(deps: ReviewServiceDeps): Reviews {
 			stopListening();
 		}
 		if (outcome.ended === "refused") return { ended: "refused", detail: outcome.reason, skills: [] };
+		// The session could not be created (a model that could not be set up or reached just then): nothing was reviewed.
+		if (outcome.ended === "failed" && !created) return { ended: "not_created", detail: deps.redact(outcome.error), skills: [] };
 		const detail = outcome.ended === "failed" ? deps.redact(outcome.error) : undefined;
 		const skills = netSkills(changes);
 		// The skills index is the record of what changed; the store keeps the reviewer's sentence only beside a change it saw.
