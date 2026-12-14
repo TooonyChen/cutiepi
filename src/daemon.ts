@@ -522,7 +522,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		search: ({ charge, calls }) => searchToolFor("checker", { per: "check", charge, withFetch: true, calls }),
 		calls: modelLog,
 		requestLog,
-		front: () => ({ sessionId: front.session.sessionId, busy: front.session.isStreaming || rotating }),
+		// A saved model is not usable in the front until its session actually switches.
+		front: () => ({ sessionId: front.session.sessionId, busy: front.session.isStreaming || rotating || models.behind(front.session) }),
 		lastPersonAt: () => lastPersonAt,
 		ready: () => models.ready,
 		// Read-only connector tools of the connectors assigned to the checker, read when a check starts.
@@ -690,6 +691,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	}
 
 	let run = newRun();
+	let followupDeliveryStarted = false;
 	/** True while the guard is stopping a turn. */
 	let guarding = false;
 	/** Whether the current turn is already the second try after the model went quiet. */
@@ -910,6 +912,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		models.sync(target).then(
 			(moved) => {
 				if (moved) log(`front session now runs on ${target.model?.id ?? "no model"}`);
+				// Settings can make an old finding eligible without a checker tick or user turn.
+				// The settings API may already be listening before normal follow-up startup.
+				if (followupDeliveryStarted) setTimeout(() => followups.runner.flush(), 0);
 			},
 			(error: unknown) => log(`could not switch the front session's model: ${errorText(error)}`),
 		);
@@ -1515,6 +1520,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	}
 	const rotationTimer = config.rotation.checkIntervalMs > 0 ? setInterval(checkRotation, config.rotation.checkIntervalMs) : undefined;
 	// Everything a check asks about exists from here on.
+	followupDeliveryStarted = true;
 	followups.runner.start();
 	// Reviews that waited when the daemon stopped are looked at again.
 	reviews.runner.start();
