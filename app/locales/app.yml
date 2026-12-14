@@ -518,6 +518,18 @@ app.noResultsHint:
   en: Try other words
   zh: 换个说法再试试
 
+app.memorySearchFailed:
+  en: Couldn’t search memory
+  zh: 无法搜索记忆
+
+app.memorySearchFailedHint:
+  en: Your search didn’t finish. Try again in a moment.
+  zh: 搜索未能完成，可以稍后重试。
+
+app.memorySearchRetry:
+  en: Try again
+  zh: 重试
+
 app.notes:
   en: Notes
   zh: 长期笔记

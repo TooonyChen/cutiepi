@@ -15,6 +15,7 @@ import { shortTime } from "../data/format";
 import type { Store } from "../data/store";
 import type { ConversationSummary, RawMessage, SearchHit } from "../data/types";
 import { s } from "../strings";
+import { ALERT_ICON, Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "../components/ui/input-group";
@@ -104,6 +105,23 @@ function RawView(props: { pointer: Pointer; messages: RawMessage[] | null; onClo
   );
 }
 
+function SearchFailure(props: { onRetry: () => void }) {
+  return (
+    <Alert testID="memory-search-error">
+      <View class="text-orange">
+        <Icon glyph="search" size={ALERT_ICON} />
+      </View>
+      <AlertTitle>{s.memorySearchFailed}</AlertTitle>
+      <AlertDescription>
+        <Text>{s.memorySearchFailedHint}</Text>
+        <View class="flex-row pt-1.5">
+          <Button variant="secondary" size="sm" label={s.memorySearchRetry} onPress={props.onRetry} testID="memory-search-retry" />
+        </View>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 export function MemoryPage(props: { store: Store }) {
   const store = props.store;
   const now = Date.now();
@@ -172,30 +190,32 @@ export function MemoryPage(props: { store: Store }) {
               </View>
             }
           >
-            <If
-              when={(store.searchResults() ?? []).length > 0}
-              else={
-                <Empty testID="memory-no-results">
-                  <EmptyHeader>
-                    <EmptyTitle>{s.noResults}</EmptyTitle>
-                    <EmptyDescription>{s.noResultsHint}</EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              }
-            >
-              <View class="flex-col gap-2">
-                <ContextCards
-                  header={s.found}
-                  count={String((store.searchResults() ?? []).length)}
-                  chunks={(store.searchResults() ?? []).map((h) => hitChunk(h, now))}
-                  onSourcePress={(_, i) => {
-                    const hit = (store.searchResults() ?? [])[i];
-                    if (hit) void show(hitPointer(hit));
-                  }}
-                  wide
-                />
-                <Text class="px-0.5 text-[11.5px] text-ink-3">{s.foundHint}</Text>
-              </View>
+            <If when={!store.searchFailed()} else={<SearchFailure onRetry={() => store.retrySearch()} />}>
+              <If
+                when={(store.searchResults() ?? []).length > 0}
+                else={
+                  <Empty testID="memory-no-results">
+                    <EmptyHeader>
+                      <EmptyTitle>{s.noResults}</EmptyTitle>
+                      <EmptyDescription>{s.noResultsHint}</EmptyDescription>
+                    </EmptyHeader>
+                  </Empty>
+                }
+              >
+                <View class="flex-col gap-2">
+                  <ContextCards
+                    header={s.found}
+                    count={String((store.searchResults() ?? []).length)}
+                    chunks={(store.searchResults() ?? []).map((h) => hitChunk(h, now))}
+                    onSourcePress={(_, i) => {
+                      const hit = (store.searchResults() ?? [])[i];
+                      if (hit) void show(hitPointer(hit));
+                    }}
+                    wide
+                  />
+                  <Text class="px-0.5 text-[11.5px] text-ink-3">{s.foundHint}</Text>
+                </View>
+              </If>
             </If>
           </If>
         </If>
