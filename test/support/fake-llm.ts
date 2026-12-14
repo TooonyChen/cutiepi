@@ -37,6 +37,8 @@ export interface FakeReply {
 	usage?: { input: number; output: number; cached?: number; searches?: number };
 	/** Wait this long before answering. */
 	delayMs?: number;
+	/** Let a test release this reply after another session has acted. */
+	waitUntil?: Promise<unknown>;
 	/** Never answer. The request stays open until the client gives up or the server stops. */
 	hang?: boolean;
 	/** Start the stream with `text`, then go quiet without ever finishing it. OpenAI wire only. */
@@ -221,6 +223,7 @@ export function startFakeLlm(): FakeLlm {
 					usage: { ...usage, input: usage.input + 3000, searches: usage.searches ?? 1 },
 				};
 			}
+			if (reply.waitUntil) await reply.waitUntil;
 			if (reply.delayMs) await Bun.sleep(reply.delayMs);
 			if (reply.refuse) return Response.json({ error: { message: reply.refuse.message, type: "invalid_request_error" } }, { status: reply.refuse.status });
 			if (reply.hang) {

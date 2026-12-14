@@ -297,6 +297,20 @@ export class FollowupRunner {
 		this.deps.store.countRun(now);
 		if (result.ended !== "finished") this.deps.log?.(`follow-ups: the check ended early (${result.ended}${result.detail ? `: ${result.detail}` : ""})`);
 		for (const { item, reason } of entries) {
+			const current = this.deps.store.get(item.id);
+			if (!current || current.status !== "active") continue;
+			// A person can edit a follow-up while the checker is using the old brief.
+			// Don't end the new watch or move its next check using that old verdict.
+			if (
+				current.goal !== item.goal ||
+				current.check !== item.check ||
+				current.endWhen !== item.endWhen ||
+				current.everyMinutes !== item.everyMinutes ||
+				current.nextDueAt !== item.nextDueAt
+			) {
+				this.deps.log?.(`follow-ups: discarded an outdated check for ${item.id} after its plan changed`);
+				continue;
+			}
 			const handed = result.verdicts.get(item.id);
 			// A check that ended without a verdict for an item did not find out: unknown, never unchanged.
 			const outcome = handed ?? {
