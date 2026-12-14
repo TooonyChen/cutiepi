@@ -721,6 +721,15 @@ export const s = {
   get quietHoursHint() {
     return t("app.quietHoursHint");
   },
+  get quietHoursZonedHint() {
+    return t("app.quietHoursZonedHint");
+  },
+  get quietTimezone() {
+    return t("app.quietTimezone");
+  },
+  get quietTimezoneHint() {
+    return t("app.quietTimezoneHint");
+  },
   get quietFrom() {
     return t("app.quietFrom");
   },
@@ -1426,6 +1435,8 @@ export const s = {
         return t("app.errChatId");
       case "quietHours":
         return t("app.errQuietHours");
+      case "quietHoursTimezone":
+        return t("app.errQuietTimezone");
       case "model":
         return t("app.errSearchModel");
       case "language":

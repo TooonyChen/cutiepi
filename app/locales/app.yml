@@ -1022,6 +1022,10 @@ app.errQuietHours:
   en: "Write two times such as 23:00 and 08:00."
   zh: "要写成 23:00、08:00 这样的时间。"
 
+app.errQuietTimezone:
+  en: "Use an IANA time zone such as Pacific/Auckland or UTC."
+  zh: "请输入 Pacific/Auckland 或 UTC 这样的 IANA 时区名称。"
+
 app.errSearchModel:
   en: "Choose one of the local models listed."
   zh: "只能选列表里的本地模型。"
@@ -1125,6 +1129,18 @@ app.quietHours:
 app.quietHoursHint:
   en: "Messages nobody asked for wait until the quiet hours end. In the time of the computer cutiepi runs on."
   zh: "这段时间里，没人问起的消息先留着，结束后再发。按 cutiepi 所在电脑的时间。"
+
+app.quietHoursZonedHint:
+  en: "Proactive messages wait until quiet hours end."
+  zh: "主动跟进的消息会等免打扰时段结束后再发。"
+
+app.quietTimezone:
+  en: "Time zone"
+  zh: "时区"
+
+app.quietTimezoneHint:
+  en: "Use an IANA name, or leave blank to use the daemon’s local time."
+  zh: "填写 IANA 时区名称；留空则使用守护进程所在电脑的时间。"
 
 app.quietFrom:
   en: "From"

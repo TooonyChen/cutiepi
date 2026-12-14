@@ -99,6 +99,36 @@ test("通知: quiet hours are switched on and off, and a wrong time is refused b
   await app.waitUntil(() => calls(app).includes('{"quietHours":"off"}'));
 });
 
+test("通知: saves a named zone separately, refuses an offset, and restores the daemon clock on clear", async () => {
+  const app = await open("./fixtures/AppNotifications.fixture.tsx", wide);
+  await app.waitFor("id:quiet-timezone");
+  expect(app.value("id:quiet-timezone")).toBe("");
+  await app.type("id:quiet-timezone", "+13:00");
+  await app.press("id:quiet-save");
+  await app.waitFor("text:请输入 Pacific/Auckland 或 UTC 这样的 IANA 时区名称。");
+  await app.clear("id:quiet-timezone");
+  await app.type("id:quiet-timezone", "Pacific/Auckland");
+  await app.press("id:quiet-save");
+  await app.waitUntil(() => calls(app).includes('{"quietHoursTimezone":"Pacific/Auckland"}'));
+  await app.press("id:settings-section-connection");
+  await app.press("id:settings-section-notifications");
+  await app.waitUntil(() => app.value("id:quiet-timezone") === "Pacific/Auckland");
+  expect(app.value("id:quiet-from")).toBe("23:00");
+  await app.clear("id:quiet-timezone");
+  await app.press("id:quiet-save");
+  await app.waitUntil(() => calls(app).includes('{"quietHoursTimezone":null}'));
+});
+
+test("通知: legacy server keeps the daemon-clock control and never receives a zone field", async () => {
+  const app = await open("./fixtures/AppLegacyNotifications.fixture.tsx", wide);
+  await app.waitFor("id:quiet-from");
+  expect(app.shows("id:quiet-timezone")).toBe(false);
+  await app.clear("id:quiet-to");
+  await app.type("id:quiet-to", "06:30");
+  await app.press("id:quiet-save");
+  await app.waitUntil(() => calls(app).includes('{"quietHours":"23:00-06:30"}'));
+});
+
 test("not ready: no model, the conversation says so in its own words and leads to 设置 > 模型", async () => {
   const app = await open("./fixtures/AppNoModel.fixture.tsx", wide);
   await app.waitFor("id:not-ready");

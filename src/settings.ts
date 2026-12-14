@@ -7,6 +7,7 @@
 import { type Config, type FollowerDraft, isLocalSearchModel, type ModelConfig } from "./config.ts";
 import { type Effort, effortList, FALLBACK_EFFORTS, isEffort, MAX_EFFORTS } from "./effort.ts";
 import { parseQuietHours } from "./outbox.ts";
+import { IANA_TIMEZONE_HINT, namedTimezone } from "./timezone.ts";
 import type { EndpointSearchTarget } from "./endpoint-search.ts";
 import { isWebSearchMode, type StoredModel, type StoredSettings, type WebSearchMode } from "./settings-store.ts";
 import { type EffectiveVoice, parseVoicePatch, resolveVoice, type VoiceView, voiceView } from "./voice-settings.ts";
@@ -30,6 +31,7 @@ export interface EffectiveSettings {
 	searchModel: string;
 	telegram: { token: string | null; chatId: number | null };
 	quietHours: string;
+	quietHoursTimezone: string | null;
 	/** Speech to text (voice-settings.ts). */
 	voice: EffectiveVoice;
 }
@@ -103,6 +105,7 @@ export interface SettingsView {
 	search: { model: string; available: string[] };
 	telegram: { tokenSet: boolean; chatId: number | null } & TelegramStatus;
 	quietHours: string;
+	quietHoursTimezone: string | null;
 	voice: VoiceView;
 }
 
@@ -134,6 +137,7 @@ export function resolveSettings(config: Config, stored: StoredSettings): Effecti
 		searchModel: stored.search?.model ?? config.searchModel,
 		telegram: { token: pick(stored.telegram?.token, config.telegram?.token), chatId: pick(stored.telegram?.chatId, config.telegram?.chatId) },
 		quietHours: stored.quietHours ?? config.quietHours,
+		quietHoursTimezone: stored.quietHoursTimezone ?? null,
 		voice: resolveVoice(config.voice, stored.voice),
 	};
 }
@@ -252,6 +256,7 @@ export function settingsView(settings: EffectiveSettings, telegram: TelegramStat
 			waiting: telegram.waiting.map((entry) => ({ ...entry })),
 		},
 		quietHours: settings.quietHours,
+		quietHoursTimezone: settings.quietHoursTimezone,
 		voice: voiceView(settings.voice),
 	};
 }
@@ -384,7 +389,7 @@ export interface PatchContext {
 export function applySettingsPatch(stored: StoredSettings, body: unknown, context: PatchContext): PatchResult {
 	try {
 		if (!isObject(body)) throw new PatchError("", "send a JSON object with the settings to change");
-		onlyKeys(body, ["models", "search", "telegram", "quietHours", "voice"], "");
+		onlyKeys(body, ["models", "search", "telegram", "quietHours", "quietHoursTimezone", "voice"], "");
 		const next: StoredSettings = structuredClone(stored);
 
 		if ("models" in body) {
@@ -443,6 +448,16 @@ export function applySettingsPatch(stored: StoredSettings, body: unknown, contex
 				throw new PatchError("quietHours", error instanceof Error ? error.message : String(error));
 			}
 			next.quietHours = quiet.trim().toLowerCase() === "off" ? "off" : quiet.trim();
+		}
+
+		if ("quietHoursTimezone" in body) {
+			const raw = body.quietHoursTimezone;
+			if (raw === null) delete next.quietHoursTimezone;
+			else {
+				const zone = namedTimezone(raw);
+				if (!zone) throw new PatchError("quietHoursTimezone", IANA_TIMEZONE_HINT);
+				next.quietHoursTimezone = zone;
+			}
 		}
 
 		if ("voice" in body) {

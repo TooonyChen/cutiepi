@@ -618,6 +618,7 @@ export function createFakeDaemon() {
       ],
     },
     quietHours: "23:00-08:00",
+    quietHoursTimezone: null,
     voice: {
       style: "qwen",
       baseUrl: "https://ws-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
@@ -848,7 +849,7 @@ export function createFakeDaemon() {
   /** PATCH /settings: all or nothing, the first wrong field named. */
   const patchSettings = (body: unknown): Refusal | null => {
     if (!isObject(body)) return { error: "send a JSON object with the settings to change", field: "" };
-    const bad = only(body, ["models", "search", "telegram", "quietHours", ...(state.noVoice ? [] : ["voice"])], "");
+    const bad = only(body, ["models", "search", "telegram", "quietHours", ...(settings.quietHoursTimezone === undefined ? [] : ["quietHoursTimezone"]), ...(state.noVoice ? [] : ["voice"])], "");
     if (bad) return bad;
     const models = body.models;
     if (models !== undefined) {
@@ -878,6 +879,10 @@ export function createFakeDaemon() {
       if (typeof q !== "string" || (q !== "off" && !/^([01]?\d|2[0-3]):[0-5]\d-([01]?\d|2[0-3]):[0-5]\d$/.test(q))) {
         return { error: `Quiet hours must look like 23:00-08:00 or be "off", got "${String(q)}".`, field: "quietHours" };
       }
+    }
+    if ("quietHoursTimezone" in body && body.quietHoursTimezone !== null &&
+      !["Pacific/Auckland", "UTC", "America/New_York"].includes(String(body.quietHoursTimezone).trim())) {
+      return { error: "The timezone must be a named IANA zone.", field: "quietHoursTimezone" };
     }
     if (isObject(body.search)) {
       if (!settings.search.available.includes(String(body.search.model))) return { error: "search.model must be one of zg's local embedding models", field: "search.model" };
@@ -921,6 +926,7 @@ export function createFakeDaemon() {
       }
     }
     if (typeof body.quietHours === "string") settings.quietHours = body.quietHours;
+    if ("quietHoursTimezone" in body) settings.quietHoursTimezone = body.quietHoursTimezone === null ? null : String(body.quietHoursTimezone).trim();
     if (isObject(body.search)) settings.search.model = String(body.search.model);
     return null;
   };

@@ -5,6 +5,7 @@
 
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { type Effort, effortList, isEffort } from "./effort.ts";
+import { namedTimezone } from "./timezone.ts";
 import { cleanVoice, type StoredVoice } from "./voice-settings.ts";
 
 /**
@@ -40,6 +41,7 @@ export interface StoredSettings {
 	search?: { model?: string };
 	telegram?: { token?: string | null; chatId?: number | null };
 	quietHours?: string;
+	quietHoursTimezone?: string;
 	/** Speech to text (voice-settings.ts). */
 	voice?: StoredVoice;
 }
@@ -82,6 +84,8 @@ export function cleanSettings(raw: unknown): StoredSettings {
 		};
 	}
 	if (typeof raw.quietHours === "string") settings.quietHours = raw.quietHours;
+	const timezone = namedTimezone(raw.quietHoursTimezone);
+	if (timezone !== undefined) settings.quietHoursTimezone = timezone;
 	const voice = cleanVoice(raw.voice);
 	if (voice) settings.voice = voice;
 	return settings;

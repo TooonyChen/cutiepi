@@ -363,8 +363,10 @@ export interface SettingsView {
     bot?: string;
     waiting: WaitingChat[];
   };
-  /** "HH:MM-HH:MM" in the daemon's local time, or "off". */
+  /** "HH:MM-HH:MM" in the selected time zone, or "off". */
   quietHours: string;
+  /** Null uses daemon-local time. Absent only on older daemons. */
+  quietHoursTimezone?: string | null;
   /** Speech to text; absent from a daemon from before it. */
   voice?: VoiceView;
 }
@@ -426,6 +428,7 @@ export interface SettingsPatch {
   search?: { model: string };
   telegram?: { token?: string | null; chatId?: number | null };
   quietHours?: string;
+  quietHoursTimezone?: string | null;
   voice?: VoicePatch;
 }
 

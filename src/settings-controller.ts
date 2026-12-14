@@ -29,7 +29,7 @@ export interface SettingsHooks {
 	/** `main` undefined: no model is configured. `background` undefined: the main model. `checker` undefined: the background model. */
 	applyModels(main: ModelConfig | undefined, background: ModelConfig | undefined, checker: ModelConfig | undefined): void;
 	applySearchModel(model: string): void;
-	applyQuietHours(value: string): void;
+	applyQuietHours(value: string, timezone: string | null): void;
 	applyTelegram(token: string | null, chatId: number | null): Promise<void>;
 	telegramStatus(): TelegramStatus;
 	/** What GET shows changed. Clients are told to fetch it again. */
@@ -82,7 +82,7 @@ export class SettingsController {
 		this.hooks.applyModels(mainModel(s), backgroundModel(s), checkerModel(s));
 		if (!mainModel(s)) this.hooks.log("settings: no model is configured yet. Choose one in the app's settings; until then messages get a short answer saying so.");
 		this.hooks.applySearchModel(s.searchModel);
-		this.hooks.applyQuietHours(s.quietHours);
+		this.hooks.applyQuietHours(s.quietHours, s.quietHoursTimezone);
 		await this.hooks.applyTelegram(s.telegram.token, s.telegram.chatId);
 	}
 
@@ -118,9 +118,9 @@ export class SettingsController {
 			this.hooks.applySearchModel(after.searchModel);
 			this.hooks.log(`settings: history search now uses ${after.searchModel}; the index is rebuilt on the next search`);
 		}
-		if (before.quietHours !== after.quietHours) {
-			this.hooks.applyQuietHours(after.quietHours);
-			this.hooks.log(`settings: quiet hours are now ${after.quietHours}`);
+		if (before.quietHours !== after.quietHours || before.quietHoursTimezone !== after.quietHoursTimezone) {
+			this.hooks.applyQuietHours(after.quietHours, after.quietHoursTimezone);
+			this.hooks.log(`settings: quiet hours are now ${after.quietHours} (${after.quietHoursTimezone ?? "daemon local time"})`);
 		}
 		// Speech to text reads the settings for every recording; there is nothing to restart.
 		if (!sameJson(before.voice, after.voice)) this.hooks.log(voiceChangeLine(after.voice));
