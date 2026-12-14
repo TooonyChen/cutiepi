@@ -342,6 +342,19 @@ export function endpointSearchDescription(search: Pick<WebSearchToolOptions, "ma
 		.join(" ");
 }
 
+/** A reason given after the wrapper is one short line. */
+const REASON_MAX_CHARS = 400;
+
+/**
+ * A reason that quotes an endpoint or the search API, for the text after the wrapper and for a
+ * tool error: cut to one short line and neutralised against the same tags as the wrapper's body,
+ * so it cannot open a wrapper of its own or pose as the person, the runtime or a peer.
+ */
+export function outsideReason(reason: string, maxChars = REASON_MAX_CHARS): string {
+	const line = reason.replace(/\s+/g, " ").trim();
+	return neutraliseTags(line.length > maxChars ? `${line.slice(0, maxChars)}...` : line, WEB_NEUTRALISED_TAGS);
+}
+
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: {} });
 
 /** The names of the web tools a front session with these options gets. */
@@ -437,9 +450,10 @@ export function createWebSearchTool(options: WebToolsOptions): ExtensionFactory 
 					...(routed.searches !== undefined ? { searches: routed.searches } : {}),
 					...(routed.ok && routed.fellBack ? { fellBack: routed.fellBack } : {}),
 				});
-				if (!routed.ok) throw new Error(routed.error);
+				// Why the endpoint was not used quotes what the endpoint said: text from outside, like the results.
+				if (!routed.ok) throw new Error(outsideReason(routed.error, 2 * REASON_MAX_CHARS));
 				const wrapped = wrapWebContent({ source: "search", via: routed.via, query: params.query }, capText(routed.body, options.maxChars ?? DEFAULT_FETCH_MAX_CHARS).text);
-				const note = routed.fellBack ? `\n\nThe endpoint's search was not used: ${routed.fellBack}.` : "";
+				const note = routed.fellBack ? `\n\nThe endpoint's search was not used: ${outsideReason(routed.fellBack)}.` : "";
 				return { content: [{ type: "text" as const, text: `${wrapped}${note}` }], details: { via: routed.via } };
 			},
 		});
