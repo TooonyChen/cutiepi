@@ -5,7 +5,7 @@
 // verdict and tells the front session what is worth its attention. No Pi imports here.
 
 import type { FollowupReport, FollowupToCheck } from "./bus.ts";
-import { type CheckReason, type CheckTrace, type Followup, type FollowupStore, type HandedVerdict, localDay, type VerdictEffect } from "./followups.ts";
+import { type CheckReason, type CheckTrace, type Followup, type FollowupStore, type HandedVerdict, localDay, sameWatch, type VerdictEffect } from "./followups.ts";
 import { localTime } from "./triggers.ts";
 
 export interface FollowupLimits {
@@ -301,13 +301,7 @@ export class FollowupRunner {
 			if (!current || current.status !== "active") continue;
 			// A person can edit a follow-up while the checker is using the old brief.
 			// Don't end the new watch or move its next check using that old verdict.
-			if (
-				current.goal !== item.goal ||
-				current.check !== item.check ||
-				current.endWhen !== item.endWhen ||
-				current.everyMinutes !== item.everyMinutes ||
-				current.nextDueAt !== item.nextDueAt
-			) {
+			if (!sameWatch(current, item) || current.everyMinutes !== item.everyMinutes || current.nextDueAt !== item.nextDueAt) {
 				this.deps.log?.(`follow-ups: discarded an outdated check for ${item.id} after its plan changed`);
 				continue;
 			}
