@@ -29,7 +29,7 @@ import { Item, ItemContent, ItemGroup, ItemMedia, ItemSeparator } from "../compo
 import { Spinner } from "../components/ui/spinner";
 import { toast } from "../components/ui/toast";
 import { hasTrace, isEnded, linksIn, newestFirst } from "../data/followups";
-import { ago, backoffInWords, elapsedInWords, everyInWords, followupWhen, shortTime } from "../data/format";
+import { ago, backoffInWords, elapsedInWords, everyInWords, followupWhen, shortTime, upcoming } from "../data/format";
 import type { Store } from "../data/store";
 import type { CheckStep, CheckTrace, FollowupCheck, FollowupView, StepEntry } from "../data/types";
 import { colors } from "../lib/ui/theme";
@@ -163,9 +163,16 @@ function Check(props: { store: Store; id: string; check: FollowupCheck; index: n
   );
 }
 
-function Details(props: { store: Store; item: FollowupView; now: number; onCheck: () => void; onEnd: () => void; onDelete: () => void }) {
+function Details(props: {
+  store: Store; item: FollowupView; now: number; snoozing: boolean;
+  onCheck: () => void; onSnooze: () => void; onEnd: () => void; onDelete: () => void;
+}) {
   const item = () => props.item;
   const checking = () => isChecking(props.store, item());
+  const snoozedUntil = () => {
+    const until = item().snoozedUntil;
+    return !isEnded(item()) && until && Date.parse(until) > props.now ? until : null;
+  };
   return (
     <Scroll class="min-h-0 flex-1" contentClass="items-center px-4 pb-16 pt-6 sm:px-8">
       <View class="w-full max-w-[720px] flex-col gap-5">
@@ -179,6 +186,13 @@ function Details(props: { store: Store; item: FollowupView; now: number; onCheck
           <Text class="text-[12.5px] text-ink-3" testID="followup-when">
             {followupWhen(item(), props.now, { backoff: false })}
           </Text>
+          <If when={snoozedUntil()}>
+            {(until) => (
+              <Text class="text-[12.5px] text-ink-2" testID="followup-snoozed-until">
+                {s.followupSnoozedUntil(upcoming(until(), props.now))}
+              </Text>
+            )}
+          </If>
           <View class="flex-row flex-wrap gap-2">
             <If when={!isEnded(item())}>
               <Button
@@ -189,6 +203,15 @@ function Details(props: { store: Store; item: FollowupView; now: number; onCheck
                 leading={checking() ? <Spinner size="sm" tint={colors.foreground} /> : <Icon glyph="retry" size={13} />}
                 onPress={props.onCheck}
                 testID="followup-check"
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                label={s.followupSnooze}
+                disabled={checking() || props.snoozing}
+                leading={<Icon glyph="clock" size={13} />}
+                onPress={props.onSnooze}
+                testID="followup-snooze"
               />
               <Button variant="secondary" size="sm" label={s.followupEnd} leading={<Icon glyph="ended" size={13} />} onPress={props.onEnd} testID="followup-end" />
             </If>
@@ -260,6 +283,7 @@ export function FollowupPage(props: { store: Store; id: string; onBack: () => vo
   const tick = setInterval(() => now.set(Date.now()), 30_000);
   cleanup(() => clearInterval(tick));
   const item = () => store.followups().find((f) => f.id === props.id);
+  const snoozing = signal(false);
   /** The question before ending or deleting is open, and which one (kept while it closes). */
   const askOpen = signal(false);
   const asked = signal<"end" | "delete">("end");
@@ -283,6 +307,18 @@ export function FollowupPage(props: { store: Store; id: string; onBack: () => vo
     const result = await store.checkFollowup(props.id);
     if (result.ok) toast.success(s.followupCheckStarted, { id: "followup-action", testID: "followup-outcome" });
     else toast.error(s.followupCheckRefusedFor(result.code, result.reason), { id: "followup-action", testID: "followup-refusal" });
+  };
+  const snooze = async () => {
+    if (snoozing()) return;
+    snoozing.set(true);
+    try {
+      const result = await store.snoozeFollowup(props.id);
+      if (result.ok) {
+        if (item()?.status === "active") toast.success(s.followupSnoozedToast, { id: "followup-action", testID: "followup-outcome" });
+      } else toast.error(s.followupSnoozeRefusedFor(result.code, result.reason), { id: "followup-action", testID: "followup-refusal" });
+    } finally {
+      snoozing.set(false);
+    }
   };
   const end = async () => {
     const result = await store.endFollowup(props.id);
@@ -319,7 +355,9 @@ export function FollowupPage(props: { store: Store; id: string; onBack: () => vo
             store={store}
             item={current()}
             now={now()}
+            snoozing={snoozing()}
             onCheck={() => void check()}
+            onSnooze={() => void snooze()}
             onEnd={() => ask("end")}
             onDelete={() => ask("delete")}
           />

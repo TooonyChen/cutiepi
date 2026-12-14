@@ -87,6 +87,8 @@ export interface Followup {
 	/** Minutes between two checks. */
 	everyMinutes: number;
 	nextDueAt: string;
+	/** The person's pause on automatic checks. "Check now" can still run. */
+	snoozedUntil?: string;
 	/** The last state the checker could establish, and when. An unknown check does not replace it. */
 	lastObservation?: string;
 	lastObservedAt?: string;
@@ -127,7 +129,17 @@ export interface FollowupInput {
 	createdBy: string;
 }
 
-export type FollowupPatch = Partial<Pick<FollowupInput, "title" | "goal" | "check" | "endWhen" | "everyMinutes" | "firstCheckAt">>;
+export type FollowupPatch = Partial<Pick<FollowupInput, "title" | "goal" | "check" | "endWhen" | "everyMinutes" | "firstCheckAt">> & {
+	snoozedUntil?: Date;
+};
+
+/** Factor the person's pause into any recalculation of the next scheduled check. */
+function keepSnooze(item: Followup, now: Date): void {
+	if (!item.snoozedUntil) return;
+	const until = Date.parse(item.snoozedUntil);
+	if (until <= now.getTime()) delete item.snoozedUntil;
+	else if (Date.parse(item.nextDueAt) < until) item.nextDueAt = item.snoozedUntil;
+}
 
 /** Whether a finding about one definition still describes the other. Display and timing aren't part of the watched facts. */
 export function sameWatch(a: Followup, b: Followup): boolean {
@@ -307,6 +319,11 @@ export class FollowupStore {
 			if (Number.isNaN(patch.firstCheckAt.getTime())) throw new FollowupError("The next check is not a valid date and time.");
 			item.nextDueAt = patch.firstCheckAt.toISOString();
 		}
+		if (patch.snoozedUntil !== undefined) {
+			if (Number.isNaN(patch.snoozedUntil.getTime())) throw new FollowupError("The pause is not a valid date and time.");
+			item.snoozedUntil = patch.snoozedUntil.toISOString();
+		}
+		keepSnooze(item, now);
 		// A new way of checking deserves a fresh count of failures.
 		if (patch.check !== undefined) {
 			item.unknownStreak = 0;
@@ -399,6 +416,7 @@ export class FollowupStore {
 		if (backingOff) item.backoffMinutes = Math.min((item.backoffMinutes ?? item.everyMinutes) * 2, Math.max(MAX_BACKOFF_MINUTES, item.everyMinutes));
 		else if (outcome.verdict !== "unknown") delete item.backoffMinutes;
 		item.nextDueAt = new Date(now.getTime() + (item.backoffMinutes ?? item.everyMinutes) * 60_000).toISOString();
+		keepSnooze(item, now);
 		const previous = item.lastObservation && item.lastObservedAt ? { observation: item.lastObservation, at: item.lastObservedAt } : undefined;
 
 		let effect: VerdictEffect = { tell: "nothing" };
@@ -509,6 +527,7 @@ function isFollowup(raw: unknown): raw is Followup {
 	if (!["id", "title", "goal", "check", "endWhen", "nextDueAt", "status", "createdBy", "createdAt", "updatedAt"].every(text)) return false;
 	if (!/^f\d+$/.test(item.id as string) || !["active", "done", "cancelled"].includes(item.status as string)) return false;
 	if (typeof item.everyMinutes !== "number" || !Array.isArray(item.history)) return false;
+	if (typeof item.snoozedUntil !== "string" || !Number.isFinite(Date.parse(item.snoozedUntil))) delete item.snoozedUntil;
 	if (typeof item.unknownStreak !== "number") item.unknownStreak = 0;
 	// Files from before checks were numbered: number the kept ones in order.
 	const history = item.history as Array<Partial<FollowupCheck>>;

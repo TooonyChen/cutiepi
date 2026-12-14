@@ -1129,6 +1129,13 @@ export const s = {
   get followupCheckNow() {
     return t("app.followupCheckNow");
   },
+  get followupSnooze() {
+    return t("app.followupSnooze");
+  },
+  followupSnoozedUntil: (time: string) => t("app.followupSnoozedUntil", { time }),
+  get followupSnoozedToast() {
+    return t("app.followupSnoozedToast");
+  },
   get followupEnd() {
     return t("app.followupEnd");
   },
@@ -1230,6 +1237,11 @@ export const s = {
       default:
         return t("app.followupRefusedOther", { reason });
     }
+  },
+  followupSnoozeRefusedFor: (code: string | undefined, reason: string): string => {
+    if (code === "snooze_unsupported") return t("app.followupSnoozeUnavailable");
+    if (code === "checking" || code === "not_active" || code === "unknown_followup") return s.followupCheckRefusedFor(code, reason);
+    return t("app.followupSnoozeRefused", { reason });
   },
   /** Why 结束跟进 did not go through. */
   followupEndRefusedFor: (code: string | undefined, reason: string): string => {

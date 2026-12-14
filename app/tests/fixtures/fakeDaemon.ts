@@ -1092,8 +1092,19 @@ export function createFakeDaemon() {
         if (state.noTraces || !check || !check.hasTrace || !trace) return json(404, { error: "that check's record is not kept" });
         return json(200, { check: { ...check, trace } });
       }
-      const m = path.match(/^\/followups\/(\w+)(\/check|\/end)?$/);
+      const m = path.match(/^\/followups\/(\w+)(\/check|\/end|\/snooze)?$/);
       const item = m ? followups.find((f) => f.id === m[1]) : undefined;
+      if (m?.[2] === "/snooze" && request.method === "POST") {
+        if (!item) return json(404, { code: "unknown_followup" });
+        if (item.status !== "active") return json(409, { code: "not_active" });
+        if (item.checking) return json(409, { code: "checking" });
+        const until = fromNow(60);
+        item.snoozedUntil = until;
+        if (item.nextDueAt < until) item.nextDueAt = until;
+        item.updatedAt = fromNow(0);
+        setTimeout(pushFollowups, 0);
+        return json(200, { followup: item });
+      }
       if (m?.[2] === "/check") {
         const code = state.refuseCheck ?? (!item ? "unknown_followup" : item.status !== "active" ? "not_active" : checkingFollowup || followups.some((f) => f.checking) ? "checking" : undefined);
         if (code) {

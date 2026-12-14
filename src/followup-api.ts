@@ -1,10 +1,10 @@
 // The follow-up routes of the HTTP API, under the same origin check and token as the rest:
-// list the items with their state and recent checks, end or delete one, check one now.
+// list the items with their state and recent checks, end, delete, snooze or check one now.
 // There is no route that writes an observation: only the runtime records what a check
 // found. No Pi imports here.
 
 import type { Hono } from "hono";
-import type { RunNowRefusal } from "./followup-runner.ts";
+import type { RunNowRefusal, SnoozeRefusal } from "./followup-runner.ts";
 import type { FollowupCheck, FollowupView } from "./followups.ts";
 
 export interface FollowupApiDeps {
@@ -16,6 +16,7 @@ export interface FollowupApiDeps {
 	/** One check of an item, with what the check session did. Undefined when the item or the check is not kept. */
 	check(id: string, n: number): FollowupCheck | undefined;
 	runNow(id: string): { started: true } | { refused: RunNowRefusal };
+	snooze(id: string): { followup: FollowupView } | { refused: SnoozeRefusal };
 }
 
 export const RUN_NOW_REASONS: Record<RunNowRefusal, string> = {
@@ -55,6 +56,13 @@ export function mountFollowupRoutes(api: Hono, deps: FollowupApiDeps): void {
 	});
 
 	api.delete("/followups/:id", (c) => (deps.remove(c.req.param("id")) ? c.json({ removed: true }) : c.json({ error: "there is no such follow-up" }, 404)));
+
+	api.post("/followups/:id/snooze", (c) => {
+		const outcome = deps.snooze(c.req.param("id"));
+		if ("followup" in outcome) return c.json(outcome);
+		const code = outcome.refused;
+		return c.json({ code, reason: RUN_NOW_REASONS[code] }, code === "unknown_followup" ? 404 : 409);
+	});
 
 	api.post("/followups/:id/check", (c) => {
 		const outcome = deps.runNow(c.req.param("id"));
