@@ -132,6 +132,49 @@ test("a check asked for now shows checking too", async () => {
 	}, "now");
 });
 
+test("the authenticated snooze pauses automatic checks, survives restart, and leaves Check now available", async () => {
+	script();
+	const limits = { idleMs: 1, recentMs: 0 };
+	await start(limits);
+	const due = add();
+	const later = running().followups.store.change(add(false).id, { firstCheckAt: new Date(Date.now() + 2 * 3_600_000) }, new Date());
+	const client = await connect(running().port, channelToken(dir));
+	await client.say("hello");
+	const from = client.received.length;
+
+	const unauthenticated = await fetch(`http://127.0.0.1:${running().port}/api/v1/followups/${due.id}/snooze`, { method: "POST" });
+	expect(unauthenticated.status).toBe(401);
+	expect((await api(`/followups/${due.id}`)).body.followup.snoozedUntil).toBeUndefined();
+	expect(await api("/followups/f999/snooze", "POST")).toMatchObject({ status: 404, body: { code: "unknown_followup" } });
+
+	const first = await api(`/followups/${due.id}/snooze`, "POST");
+	expect(first.status).toBe(200);
+	const paused = first.body.followup;
+	expect(Date.parse(paused.snoozedUntil) - Date.parse(paused.updatedAt)).toBe(3_600_000);
+	expect(paused).toMatchObject({ goal: due.goal, check: due.check, endWhen: due.endWhen, everyMinutes: due.everyMinutes, nextDueAt: paused.snoozedUntil, history: [] });
+	await waitFor(() => client.received.slice(from).some((event) => event.type === "followups_changed" && event.followups.some((item) => item.id === due.id && item.snoozedUntil === paused.snoozedUntil)), "the pause on the WebSocket");
+	const second = await api(`/followups/${later.id}/snooze`, "POST");
+	expect(second.body.followup.nextDueAt).toBe(later.nextDueAt);
+	running().followups.runner.tick();
+	await running().followups.runner.idle();
+	expect(llm.requests.filter(isChecker)).toHaveLength(0);
+
+	client.close();
+	await running().stop();
+	daemon = undefined;
+	await start(limits);
+	expect((await api(`/followups/${due.id}`)).body.followup.snoozedUntil).toBe(paused.snoozedUntil);
+	expect((await api(`/followups/${later.id}`)).body.followup.nextDueAt).toBe(later.nextDueAt);
+
+	expect((await api(`/followups/${due.id}/check`, "POST")).status).toBe(202);
+	const during = await api(`/followups/${due.id}/snooze`, "POST");
+	expect(during).toMatchObject({ status: 409, body: { code: "checking" } });
+	await running().followups.runner.idle();
+	expect((await api(`/followups/${due.id}`)).body.followup).toMatchObject({ snoozedUntil: paused.snoozedUntil, history: [{ reason: "now", verdict: "unchanged" }] });
+	expect((await api(`/followups/${later.id}/end`, "POST")).body.followup.status).toBe("cancelled");
+	expect(await api(`/followups/${later.id}/snooze`, "POST")).toMatchObject({ status: 409, body: { code: "not_active" } });
+});
+
 test("a check refused for lack of a place under the cap on live sessions never shows checking", async () => {
 	script();
 	await start({}, { maxLiveSessions: 0 });

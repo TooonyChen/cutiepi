@@ -198,6 +198,8 @@ export interface FollowupView {
   endWhen: string;
   everyMinutes: number;
   nextDueAt: string;
+  /** When the pause on automatic checks expires; manual checks still work. */
+  snoozedUntil?: string;
   lastObservation?: string;
   lastObservedAt?: string;
   lastCheckedAt?: string;

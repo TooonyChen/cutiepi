@@ -37,6 +37,7 @@ export const DEFAULT_FOLLOWUP_LIMITS: FollowupLimits = {
 
 /** Items checked by one session at most. The rest are checked by the next run. */
 export const MAX_ITEMS_PER_RUN = 8;
+const SNOOZE_MS = 60 * 60 * 1000;
 
 /** How a check session ended, and what it handed in. */
 export interface CheckRun {
@@ -77,6 +78,7 @@ export type CheckPlan =
 
 /** Why a check asked for now did not start. */
 export type RunNowRefusal = "unknown_followup" | "not_active" | "checking" | "no_model";
+export type SnoozeRefusal = Exclude<RunNowRefusal, "no_model">;
 
 /**
  * Whether the person is in an exchange with the front session now: it is in a turn (or being
@@ -98,7 +100,7 @@ export function planChecks(
 	limits: Pick<FollowupLimits, "idleMs" | "recentMs" | "dailyRuns">,
 ): CheckPlan {
 	const now = state.now.getTime();
-	const active = items.filter((item) => item.status === "active");
+	const active = items.filter((item) => item.status === "active" && (!item.snoozedUntil || Date.parse(item.snoozedUntil) <= now));
 	const due = active.filter((item) => new Date(item.nextDueAt).getTime() <= now);
 	const last = state.lastPersonAt?.getTime();
 	// Idle since the person last spoke: everything they have not had a fresh look at since then.
@@ -140,6 +142,8 @@ export class FollowupRunner {
 	private stopped = false;
 	/** The last reason checks waited, so the log says it once and not on every tick. */
 	private lastWait: string | undefined;
+	/** A pending check already has its entries, even before its session starts. */
+	private plannedIds = new Set<string>();
 	/** The items a check session that really started is looking at now. Runtime state only: empty after a restart. */
 	private readonly checkingIds = new Set<string>();
 	private readonly checkingListeners = new Set<() => void>();
@@ -239,6 +243,16 @@ export class FollowupRunner {
 		return { started: true };
 	}
 
+	/** Pause automatic checks for one hour without moving a later due time forward. */
+	snooze(id: string): { item: Followup } | { refused: SnoozeRefusal } {
+		const item = this.deps.store.get(id);
+		if (!item) return { refused: "unknown_followup" };
+		if (item.status !== "active") return { refused: "not_active" };
+		if (this.plannedIds.has(id)) return { refused: "checking" };
+		const now = this.now();
+		return { item: this.deps.store.change(id, { snoozedUntil: new Date(now.getTime() + SNOOZE_MS) }, now) };
+	}
+
 	/** Waits for a running check to end. */
 	async idle(): Promise<void> {
 		await this.checking;
@@ -264,8 +278,10 @@ export class FollowupRunner {
 	}
 
 	private begin(entries: Array<{ item: Followup; reason: CheckReason }>): void {
+		this.plannedIds = new Set(entries.map(({ item }) => item.id));
 		const run = this.check(entries).catch((error: unknown) => this.deps.log?.(`follow-ups: the check failed: ${error instanceof Error ? error.message : String(error)}`));
 		this.checking = run.finally(() => {
+			this.plannedIds.clear();
 			this.checking = undefined;
 		});
 	}

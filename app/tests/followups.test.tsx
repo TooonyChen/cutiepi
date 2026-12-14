@@ -157,6 +157,25 @@ test("detail: a changed check's sentence, observation and evidence are literal t
   expect(calls(app)).not.toContain("example.com");
 });
 
+for (const language of ["en", "zh"] as const) {
+  test(`snooze displays the returned end and leaves the later scheduled check alone (${language})`, async () => {
+    const app = await open("./fixtures/AppFollowup.fixture.tsx", language === "en" ? { ...wide, storage: english } : phone);
+    await app.waitFor("text:已到上海转运中心");
+    const scheduled = app.texts().find((t) => t.includes(language === "en" ? "08:00" : "明天 08:00"));
+    expect(scheduled).toBeDefined();
+    expect(app.shows(language === "en" ? "text:Snooze for 1 hour" : "text:暂停自动检查 1 小时")).toBe(true);
+    await app.press("id:followup-snooze");
+    await app.waitFor("id:followup-snoozed-until");
+    expect(has(app, language === "en" ? "Automatic checks paused until" : "自动检查暂停至")).toBe(true);
+    expect(app.texts()).toContain(scheduled!);
+    expect(calls(app)).toContain("POST /followups/f2/snooze");
+    expect(calls(app)).not.toContain("POST /followups/f2/check");
+    await app.press("id:followup-check");
+    await app.waitUntil(() => calls(app).includes("POST /followups/f2/check"));
+    expect(app.shows("id:followup-snoozed-until")).toBe(true);
+  });
+}
+
 test("check now: it starts, the item turns in the page, the list and the sidebar, and stops once the check is recorded", async () => {
   const app = await open("./fixtures/AppFollowup.fixture.tsx", wide);
   await app.waitFor("id:followup-page");
@@ -230,6 +249,7 @@ test("end and delete: each asks first, a no changes nothing, and 删除 is offer
   await app.waitFor("text:已结束跟进");
   await app.waitFor("label:已结束");
   expect(app.shows("id:followup-check")).toBe(false);
+  expect(app.shows("id:followup-snooze")).toBe(false);
   expect(app.shows("id:followup-end")).toBe(false);
   expect(app.texts()).toContain("ended by the person");
   // It left the sidebar, which shows only what is being watched.

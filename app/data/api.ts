@@ -160,6 +160,7 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
     followups: () => call<{ followups: FollowupView[] }>("GET", "/followups"),
     /** Checks one now: 202 `{started: true}`, or an ApiError with the daemon's `code` (409, or 404 for unknown_followup). */
     checkFollowup: (id: string) => call<{ started: boolean }>("POST", `/followups/${encodeURIComponent(id)}/check`),
+    snoozeFollowup: (id: string) => call<{ followup: FollowupView }>("POST", `/followups/${encodeURIComponent(id)}/snooze`),
     /** Ends an active one as cancelled; 409 `not_active` when it has ended already. */
     endFollowup: (id: string) => call<{ followup: FollowupView }>("POST", `/followups/${encodeURIComponent(id)}/end`, {}),
     /** One check with the record of what it did; 404 once the record is no longer kept, or from a daemon without records. */

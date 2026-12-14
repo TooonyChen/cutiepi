@@ -162,6 +162,18 @@ test("items that are due are checked, all in one run; items not due wait", () =>
 	expect(planChecks(store.list(), state({ now: minutes(100) }), limits)).toEqual({ wait: "nothing_due" });
 });
 
+test("a stored snooze excludes both due and idle checks up to its exact end", () => {
+	const store = new FollowupStore(file);
+	const due = store.add(input({ title: "Already due", firstCheckAt: minutes(120) }), T0);
+	const later = store.add(input({ title: "Due much later", firstCheckAt: minutes(480) }), T0);
+	for (const item of [due, later]) store.change(item.id, { snoozedUntil: minutes(240) }, minutes(180));
+	const persisted = new FollowupStore(file).list();
+	expect(persisted.map((item) => item.nextDueAt)).toEqual([minutes(240).toISOString(), minutes(480).toISOString()]);
+	expect(planChecks(persisted, state({ now: new Date(minutes(240).getTime() - 1), lastPersonAt: T0 }), limits)).toEqual({ wait: "nothing_due" });
+	const resumed = planChecks(persisted, state({ now: minutes(240), lastPersonAt: T0 }), limits);
+	expect("run" in resumed && resumed.run.map(({ item, reason }) => [item.id, reason])).toEqual([[due.id, "due"], [later.id, "idle"]]);
+});
+
 test("one run checks at most a handful of items; the rest wait for the next", () => {
 	const store = new FollowupStore(file);
 	const plan = planChecks(items(store, MAX_ITEMS_PER_RUN + 3), state(), limits);
@@ -235,6 +247,22 @@ test("an unchanged verdict is recorded and nothing is sent to the front session"
 	await running.idle();
 	expect(told).toEqual([]);
 	expect(store.get("f1")?.history.map((entry) => entry.verdict)).toEqual(["unchanged"]);
+});
+
+test("snooze refuses just the item already selected before its check session starts", async () => {
+	const hold = Promise.withResolvers<void>();
+	const { store, running } = runner({ beforeReturn: () => hold.promise });
+	store.add(input(), T0);
+	store.add(input(), T0);
+	try {
+		expect(running.runNow("f1")).toEqual({ started: true });
+		expect(running.isChecking("f1")).toBe(false);
+		expect(running.snooze("f1")).toEqual({ refused: "checking" });
+		expect(running.snooze("f2")).toMatchObject({ item: { snoozedUntil: minutes(190).toISOString() } });
+	} finally {
+		hold.resolve();
+		await running.idle();
+	}
 });
 
 test("a changed verdict reaches the front session with the sentence, the evidence and the previous observation", async () => {

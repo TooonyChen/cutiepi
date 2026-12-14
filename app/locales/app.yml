@@ -1752,6 +1752,26 @@ app.followupCheckNow:
   en: "Check now"
   zh: "现在检查"
 
+app.followupSnooze:
+  en: "Snooze for 1 hour"
+  zh: "暂停自动检查 1 小时"
+
+app.followupSnoozedUntil:
+  en: "Automatic checks paused until %{time}."
+  zh: "自动检查暂停至%{time}。"
+
+app.followupSnoozedToast:
+  en: "Automatic checks paused. You can still check now."
+  zh: "已暂停自动检查，仍可手动检查。"
+
+app.followupSnoozeRefused:
+  en: "Could not snooze automatic checks. %{reason}"
+  zh: "无法暂停自动检查。%{reason}"
+
+app.followupSnoozeUnavailable:
+  en: "This version of the daemon does not support snoozing."
+  zh: "当前版本的守护进程不支持暂停自动检查。"
+
 app.followupEnd:
   en: "Stop following"
   zh: "结束跟进"

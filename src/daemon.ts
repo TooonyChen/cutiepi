@@ -1087,6 +1087,10 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			remove: (id) => followups.store.remove(id),
 			check: (id, n) => followups.store.checkOf(id, n),
 			runNow: (id) => followups.runner.runNow(id),
+			snooze: (id) => {
+				const outcome = followups.runner.snooze(id);
+				return "item" in outcome ? { followup: followups.view(outcome.item) } : outcome;
+			},
 		},
 		settings: {
 			view: () => settings.view(),

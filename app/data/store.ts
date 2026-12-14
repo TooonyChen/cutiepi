@@ -731,6 +731,21 @@ export function createStore(options: StoreOptions) {
         }
       }
     },
+    /** Pause automatic checks without waking the assistant or changing the interval. */
+    async snoozeFollowup(id: string): Promise<FollowupResult> {
+      try {
+        const { followup } = await api.snoozeFollowup(id);
+        // A cancellation or a newer edit may have already arrived over the socket.
+        setFollowups(followups().map((f) => (f.id === id && f.status === "active" && f.updatedAt <= followup.updatedAt ? followup : f)));
+        return { ok: true };
+      } catch (error) {
+        // This route can be missing on a daemon that has other follow-up actions.
+        if (error instanceof ApiError && error.status === 404 && !error.code) return { ok: false, code: "snooze_unsupported", reason: error.message };
+        const refusal = followupRefusal(error);
+        void refreshFollowups();
+        return refusal;
+      }
+    },
     /** Ends an active follow-up (the daemon records it as cancelled). */
     async endFollowup(id: string): Promise<FollowupResult> {
       try {

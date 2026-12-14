@@ -420,6 +420,8 @@ Things the assistant keeps an eye on for the person (since M17): a price, a deli
 
 `DELETE /api/v1/followups/:id` removes it, active or not, with its history: `{"removed": true}`, or 404.
 
+`POST /api/v1/followups/:id/snooze` pauses automatic checks (including idle checks) for one hour from the daemon’s current time. It answers `{"followup": {…}}` with the stored `snoozedUntil` and the resulting `nextDueAt`. A later due time and the recurring interval stay as they were. A manual check is still allowed and does not cancel the pause. Unknown items return 404 with `code: "unknown_followup"`; ended items or ones with a check already selected return 409 with `not_active` or `checking`. Ending a snoozed item works as usual.
+
 `POST /api/v1/followups/:id/check` checks one active item now: 202 with `{"started": true}`. The result arrives as a `followups_changed` event once the check has ended (and, if it found a change, possibly as a message from the assistant). A check asked for this way does not wait for the item to be due or for the conversation to be idle, and the daily cap does not refuse it, though it counts toward it. It is refused with 409 and `{"started": false, "code", "reason"}`:
 
 | `code` | Cause |
