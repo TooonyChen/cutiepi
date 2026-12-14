@@ -11,11 +11,13 @@ Built on the [Pi](https://pi.dev) agent harness. Runs on your own machine.
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)](tsconfig.json)
 [![Status: M15](https://img.shields.io/badge/status-M15%20done-brightgreen.svg)](PLAN.md)
 
+English · [简体中文](README.zh-CN.md)
+
 [Quick start](#quick-start) · [Screenshots](#screenshots) · [Documentation](#documentation) · [Architecture](#architecture) · [Contributing](#contributing)
 
 <br>
 
-<img src="app/docs/screenshots/app-chat-1440.png" alt="The cutiepi app: one conversation, a finished task, and a question from a background task waiting for an answer" width="900">
+<img src="app/docs/screenshots/app-chat-en-1440.png" alt="The cutiepi app: one conversation, a finished task, and a question from a background task waiting for an answer" width="900">
 
 </div>
 
@@ -42,20 +44,20 @@ It also acts without being asked. Schedules and webhooks start background work o
 
 ## Screenshots
 
-The app has Chinese and English text. These shots show the Chinese interface in the dark theme.
+The app speaks English and Chinese and follows the system language. These shots are taken from the dev daemon (`bun run app/dev/daemon.ts --lang en`) with its scripted model.
 
 <table>
   <tr>
-    <td width="50%"><img src="app/docs/screenshots/app-activity-1440.png" alt="Activity page"></td>
-    <td width="50%"><img src="app/docs/screenshots/app-memory-1440.png" alt="Memory page"></td>
+    <td width="50%"><img src="app/docs/screenshots/app-activity-en-1440.png" alt="Activity page"></td>
+    <td width="50%"><img src="app/docs/screenshots/app-memory-en-1440.png" alt="Memory page"></td>
   </tr>
   <tr>
     <td align="center">Activity: tasks in progress, scheduled checks, and finished work</td>
     <td align="center">Memory: search across everything said, with links to the raw messages</td>
   </tr>
   <tr>
-    <td width="50%"><img src="app/docs/screenshots/app-takeover-1440.png" alt="Browser takeover"></td>
-    <td width="50%"><img src="app/docs/screenshots/app-settings-models-1440.png" alt="Model settings"></td>
+    <td width="50%"><img src="app/docs/screenshots/app-takeover-en-1440.png" alt="Browser takeover"></td>
+    <td width="50%"><img src="app/docs/screenshots/app-settings-models-en-1440.png" alt="Model settings"></td>
   </tr>
   <tr>
     <td align="center">Taking over the browser to log in, then handing it back</td>
@@ -67,10 +69,10 @@ The app has Chinese and English text. These shots show the Chinese interface in 
 <summary>Phone layout and light theme</summary>
 <br>
 <p align="center">
-  <img src="docs/design/phones.png" alt="Phone layout: a flight price watch and a browser task" width="600">
+  <img src="app/docs/screenshots/phones-en.png" alt="Phone layout: a question from a task, and a browser task" width="600">
 </p>
 <p align="center">
-  <img src="app/docs/screenshots/app-chat-light-1440.png" alt="The conversation in the light theme" width="900">
+  <img src="app/docs/screenshots/app-chat-light-en-1440.png" alt="The conversation in the light theme" width="900">
 </p>
 </details>
 
