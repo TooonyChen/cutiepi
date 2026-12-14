@@ -746,6 +746,63 @@ test("live schedule invalidation replaces stale lists and keeps the authoritativ
   store.stop();
 });
 
+test("a removed schedule timer cannot supersede an authoritative delete refresh", async () => {
+  const daemon = fakeDaemon();
+  const clock = fakeClock();
+  const sockets = fakeSockets();
+  const removed: TriggerView = {
+    name: "removed", kind: "cron", schedule: "* * * * *", brief: "Synthetic check.", fired: 0, dropped: 0,
+    nextRunAt: "2026-12-12T10:00:01.000Z",
+  };
+  const replacement = { ...removed, name: "replacement", nextRunAt: "2026-12-12T11:00:00.000Z" };
+  const lists: Array<(triggers?: TriggerView[]) => void> = [];
+  const fetch: HttpFetch = (url, request) => {
+    if (request.method === "GET" && new URL(url).pathname === "/api/v1/triggers")
+      return new Promise((resolve) => lists.push((triggers) => resolve({
+        status: triggers ? 200 : 503, text: async () => JSON.stringify(triggers ? { triggers } : {}),
+      })));
+    if (request.method === "DELETE" && new URL(url).pathname === "/api/v1/triggers/removed")
+      return Promise.resolve({ status: 200, text: async () => '{"removed":true}' });
+    return daemon.fetchImpl(url, request);
+  };
+  const store = createStore({
+    api: createApi({ address: "127.0.0.1:4717", token: "secret" }, fetch),
+    openSocket: sockets.open,
+    scheduler: clock.scheduler,
+  });
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  lists[0]!([removed]);
+  await flush();
+  const unwatch = store.watchTriggerTimes();
+  expect(clock.timers).toHaveLength(1);
+
+  const deleting = store.deleteTrigger("removed");
+  await flush();
+  expect(lists).toHaveLength(2);
+  clock.advance(1001);
+  const unwatchOther = store.watchTriggerTimes();
+  const redundant = lists[2];
+  if (redundant) {
+    redundant();
+    await flush();
+  }
+  lists[1]!([replacement]);
+  await deleting;
+  expect(store.triggers()).toEqual([replacement]);
+  expect(lists).toHaveLength(2);
+  expect(clock.timers.map((timer) => timer.at)).toEqual([Date.parse(replacement.nextRunAt!) + 1]);
+
+  sockets.emit({ type: "triggers_changed" });
+  lists[2]!();
+  await flush();
+  expect(store.triggers()).toEqual([replacement]);
+  expect(clock.timers.map((timer) => timer.at)).toEqual([Date.parse(replacement.nextRunAt!) + 1]);
+  unwatchOther();
+  unwatch();
+  store.stop();
+});
+
 test("elapsed trigger times backed by a slow daemon are retried without a busy loop", async () => {
   const { daemon, clock, sockets, store } = setup();
   daemon.triggers.push({

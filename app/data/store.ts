@@ -126,6 +126,7 @@ export function createStore(options: StoreOptions) {
   let searchTimer: unknown = undefined;
   let searchSeq = 0;
   let triggerRequest = 0;
+  let triggerRefreshing = false;
   let triggerTimer: unknown = undefined;
   let scheduleViewers = 0;
 
@@ -223,7 +224,7 @@ export function createStore(options: StoreOptions) {
 
   function armTriggerTimer() {
     clearTriggerTimer();
-    if (stopped || !open || !scheduleViewers) return;
+    if (stopped || !open || !scheduleViewers || triggerRefreshing) return;
     const now = clock.now();
     let delay = Infinity;
     for (const trigger of triggers()) {
@@ -243,6 +244,9 @@ export function createStore(options: StoreOptions) {
 
   async function refreshTriggers(quiet = false) {
     const request = ++triggerRequest;
+    // Do not let a timer from the old list supersede this authoritative fetch.
+    triggerRefreshing = true;
+    clearTriggerTimer();
     try {
       const answer = await api.triggers();
       if (request === triggerRequest && !stopped) triggers.set(answer.triggers);
@@ -251,7 +255,10 @@ export function createStore(options: StoreOptions) {
       if (request === triggerRequest && !stopped && (!quiet || error instanceof ApiError && error.status === 401))
         fail(error);
     } finally {
-      if (request === triggerRequest) armTriggerTimer();
+      if (request === triggerRequest) {
+        triggerRefreshing = false;
+        armTriggerTimer();
+      }
     }
   }
 
@@ -527,6 +534,7 @@ export function createStore(options: StoreOptions) {
     stop() {
       stopped = true;
       triggerRequest++;
+      triggerRefreshing = false;
       clearTriggerTimer();
       if (retry !== undefined) clock.clearTimeout(retry);
       if (searchTimer !== undefined) clock.clearTimeout(searchTimer);
