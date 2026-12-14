@@ -268,7 +268,7 @@ export class FollowupRunner {
 	 * only a definite no-receiver result can return it to pending.
 	 */
 	flush(): void {
-		if (this.stopped) return;
+		if (this.stopped || !this.deps.ready()) return;
 		for (const { key } of this.deps.store.pendingFindings()) {
 			if (this.deps.frontBusy()) return;
 			try {

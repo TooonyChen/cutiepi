@@ -889,3 +889,77 @@ test("status publishes once after handoff or rollback, and a throwing observer c
 	await Promise.resolve();
 	expect(notified).toEqual([undefined, "unconfirmed", undefined]);
 });
+
+// Append to test/m17-followup-records.test.ts at feature 9da639a.
+test("a definitely pending finding waits through no-model boots and offers once when a model is saved", async () => {
+	const store = new FollowupStore(file);
+	const seed = (title: string) => {
+		const item = store.add(input({ title }), T0);
+		store.record(item.id, { verdict: "done", observation: "Ready", note: title, reason: "due" }, minutes(1), 3, (effect) => ({
+			id: effect.item.id, title, goal: item.goal, endWhen: item.endWhen, outcome: "done", checkedAt: minutes(1).toISOString(),
+			observation: "Ready", note: title, evidence: ["fixture: Ready"],
+		}));
+		return item.id;
+	};
+	const waiting = seed("A pending finding");
+	const attempted = seed("An earlier uncertain attempt");
+	expect(store.reserveFinding(attempted + "#1")?.key).toBe(attempted + "#1");
+	const automatic = "The pending fixture update is ready.";
+	llm.setResponder(() => ({ text: automatic }));
+	const noModel = { model: { contextWindow: 128_000, maxTokens: 1024 } };
+	const first = await start(noModel);
+	// No model-driven work (and no timer) is available. Neither boot nor an
+	// ordinary extra flush is a valid boundary for claiming a pending result.
+	first.followups.runner.flush();
+	expect(new FollowupStore(file).pendingFindings().map((entry) => entry.key)).toEqual([waiting + "#1"]);
+	expect(new FollowupStore(file).checkOf(waiting, 1)?.notification).toBeUndefined();
+	expect(new FollowupStore(file).checkOf(attempted, 1)?.notification).toBe("unconfirmed");
+	expect(llm.requests).toEqual([]);
+	await first.stop();
+	daemon = undefined;
+
+	const running = await start(noModel);
+	const client = await connect(running.port, channelToken(dir));
+	const settings = "http://127.0.0.1:" + running.port + "/api/v1/settings";
+	const headers = { authorization: "Bearer " + channelToken(dir), "content-type": "application/json" };
+	const { LiveModels } = await import("../src/live-models.ts");
+	const originalSync = LiveModels.prototype.sync;
+	const allowSync = Promise.withResolvers<void>();
+	LiveModels.prototype.sync = function (session) {
+		return allowSync.promise.then(() => originalSync.call(this, session));
+	};
+	try {
+		expect(new FollowupStore(file).pendingFindings().map((entry) => entry.key)).toEqual([waiting + "#1"]);
+		const before = await fetch(settings, { headers });
+		expect(await before.json()).toMatchObject({ models: { ready: false } });
+
+		const settingsBody = { models: { main: { baseUrl: llm.url + "/v1", id: "fake-chat", apiKey: "fixture-key" } } };
+		const saved = await fetch(settings, { method: "PATCH", headers, body: JSON.stringify(settingsBody) });
+		expect(saved.status).toBe(200);
+		expect(await saved.json()).toMatchObject({ models: { ready: true } });
+		// The HTTP settings model now exists, but the front is deliberately still on
+		// its placeholder. Even a flush in this exact gap must not claim the finding.
+		running.followups.runner.flush();
+		expect(new FollowupStore(file).pendingFindings().map((entry) => entry.key)).toEqual([waiting + "#1"]);
+		expect(llm.requests).toEqual([]);
+		allowSync.resolve();
+		await waitFor(() => client.said().includes(automatic), "automatic finding after settings model was applied", 5_000);
+		await waitFor(() => new FollowupStore(file).checkOf(waiting, 1)?.notification === undefined, "clean finding settlement", 5_000);
+		const front = llm.requests.filter(isFront);
+		expect(front).toHaveLength(1);
+		expect(front[0]?.body.model).toBe("fake-chat");
+		expect(lastMessageOf(front[0]!).text).toContain('followup="' + waiting + '"');
+		expect(JSON.stringify(front[0]?.body.messages)).not.toContain('An earlier uncertain attempt');
+		expect(new FollowupStore(file).pendingFindings()).toEqual([]);
+		expect(new FollowupStore(file).checkOf(attempted, 1)?.notification).toBe("unconfirmed");
+		running.followups.runner.flush();
+		running.followups.runner.tick();
+		await Bun.sleep(100);
+		expect(client.said()).toEqual([automatic]);
+		expect(llm.requests.filter(isFront)).toHaveLength(1);
+	} finally {
+		LiveModels.prototype.sync = originalSync;
+		allowSync.resolve();
+		client.close();
+	}
+});
