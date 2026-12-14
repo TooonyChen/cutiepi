@@ -108,26 +108,40 @@ export class SettingsController {
 		this.stored = result.next;
 		this.settings = after;
 
+		// The change is saved. Every part hears of it, also when another part failed to take it.
+		const apply = async (what: string, run: () => void | Promise<void>) => {
+			try {
+				await run();
+			} catch (error) {
+				this.hooks.log(`settings: ${what} could not be applied, though the change is saved: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		};
 		if (!sameJson([before.main, before.background, before.checker], [after.main, after.background, after.checker])) {
-			this.hooks.applyModels(mainModel(after), backgroundModel(after), checkerModel(after));
-			const effort = (model: { effort: Effort | null; webSearch: string }) =>
-				[model.effort ? `effort ${model.effort}` : "", model.webSearch === "endpoint" ? "the endpoint's own web search" : ""].filter(Boolean).map((part) => ` (${part})`).join("");
-			this.hooks.log(
-				`settings: the model is now ${mainModel(after) ? `${after.main.id}${effort(after.main)}` : "not configured"}${after.background ? `, background tasks use ${after.background.id}${effort(after.background)}` : ""}${after.checker ? `, follow-up checks use ${after.checker.id}${effort(after.checker)}` : ""}`,
-			);
+			await apply("the models", () => {
+				this.hooks.applyModels(mainModel(after), backgroundModel(after), checkerModel(after));
+				const effort = (model: { effort: Effort | null; webSearch: string }) =>
+					[model.effort ? `effort ${model.effort}` : "", model.webSearch === "endpoint" ? "the endpoint's own web search" : ""].filter(Boolean).map((part) => ` (${part})`).join("");
+				this.hooks.log(
+					`settings: the model is now ${mainModel(after) ? `${after.main.id}${effort(after.main)}` : "not configured"}${after.background ? `, background tasks use ${after.background.id}${effort(after.background)}` : ""}${after.checker ? `, follow-up checks use ${after.checker.id}${effort(after.checker)}` : ""}`,
+				);
+			});
 		}
 		if (before.searchModel !== after.searchModel) {
-			this.hooks.applySearchModel(after.searchModel);
-			this.hooks.log(`settings: history search now uses ${after.searchModel}; the index is rebuilt on the next search`);
+			await apply("the search model", () => {
+				this.hooks.applySearchModel(after.searchModel);
+				this.hooks.log(`settings: history search now uses ${after.searchModel}; the index is rebuilt on the next search`);
+			});
 		}
 		if (before.quietHours !== after.quietHours || before.quietHoursTimezone !== after.quietHoursTimezone) {
-			this.hooks.applyQuietHours(after.quietHours, after.quietHoursTimezone);
-			this.hooks.log(`settings: quiet hours are now ${after.quietHours} (${after.quietHoursTimezone ?? "daemon local time"})`);
+			await apply("quiet hours", () => {
+				this.hooks.applyQuietHours(after.quietHours, after.quietHoursTimezone);
+				this.hooks.log(`settings: quiet hours are now ${after.quietHours} (${after.quietHoursTimezone ?? "daemon local time"})`);
+			});
 		}
 		// Speech to text reads the settings for every recording; there is nothing to restart.
-		if (!sameJson(before.voice, after.voice)) this.hooks.log(voiceChangeLine(after.voice));
-		if (!sameJson(before.telegram, after.telegram)) await this.hooks.applyTelegram(after.telegram.token, after.telegram.chatId);
-		this.hooks.changed();
+		if (!sameJson(before.voice, after.voice)) await apply("speech to text", () => this.hooks.log(voiceChangeLine(after.voice)));
+		if (!sameJson(before.telegram, after.telegram)) await apply("Telegram", () => this.hooks.applyTelegram(after.telegram.token, after.telegram.chatId));
+		await apply("the notice to clients", () => this.hooks.changed());
 		return { ok: true, view: await this.view() };
 	}
 

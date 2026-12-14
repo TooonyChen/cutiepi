@@ -14,7 +14,9 @@ import { HandoffStore } from "../src/handoff.ts";
 import { createZgIndex } from "../src/history-index.ts";
 import { scrubKey } from "../src/model-check.ts";
 import { resolveSettings } from "../src/settings.ts";
+import { SettingsController } from "../src/settings-controller.ts";
 import { SettingsStore } from "../src/settings-store.ts";
+import { voiceChangeLine } from "../src/voice-settings.ts";
 import { type FakeLlm, type FakeReply, lastMessageOf, type RecordedRequest, startFakeLlm, systemPromptOf } from "./support/fake-llm.ts";
 import { type FakeTelegram, startFakeTelegram } from "./support/fake-telegram.ts";
 import { channelToken, connect, testConfig, waitFor } from "./support/harness.ts";
@@ -326,6 +328,55 @@ test("a test of an address on another server never carries the saved key, and ne
 	} finally {
 		await other.stop(true);
 	}
+});
+
+test("an address in the environment is checked like one from the app, without repeating it", () => {
+	const good = { OPENAI_BASE_URL: "http://env.test/v1", OPENAI_API_KEY: "env-key-123", CUTIEPI_MODEL: "env-model" };
+	for (const name of ["OPENAI_BASE_URL", "CUTIEPI_BACKGROUND_BASE_URL", "CUTIEPI_CHECKER_BASE_URL", "CUTIEPI_VOICE_BASE_URL"]) {
+		for (const value of ["llm.internal.test/v1", "ftp://llm.internal.test/v1", "https://user:pass-word-123@llm.internal.test/v1"]) {
+			const env = { ...good, CUTIEPI_BACKGROUND_MODEL: "small", CUTIEPI_CHECKER_MODEL: "cheap", [name]: value };
+			let message = "";
+			try {
+				loadConfig(env);
+			} catch (error) {
+				message = error instanceof Error ? error.message : String(error);
+			}
+			expect({ name, value, named: message.includes(name) }).toEqual({ name, value, named: true });
+			expect(message).not.toContain(value);
+		}
+	}
+	expect(loadConfig({ ...good, CUTIEPI_VOICE_BASE_URL: "https://asr.example.com/v1/" }).voice?.baseUrl).toBe("https://asr.example.com/v1");
+});
+
+test("a change that is saved reaches every part, also when one part fails to take it, and a log line never throws", async () => {
+	const file = join(dataDir, "settings.json");
+	const calls: string[] = [];
+	const lines: string[] = [];
+	const config = loadConfig({ OPENAI_BASE_URL: "http://env.test/v1", OPENAI_API_KEY: "env-key-123", CUTIEPI_MODEL: "env-model" });
+	const controller = new SettingsController(
+		// An address that got in without a check (a hand-edited file, an older version) must not stop a later change.
+		{ ...config, voice: { baseUrl: "asr.example.com/v1", apiKey: "voice-key-123456" } },
+		new SettingsStore(file),
+		{
+			applyModels: () => void calls.push("models"),
+			applySearchModel: () => void calls.push("search"),
+			applyQuietHours: () => {
+				throw new Error("the outbox is broken");
+			},
+			applyTelegram: async () => void calls.push("telegram"),
+			telegramStatus: () => ({ state: "off", waiting: [] }),
+			changed: () => void calls.push("changed"),
+			log: (line) => void lines.push(line),
+		},
+		Promise.resolve([]),
+	);
+	const result = await controller.update({ quietHours: "22:00-06:00", voice: { language: "en" }, telegram: { chatId: 7 } });
+	expect(result.ok).toBe(true);
+	expect(calls).toEqual(["telegram", "changed"]);
+	expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ quietHours: "22:00-06:00", telegram: { chatId: 7 } });
+	expect(lines.join("\n")).toContain("quiet hours could not be applied, though the change is saved: the outbox is broken");
+	expect(lines.join("\n")).toContain("speech to text now uses qwen3-asr-flash at an address that is not valid");
+	expect(voiceChangeLine({ style: "openai", baseUrl: "not an address", id: "m", apiKey: null, language: null })).toContain("an address that is not valid");
 });
 
 test("clients are told when the settings change", async () => {

@@ -131,10 +131,19 @@ export function parseVoicePatch(raw: unknown, base: StoredVoice, path = "voice")
 	return { ok: true, next };
 }
 
+/** The host of an address, for a log line. An address that is not one gives a fixed word: a log line never throws. */
+function hostOf(address: string): string {
+	try {
+		return new URL(address).host || "an address without a host";
+	} catch {
+		return "an address that is not valid";
+	}
+}
+
 /** One log line about what speech to text uses now. Never the key. */
 export function voiceChangeLine(voice: EffectiveVoice): string {
 	const target = voiceTarget(voice);
 	return target
-		? `settings: speech to text now uses ${target.id} at ${new URL(target.baseUrl).host} (${target.style} style${target.language ? `, language ${target.language}` : ""})`
+		? `settings: speech to text now uses ${target.id} at ${hostOf(target.baseUrl)} (${target.style} style${target.language ? `, language ${target.language}` : ""})`
 		: "settings: speech to text is not configured";
 }
