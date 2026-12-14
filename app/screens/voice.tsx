@@ -4,7 +4,8 @@
 // Cancel button (Beautiful UI's Button), and the text goes into the field for the person to
 // read and send. What went wrong is a Toast in the app's words. While speech to text is not
 // set up on the daemon, the button opens 设置 > 语音 instead; on a daemon or a platform
-// without it, there is no button.
+// without it, there is no button. Where the browser keeps the microphone from the page because
+// it was not loaded over https or from localhost, the button stays and says so when pressed.
 
 import type { JSX } from "nsh";
 import { View, cleanup } from "nsh";
@@ -47,7 +48,7 @@ export function composerVoice(props: {
   const scope = props.transcriptionScope;
   const ownsRun = () => owner !== undefined && voice.owns(owner);
   const busy = () => voice.phase() !== "idle" && (ownsRun() || (scope !== undefined && voice.ownsTranscription(scope)));
-  const shown = () => voice.available() && (voice.phase() === "idle" || ownsRun()) && (voice.ready() || !!props.openSettings);
+  const shown = () => voice.blocked() || (voice.available() && (voice.phase() === "idle" || ownsRun()) && (voice.ready() || !!props.openSettings));
   const cancelVisible = () => {
     if (owner && voice.owns(owner)) voice.cancel(owner);
     else if (scope !== undefined) voice.cancelTranscription(scope);
@@ -60,6 +61,11 @@ export function composerVoice(props: {
   });
 
   const toggle = () => {
+    if (voice.blocked()) {
+      // Nothing to set up on the daemon: the page's address is what keeps the microphone away.
+      toast(s.voiceNeedsSecure, { id: "voice", testID: "voice-note" });
+      return;
+    }
     if (!voice.ready()) {
       props.openSettings?.();
       return;
@@ -107,7 +113,7 @@ export function composerVoice(props: {
       hideDictation: !shown(),
       listening: voice.phase() === "recording" && ownsRun(),
       onDictationToggle: toggle,
-      labels: { listening: s.voiceListening, dictate: voice.ready() ? s.voiceDictate : s.voiceSetUp, stopDictating: s.voiceStop },
+      labels: { listening: s.voiceListening, dictate: voice.blocked() ? s.voiceNeedsSecureLabel : voice.ready() ? s.voiceDictate : s.voiceSetUp, stopDictating: s.voiceStop },
     }),
     status,
   };

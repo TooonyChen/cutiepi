@@ -4,6 +4,7 @@
 // not exist, the task page, 设置 > 语音, English and a phone.
 
 import { expect, open, test } from "nsh/test";
+import { webRecorderAvailable, webRecorderBlocked } from "../data/webRecorder";
 
 const zh = { locale: "zh-CN" };
 const wide = { width: 1440, height: 1100, platform: "web" as const, ...zh };
@@ -288,4 +289,26 @@ test("设置 > 语音: a daemon from before speech to text gets one plain line; 
   expect(en.texts()).toContain("Recordings are sent to this address to be turned into text. They are not kept on this device.");
   expect(en.texts()).toContain("OpenAI-compatible");
   expect(en.texts()).toContain("Test");
+});
+
+test("voice: a page the browser gives no microphone (plain http, not localhost) says why when the button is pressed", async () => {
+  const app = await open("./fixtures/AppVoiceInsecure.fixture.tsx", wide);
+  await app.waitFor("text:昨天");
+  await app.waitFor("label:为什么不能语音输入");
+  await app.press("label:为什么不能语音输入");
+  await app.waitFor("id:voice-note");
+  expect(app.texts()).toContain("浏览器只让通过 https 或 localhost 打开的页面用麦克风。请用 https 地址打开 cutiepi，或者在运行它的那台电脑上打开。");
+  // Nothing is recorded and the settings do not open: there is nothing to set up there.
+  expect(app.shows("id:voice-status")).toBe(false);
+  expect(app.shows("id:settings-voice")).toBe(false);
+});
+
+test("voice: the browser's microphone is blocked only where there is none and the page is not in a secure context", () => {
+  const withMic = { navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } } };
+  expect(webRecorderAvailable(withMic)).toBe(true);
+  expect(webRecorderBlocked({ ...withMic, isSecureContext: true })).toBe(false);
+  expect(webRecorderBlocked({ navigator: {}, isSecureContext: false })).toBe(true);
+  // No microphone API in a secure context, or outside a browser: not something https would change.
+  expect(webRecorderBlocked({ navigator: {}, isSecureContext: true })).toBe(false);
+  expect(webRecorderBlocked({})).toBe(false);
 });

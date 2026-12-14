@@ -12,6 +12,9 @@ export class RecorderError extends Error {
   }
 }
 
+/** Why the app has no recorder at all on this device: the page is not in a secure context (https or localhost). */
+export type RecorderMissing = "insecure";
+
 export interface Recording {
   data: Blob | Uint8Array;
   /** Its media type, sent as the request's Content-Type. */

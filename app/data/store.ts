@@ -10,7 +10,7 @@ import { type Api, ApiError } from "./api";
 import { createConnectors } from "./connectors";
 import { createDaemonSettings } from "./daemonSettings";
 import { createSkills } from "./skills";
-import type { Recorder } from "./recorder";
+import type { Recorder, RecorderMissing } from "./recorder";
 import { type TaskConversation, createTaskConversation } from "./taskConversation";
 import { createVoice } from "./voice";
 import type {
@@ -101,6 +101,8 @@ export interface StoreOptions {
   searchDebounceMs?: number;
   /** The microphone, where the platform has one the app can use (speech to text). */
   recorder?: Recorder;
+  /** Why there is no recorder, when the person can do something about it (the composer says so). */
+  recorderMissing?: RecorderMissing;
 }
 
 function byId(a: Message, b: Message) {
@@ -162,7 +164,7 @@ export function createStore(options: StoreOptions) {
   const daemonSettings = createDaemonSettings(api, (error) => fail(error));
   const skills = createSkills(api, (error) => fail(error));
   const connectors = createConnectors(api, (error) => fail(error));
-  const voice = createVoice({ api, recorder: options.recorder, settings: () => daemonSettings.view()?.voice, clock });
+  const voice = createVoice({ api, recorder: options.recorder, missing: options.recorderMissing, settings: () => daemonSettings.view()?.voice, clock });
 
   let socket: SocketHandle | null = null;
   let open = false;

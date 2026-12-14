@@ -966,6 +966,12 @@ export const s = {
   get voiceSetUp() {
     return t("app.voiceSetUp");
   },
+  get voiceNeedsSecureLabel() {
+    return t("app.voiceNeedsSecureLabel");
+  },
+  get voiceNeedsSecure() {
+    return t("app.voiceNeedsSecure");
+  },
   get voiceStop() {
     return t("app.voiceStop");
   },

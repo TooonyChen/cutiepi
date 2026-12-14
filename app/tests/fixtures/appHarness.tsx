@@ -26,6 +26,8 @@ export function mountApp(
     controls?: Record<string, (daemon: ReturnType<typeof createFakeDaemon>) => void>;
     /** Give the app the fake microphone (speech to text). */
     microphone?: boolean;
+    /** The browser keeps the microphone from the page: it is not in a secure context. */
+    insecure?: boolean;
   } = {},
 ) {
   const daemon = createFakeDaemon();
@@ -35,6 +37,7 @@ export function mountApp(
     api: createApi(connection, daemon.fetchImpl),
     openSocket: daemon.openSocket,
     ...(options.microphone ? { recorder: daemon.recorder.recorder } : {}),
+    ...(options.insecure ? { recorderMissing: "insecure" as const } : {}),
   });
   const calls = signal("");
   // What the app asked the daemon for, and what it asked of the app around it (save, forget).

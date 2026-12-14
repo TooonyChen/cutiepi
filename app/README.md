@@ -336,7 +336,10 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   (an unknown code keeps the daemon's reason). The recording is held in memory only, never stored or logged. While
   speech to text is not set up on the daemon, the button (设置语音输入) opens 设置 > 语音, so the person finds where
   to set it up; on a daemon without speech to text, or a platform where the app cannot reach a microphone (every
-  target but the web), there is no button.
+  target but the web), there is no button. A browser gives a page the microphone only in a secure context: the app
+  has to be opened over https or on localhost (`http://localhost` or `http://127.0.0.1`). Opened over plain http from
+  another machine (a LAN address), it has no microphone to use, so the button (为什么不能语音输入) stays and, pressed,
+  says in a Toast that https or localhost is needed; nothing is recorded.
 - **Header**: "cutiepi", a status (the first that applies: 已断开，正在重连 / 还没有模型 / 你在操作浏览器 / N 件事在等你 /
   N 个任务在进行 / 正在用浏览器 / 正在回复 / 空闲) and 更多 (整理上下文 after a confirmation, 设置). When the daemon refuses
   整理上下文, the app says why in its own words, by the refusal's `code`.

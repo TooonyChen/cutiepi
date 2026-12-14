@@ -48,6 +48,8 @@ interface AudioContextLike {
   close(): Promise<void>;
 }
 export interface BrowserGlobals {
+  /** False on a page loaded over plain http from anywhere but localhost: the browser then hides the microphone. */
+  isSecureContext?: boolean;
   navigator?: { mediaDevices?: { getUserMedia(constraints: { audio: boolean }): Promise<Stream> } };
   MediaRecorder?: MediaRecorderClass;
   AudioContext?: new () => AudioContextLike;
@@ -56,8 +58,17 @@ export interface BrowserGlobals {
 const browser = globalThis as unknown as BrowserGlobals;
 
 /** The browser can capture the microphone at all. */
-export function webRecorderAvailable(): boolean {
-  return typeof browser.navigator?.mediaDevices?.getUserMedia === "function";
+export function webRecorderAvailable(globals: BrowserGlobals = browser): boolean {
+  return typeof globals.navigator?.mediaDevices?.getUserMedia === "function";
+}
+
+/**
+ * The browser keeps the microphone from this page because it was not loaded over https or
+ * from localhost (no secure context): there is nothing to record with, and the person can be
+ * told why.
+ */
+export function webRecorderBlocked(globals: BrowserGlobals = browser): boolean {
+  return !webRecorderAvailable(globals) && globals.isSecureContext === false;
 }
 
 async function microphone(globals: BrowserGlobals): Promise<Stream> {
