@@ -358,6 +358,18 @@ app.lastRun:
   en: "Last: %{when}"
   zh: "上次：%{when}"
 
+app.scheduleTimezone:
+  en: "Timezone: %{zone}"
+  zh: "时区：%{zone}"
+
+app.daemonTimezone:
+  en: Daemon local time
+  zh: 服务端本地时间
+
+app.nextRun:
+  en: "Next: %{when}"
+  zh: "下次：%{when}"
+
 app.neverRun:
   en: Has not run yet
   zh: 还没运行过

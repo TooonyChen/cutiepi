@@ -745,16 +745,21 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	};
 
 	const channelToken = ensureChannelToken(paths.channelTokenFile);
-	const triggerView = (trigger: Trigger): TriggerView => ({
-		name: trigger.name,
-		...(trigger.title ? { title: trigger.title } : {}),
-		kind: trigger.kind,
-		...(trigger.schedule ? { schedule: trigger.schedule } : {}),
-		brief: trigger.brief,
-		fired: trigger.fired,
-		dropped: trigger.dropped,
-		...(trigger.lastFiredAt ? { lastFiredAt: trigger.lastFiredAt } : {}),
-	});
+	const triggerView = (trigger: Trigger): TriggerView => {
+		const nextRunAt = trigger.kind === "cron" ? triggers.nextRunAt(trigger.name) : undefined;
+		return {
+			name: trigger.name,
+			...(trigger.title ? { title: trigger.title } : {}),
+			kind: trigger.kind,
+			...(trigger.schedule ? { schedule: trigger.schedule } : {}),
+			...(trigger.timezone ? { timezone: trigger.timezone } : {}),
+			...(nextRunAt ? { nextRunAt } : {}),
+			brief: trigger.brief,
+			fired: trigger.fired,
+			dropped: trigger.dropped,
+			...(trigger.lastFiredAt ? { lastFiredAt: trigger.lastFiredAt } : {}),
+		};
+	};
 	const triggerViews = (): TriggerView[] => triggers.list().map(triggerView);
 
 	const appDir = config.appDir ? openAppDir(config.appDir) : undefined;

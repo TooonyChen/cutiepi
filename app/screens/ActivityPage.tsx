@@ -4,7 +4,7 @@
 // A section's count is Beautiful UI's ValuePill; what 立即运行 came to is a shadcn-nsh Toast;
 // deleting asks with shadcn-nsh's AlertDialog.
 
-import { Scroll, Text, View, signal } from "nsh";
+import { cleanup, Scroll, Text, View, signal } from "nsh";
 import { Button } from "../components/Button";
 import { TaskRows, type TaskRow } from "../components/TaskRows";
 import { ValuePill } from "../components/ValuePill";
@@ -17,7 +17,7 @@ import {
   AlertDialogTitle,
 } from "../components/ui/alert-dialog";
 import { toast } from "../components/ui/toast";
-import { dayLabel, duration, scheduleInWords, shortTime } from "../data/format";
+import { dayLabel, duration, nextRunTime, scheduleInWords, shortTime } from "../data/format";
 import { taskLabel, triggerLabel } from "../data/names";
 import type { Store } from "../data/store";
 import type { TaskDetail, TaskView, TriggerView } from "../data/types";
@@ -65,6 +65,8 @@ function triggerRow(trigger: TriggerView): TaskRow {
     status: "scheduled",
     detailText: trigger.brief,
     details: [
+      ...(trigger.kind === "cron" ? [{ label: s.scheduleTimezone(trigger.timezone ?? s.daemonTimezone), meta: "" }] : []),
+      ...(trigger.nextRunAt ? [{ label: s.nextRun(nextRunTime(trigger.nextRunAt, trigger.timezone)), meta: "" }] : []),
       { label: trigger.lastFiredAt ? s.lastRun(dayLabel(trigger.lastFiredAt, Date.now())) : s.neverRun, meta: s.fired(trigger.fired) },
     ],
     actions: [
@@ -90,6 +92,7 @@ function Section(props: { title: string; count: number; empty: string; children:
 
 export function ActivityPage(props: { store: Store }) {
   const store = props.store;
+  cleanup(store.watchTriggerTimes());
   const shown = signal(PAGE);
   const running = () => store.tasks().filter((t) => t.status === "running");
   const finished = () =>

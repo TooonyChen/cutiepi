@@ -145,6 +145,9 @@ export interface TriggerView {
 	title?: string;
 	kind: "cron" | "at" | "webhook";
 	schedule?: string;
+	timezone?: string;
+	/** UTC instant reported by the live recurring scheduler. */
+	nextRunAt?: string;
 	brief: string;
 	fired: number;
 	dropped: number;
@@ -246,9 +249,11 @@ export function renderServerMessage(message: ServerMessage): string | undefined 
 			return message.triggers
 				.map((trigger) => {
 					const when = trigger.kind === "webhook" ? `POST /hooks/${trigger.name}` : (trigger.schedule ?? "");
+					const zone = trigger.timezone ? ` (${trigger.timezone})` : "";
+					const next = trigger.nextRunAt ? `, next ${trigger.nextRunAt}` : "";
 					const last = trigger.lastFiredAt ? `, last ${trigger.lastFiredAt.slice(0, 16)}` : "";
 					const title = trigger.title ? ` "${trigger.title}"` : "";
-					return `${trigger.name}${title} [${trigger.kind} ${when}] started ${trigger.fired}, dropped ${trigger.dropped}${last}: ${trigger.brief.slice(0, 100).replace(/\s+/g, " ")}`;
+					return `${trigger.name}${title} [${trigger.kind} ${when}${zone}] started ${trigger.fired}, dropped ${trigger.dropped}${last}${next}: ${trigger.brief.slice(0, 100).replace(/\s+/g, " ")}`;
 				})
 				.join("\n");
 		default:

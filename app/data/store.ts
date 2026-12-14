@@ -44,6 +44,10 @@ export interface Scheduler {
   now(): number;
 }
 
+// Cap long timeouts to the signed 32-bit limit used by browser timers.
+const MAX_TIMER_MS = 2_147_483_647;
+const TRIGGER_RETRY_MS = 30_000;
+
 export const realScheduler: Scheduler = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -111,6 +115,9 @@ export function createStore(options: StoreOptions) {
   let pendingSeq = 0;
   let searchTimer: unknown = undefined;
   let searchSeq = 0;
+  let triggerRequest = 0;
+  let triggerTimer: unknown = undefined;
+  let scheduleViewers = 0;
 
   const maxId = () => {
     const list = messages();
@@ -175,11 +182,42 @@ export function createStore(options: StoreOptions) {
     }
   }
 
-  async function refreshTriggers() {
+  function clearTriggerTimer() {
+    if (triggerTimer !== undefined) clock.clearTimeout(triggerTimer);
+    triggerTimer = undefined;
+  }
+
+  function armTriggerTimer() {
+    clearTriggerTimer();
+    if (stopped || !open || !scheduleViewers) return;
+    const now = clock.now();
+    let delay = Infinity;
+    for (const trigger of triggers()) {
+      if (trigger.kind !== "cron" || !trigger.nextRunAt) continue;
+      const wait = Date.parse(trigger.nextRunAt) - now;
+      if (!Number.isFinite(wait)) continue;
+      // An older response (or a fast client clock) can still show the same instant.
+      // Retry at a bounded rate instead of immediately fetching again in a loop.
+      delay = Math.min(delay, wait > 0 ? wait + 1 : TRIGGER_RETRY_MS);
+    }
+    if (!Number.isFinite(delay)) return; // Older daemons omit the timestamp.
+    triggerTimer = clock.setTimeout(() => {
+      triggerTimer = undefined;
+      void refreshTriggers(true);
+    }, Math.min(delay, MAX_TIMER_MS));
+  }
+
+  async function refreshTriggers(quiet = false) {
+    const request = ++triggerRequest;
     try {
-      triggers.set((await api.triggers()).triggers);
+      const answer = await api.triggers();
+      if (request === triggerRequest && !stopped) triggers.set(answer.triggers);
     } catch (error) {
-      fail(error);
+      // Keep timer retries quiet, except a refusal which still ends the connection.
+      if (request === triggerRequest && !stopped && (!quiet || error instanceof ApiError && error.status === 401))
+        fail(error);
+    } finally {
+      if (request === triggerRequest) armTriggerTimer();
     }
   }
 
@@ -285,6 +323,7 @@ export function createStore(options: StoreOptions) {
       onClose() {
         socket = null;
         open = false;
+        clearTriggerTimer();
         if (stopped) return;
         streaming.set(null);
         connection.set("reconnecting");
@@ -390,6 +429,8 @@ export function createStore(options: StoreOptions) {
     },
     stop() {
       stopped = true;
+      triggerRequest++;
+      clearTriggerTimer();
       if (retry !== undefined) clock.clearTimeout(retry);
       if (searchTimer !== undefined) clock.clearTimeout(searchTimer);
       socket?.close();
@@ -400,6 +441,18 @@ export function createStore(options: StoreOptions) {
     loadTask,
     refreshTasks,
     refreshTriggers,
+    /** While Activity is mounted, ask the daemon for a new instant after the current one. */
+    watchTriggerTimes() {
+      scheduleViewers++;
+      armTriggerTimer();
+      let watching = true;
+      return () => {
+        if (!watching) return;
+        watching = false;
+        scheduleViewers--;
+        if (!scheduleViewers) clearTriggerTimer();
+      };
+    },
     refreshBrowser,
     async cancelTask(id: string) {
       try {
@@ -422,7 +475,9 @@ export function createStore(options: StoreOptions) {
     async deleteTrigger(name: string) {
       try {
         await api.deleteTrigger(name);
+        triggerRequest++; // Ignore an in-flight list from before the deletion.
         triggers.set(triggers().filter((t) => t.name !== name));
+        armTriggerTimer();
       } catch (error) {
         fail(error);
       }
