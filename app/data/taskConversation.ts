@@ -64,6 +64,7 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
   let closed = false;
   let loading: Promise<void> | null = null;
   let catching = false;
+  let reconnectPending = false;
   let seq = 0;
 
   const maxN = () => {
@@ -79,7 +80,11 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
       let waiting = pending();
       for (const entry of incoming) {
         if (typeof entry?.n !== "number") continue;
-        const fresh = !known.has(entry.n);
+        const previous = known.get(entry.n);
+        // A page requested before a live completion may arrive after it.
+        if (previous?.kind === "step" && previous.status !== "running" &&
+            entry.kind === "step" && entry.status === "running") continue;
+        const fresh = previous === undefined;
         known.set(entry.n, entry);
         const text = fresh ? personText(entry) : undefined;
         if (text !== undefined) {
@@ -141,30 +146,45 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
     return loading;
   }
 
-  /** Fetches what came after the newest entry shown, page by page (after a reconnect, or a gap). */
-  async function catchUp() {
+  /** Fetch missed entries, revisiting any still-running steps when reconnecting. */
+  async function catchUp(reconnect = false) {
     if (state() !== "ready") {
       await load();
       return;
     }
-    if (catching) return;
+    if (catching) {
+      if (reconnect) reconnectPending = true;
+      return;
+    }
     catching = true;
     try {
+      let after = maxN();
+      if (reconnect) {
+        const running = entries().find((entry) => entry.kind === "step" && entry.status === "running");
+        if (running) after = running.n - 1;
+      }
       let guard = 0;
       for (;;) {
-        const page = await deps.api.taskMessages(id, { after: maxN(), limit: 200 });
+        const page = await deps.api.taskMessages(id, { after, limit: 200 });
         if (closed) return;
         batch(() => {
           task.set(page.task);
           live.set(page.live);
           merge(page.entries);
         });
-        if (!page.hasMore || page.entries.length === 0 || ++guard >= 50) break;
+        const last = page.entries.at(-1);
+        if (!page.hasMore || !last || last.n <= after || ++guard >= 50) break;
+        // A live event can move maxN() while the missed pages are loading.
+        after = last.n;
       }
     } catch (err) {
       await failedLater(err);
     } finally {
       catching = false;
+      if (reconnectPending && !closed) {
+        reconnectPending = false;
+        void catchUp(true);
+      }
     }
   }
 
@@ -253,7 +273,7 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
     onReconnect() {
       streaming.set(null);
       deps.send({ type: "follow_task", taskId: id });
-      void catchUp();
+      void catchUp(true);
     },
     onDisconnect() {
       streaming.set(null);
