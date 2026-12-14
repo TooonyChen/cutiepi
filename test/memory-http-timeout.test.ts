@@ -69,7 +69,8 @@ test("only a valid authenticated memory search survives the normal HTTP idle tim
 		if ("error" in resolved) throw resolved.error;
 		expect(resolved.response.status).toBe(200);
 		expect(await resolved.response.json()).toEqual({ results });
-		expect(timeouts).toEqual([HISTORY_SEARCH_IDLE_SECONDS]);
+		expect(HISTORY_SEARCH_IDLE_SECONDS).toBe(255);
+		expect(timeouts).toEqual([255]);
 	} finally {
 		release.resolve();
 		await channel.stop();

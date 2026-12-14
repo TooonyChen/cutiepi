@@ -67,8 +67,12 @@ const VIEW_CHARS_PER_MESSAGE = 4000;
 /** The first index run downloads the embedding model, which can take a while. */
 const INDEX_TIMEOUT_MS = 300_000;
 const QUERY_TIMEOUT_MS = 30_000;
-/** A cold explicit search can run one index and one query. Allow a small margin for I/O. */
-export const HISTORY_SEARCH_IDLE_SECONDS = Math.ceil((INDEX_TIMEOUT_MS + QUERY_TIMEOUT_MS) / 1000) + 15;
+/**
+ * Allow a cold search more time on the HTTP server without changing other routes.
+ * Bun caps per-request idle timeouts at 255 s. A slow index (up to 300 s by
+ * itself), a native client or a reverse proxy can still outlast/end the request.
+ */
+export const HISTORY_SEARCH_IDLE_SECONDS = Math.min(255, Math.ceil((INDEX_TIMEOUT_MS + QUERY_TIMEOUT_MS) / 1000) + 15);
 
 const DEFAULT_BIN = join(import.meta.dir, "..", "node_modules", ".bin", process.platform === "win32" ? "zg.exe" : "zg");
 
