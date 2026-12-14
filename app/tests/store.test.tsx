@@ -308,6 +308,67 @@ test("task events update the list, and a waiting task loads its question", async
   expect(store.waitingTasks()).toEqual([]);
 });
 
+test("task lists keep same-timestamp live updates, but later clean lists replace them", async () => {
+  const daemon = fakeDaemon();
+  const sockets = fakeSockets();
+  const clock = fakeClock();
+  const asked: TaskView = {
+    id: "t1", status: "running", brief: "Review", tokens: 0, createdAt: at(3), updatedAt: at(5), waiting: true, pendingQuestionId: "q1",
+  };
+  // A timeout removes the live question but doesn't write the task ledger.
+  const timedOut: TaskView = { ...asked, waiting: false, pendingQuestionId: null };
+  const liveOnly: TaskView = { ...timedOut, id: "t2" };
+  const stillListed: TaskView = { ...timedOut, id: "t3" };
+  const lists: Array<(tasks: TaskView[]) => void> = [];
+  const response = (body: unknown) => ({ status: 200, text: async () => JSON.stringify(body) });
+  const fetch: HttpFetch = (url, request) => {
+    const path = new URL(url).pathname;
+    if (request.method === "GET" && path === "/api/v1/tasks")
+      return new Promise((resolve) => lists.push((tasks) => resolve(response({ tasks }))));
+    if (request.method === "GET" && path.endsWith("/t1/messages"))
+      return Promise.resolve(response({ task: asked, live: true, entries: [], hasMore: false }));
+    return daemon.fetchImpl(url, request);
+  };
+  const store = createStore({
+    api: createApi({ address: "127.0.0.1:4717", token: "secret" }, fetch),
+    openSocket: sockets.open,
+    scheduler: clock.scheduler,
+    backoffMs: { first: 500, max: 4000 },
+  });
+  const ready = () => sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  const reconnect = () => {
+    sockets.last().handlers.onClose();
+    clock.advance(500);
+    ready();
+  };
+
+  store.start();
+  ready();
+  expect(lists).toHaveLength(1);
+  sockets.emit({ type: "task", task: asked });
+  const conversation = store.openTask("t1");
+  await flush();
+  expect(conversation.task()?.pendingQuestionId).toBe("q1");
+  sockets.emit({ type: "task", task: timedOut });
+  sockets.emit({ type: "task", task: liveOnly });
+  lists[0]!([asked, stillListed]);
+  await flush();
+  expect(store.tasks().map((task) => [task.id, task.pendingQuestionId])).toEqual([["t1", null], ["t3", null], ["t2", null]]);
+  expect(conversation.task()?.pendingQuestionId).toBe(null);
+  expect(store.waitingTasks()).toEqual([]);
+
+  reconnect();
+  reconnect();
+  expect(lists).toHaveLength(3);
+  lists[2]!([stillListed]); // No live events overlap this list; it may omit old rows.
+  await flush();
+  lists[1]!([asked, liveOnly]); // A superseded in-flight list arrives even later.
+  await flush();
+  expect(store.tasks()).toEqual([stillListed]);
+  conversation.close();
+  store.stop();
+});
+
 test("a rejected token stops reconnecting", async () => {
   const { clock, sockets, store } = setup("wrong");
   store.start();

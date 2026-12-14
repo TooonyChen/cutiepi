@@ -19,6 +19,13 @@ mountApp({
       task.pendingQuestionId = "q2";
       daemon.touchTask("t2");
     },
+    "missed-timeout": (daemon) => {
+      const task = daemon.tasks.find((item) => item.id === "t2");
+      if (!task) return;
+      // No task event arrived at this device. HTTP sees the timeout with the same ledger time.
+      task.waiting = false;
+      task.pendingQuestionId = null;
+    },
     "deliver-question": (daemon) => {
       const task = daemon.tasks.find((item) => item.id === "t2");
       if (!task) return;

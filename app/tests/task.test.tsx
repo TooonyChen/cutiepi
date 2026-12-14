@@ -112,6 +112,22 @@ test("live: only the authoritative current question gets an answer card, even wh
   expect(calls(app)).not.toContain("/questions/q1/answer");
 });
 
+test("live: opening a task after a missed timeout trusts its thread over equal-timestamp list history", async () => {
+  const app = await open("./fixtures/AppTaskPendingQuestion.fixture.tsx", wide);
+  await app.waitFor("id:task-page");
+  await app.press("id:task-back");
+  await app.press("id:ctl-original-question-id");
+  await app.waitFor("text:要订带早餐的房间吗？");
+  await app.press("id:ctl-missed-timeout");
+  await app.press("id:question-chip-t2");
+  await app.waitFor("text:它问：要订带早餐的房间吗？");
+  expect(app.shows("id:task-question")).toBe(false);
+  await app.type("label:Prompt", "先看看已经完成的步骤");
+  await app.submit("label:Prompt");
+  await app.waitUntil(() => calls(app).includes('POST /tasks/t2/continue {"text":"先看看已经完成的步骤"}'));
+  expect(calls(app)).not.toContain("/questions/q1/answer");
+});
+
 test("ways in: the main conversation's 回复 still answers through the assistant", async () => {
   const app = await open("./fixtures/AppTasks.fixture.tsx", wide);
   await app.waitFor("id:question-chip-t2");
