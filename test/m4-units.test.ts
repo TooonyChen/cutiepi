@@ -127,7 +127,7 @@ test("a firing starts work only when the last one is finished and far enough bac
 	expect(firingDecision({ minIntervalS: 0, lastFiredAt: "2026-03-10T10:00:00Z" }, now, false)).toBe("fire");
 });
 
-function runnerWith(options: { running?: () => boolean; fail?: boolean; now?: () => Date } = {}) {
+function runnerWith(options: { running?: () => boolean; fail?: boolean; now?: () => Date; start?: (trigger: Trigger) => Promise<void> } = {}) {
 	const started: { name: string; payload: string | undefined }[] = [];
 	const file = join(dir, "triggers.json");
 	const make = () =>
@@ -138,6 +138,7 @@ function runnerWith(options: { running?: () => boolean; fail?: boolean; now?: ()
 			async start(trigger: Trigger, payload) {
 				if (options.fail) throw new Error("no free session");
 				started.push({ name: trigger.name, payload });
+				if (options.start) await options.start(trigger);
 			},
 		});
 	return { started, file, make, runner: make() };
@@ -301,6 +302,50 @@ test("a one-off trigger fires at its time and is gone afterwards, also when the 
 	expect(started[1]?.name).toBe("missed");
 	expect(afterRestart.list()).toEqual([]);
 	afterRestart.stop();
+});
+
+test("an awaiting one-off cannot delete the reminder that replaced it, including after restart", async () => {
+	const release = Promise.withResolvers<void>();
+	const { runner, started, make } = runnerWith({ start: async (trigger) => {
+		if (trigger.brief === "Original reminder.") await release.promise;
+	} });
+	const name = "reminder";
+	const future = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+	runner.set({ name, kind: "at", schedule: future(1), brief: "Original reminder." });
+	const old = runner.fire(name);
+	expect(started).toHaveLength(1);
+	const replacement = runner.set({ name, kind: "at", schedule: future(2), brief: "Replacement reminder." });
+	release.resolve();
+	expect(await old).toBe("started");
+	runner.stop();
+
+	const restarted = make();
+	try {
+		expect(restarted.list()).toEqual([replacement]);
+		expect(await restarted.fire(name)).toBe("started");
+		expect(started).toHaveLength(2);
+		expect(restarted.list()).toEqual([]);
+	} finally {
+		restarted.stop();
+	}
+});
+
+test("editing an overdue one-off at startup does not fire its new schedule early", async () => {
+	const { runner, file, make, started } = runnerWith();
+	runner.stop();
+	const name = "missed";
+	writeFileSync(file, JSON.stringify({ triggers: [{ name, kind: "at", schedule: "2020-01-01T09:00", brief: "Old reminder." }] }));
+	const restarted = make(); // The overdue callback is queued, not running yet.
+	try {
+		const schedule = new Date(Date.now() + 86_400_000).toISOString();
+		const replacement = restarted.set({ name, kind: "at", schedule, brief: "Tomorrow instead." });
+		await Bun.sleep(20); // The old zero-delay startup callback has had a chance to run.
+		expect(started).toEqual([]);
+		expect(restarted.list()).toEqual([replacement]);
+		expect(new TriggerStore(file).list()).toEqual([replacement]);
+	} finally {
+		restarted.stop();
+	}
 });
 
 test("the brief of a triggered task carries the payload as data, and leaves the notes to the task prompt", () => {

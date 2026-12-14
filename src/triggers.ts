@@ -166,6 +166,8 @@ export interface TriggerRunnerDeps {
 
 export class TriggerRunner {
 	private readonly jobs = new Map<string, Cron>();
+	/** One identity per configuration, independent of updates to the counters on disk. */
+	private readonly versions = new Map<string, symbol>();
 	private readonly now: () => Date;
 	private stopped = false;
 
@@ -242,6 +244,7 @@ export class TriggerRunner {
 	remove(name: string): boolean {
 		this.jobs.get(name)?.stop();
 		this.jobs.delete(name);
+		this.versions.delete(name);
 		return this.deps.store.remove(name);
 	}
 
@@ -249,6 +252,7 @@ export class TriggerRunner {
 	async fire(name: string, payload?: string): Promise<FireOutcome> {
 		const trigger = this.deps.store.get(name);
 		if (!trigger || this.stopped) return "unknown trigger";
+		const version = this.versions.get(name);
 		const decision = firingDecision(trigger, this.now(), this.deps.isRunning(name));
 		if (decision !== "fire") {
 			this.deps.store.put({ ...trigger, dropped: trigger.dropped + 1 });
@@ -264,7 +268,8 @@ export class TriggerRunner {
 			return `dropped: ${reason}`;
 		} finally {
 			// A one-off has done its job, whether or not the work could be started.
-			if (trigger.kind === "at") this.remove(name);
+			// An edit accepted while it was starting still owns its own scheduled run.
+			if (trigger.kind === "at" && this.versions.get(name) === version) this.remove(name);
 		}
 		return "started";
 	}
@@ -285,8 +290,12 @@ export class TriggerRunner {
 	private schedule(trigger: Trigger, atStartup: boolean): void {
 		this.jobs.get(trigger.name)?.stop();
 		this.jobs.delete(trigger.name);
+		const version = Symbol();
+		this.versions.set(trigger.name, version);
 		if (trigger.kind === "webhook" || !trigger.schedule) return;
 		const run = () => {
+			// A due callback already queued before an edit must not fire the new configuration.
+			if (this.versions.get(trigger.name) !== version) return;
 			this.fire(trigger.name).catch((error: unknown) => this.deps.log?.(`trigger ${trigger.name} failed: ${String(error)}`));
 		};
 		if (trigger.kind === "at") {
