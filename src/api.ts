@@ -252,10 +252,11 @@ export function createApi(deps: ApiDeps): Hono {
 	api.put("/triggers/:name", async (c) => {
 		const body = (await c.req.json().catch(() => undefined)) as Record<string, unknown> | undefined;
 		if (!body || typeof body !== "object") return c.json(fail("send a JSON object"), 400);
-		const { kind, schedule, brief, title, minIntervalMinutes } = body;
+		const { kind, schedule, timezone, brief, title, minIntervalMinutes } = body;
 		if (kind !== "cron" && kind !== "at" && kind !== "webhook") return c.json(fail('kind must be "cron", "at" or "webhook"'), 400);
 		if (typeof brief !== "string" || brief.trim() === "") return c.json(fail("brief must say what the background session should do"), 400);
 		if (schedule !== undefined && typeof schedule !== "string") return c.json(fail("schedule must be text"), 400);
+		if (timezone !== undefined && typeof timezone !== "string") return c.json(fail("timezone must be an IANA timezone name"), 400);
 		if (title !== undefined && title !== null && typeof title !== "string") return c.json(fail("title must be text"), 400);
 		if (minIntervalMinutes !== undefined && (typeof minIntervalMinutes !== "number" || !(minIntervalMinutes >= 0))) {
 			return c.json(fail("minIntervalMinutes must be a number of at least 0"), 400);
@@ -266,6 +267,7 @@ export function createApi(deps: ApiDeps): Hono {
 				kind,
 				brief,
 				...(schedule !== undefined ? { schedule } : {}),
+				...(typeof timezone === "string" ? { timezone } : {}),
 				...(typeof title === "string" ? { title } : {}),
 				...(minIntervalMinutes !== undefined ? { minIntervalS: Math.round(minIntervalMinutes * 60) } : {}),
 			});

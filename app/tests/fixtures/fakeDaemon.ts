@@ -404,6 +404,8 @@ export function createFakeDaemon() {
       title: "大阪机票降价",
       kind: "cron",
       schedule: "0 8 * * *",
+      timezone: "Asia/Shanghai",
+      nextRunAt: "2026-12-15T00:00:00.000Z",
       brief: "每天早上查一次上海到大阪 12 月 20 日的机票价格，比现在低才告诉用户。",
       fired: 2,
       dropped: 0,

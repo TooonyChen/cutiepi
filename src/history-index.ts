@@ -5,7 +5,7 @@
 // message), runs zg over it and maps every hit back to a claim or a message.
 // No Pi imports here.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { Claim, HandoffStore } from "./handoff.ts";
 import { loadTranscript, sessionIdOfFile, type Transcript, type TranscriptMessage } from "./transcript.ts";
@@ -48,8 +48,8 @@ export interface ZgIndexOptions {
 	dir: string;
 	sessionsDir: string;
 	handoffs: HandoffStore;
-	/** Path of the zg executable. Defaults to the one installed with this project. */
-	bin?: string;
+	/** zg executable, optionally with leading arguments. Defaults to the one installed with this project. */
+	bin?: string | readonly [string, ...string[]];
 	/**
 	 * One of zg's local embedding models, or a function that says which one, read on every
 	 * update. When it differs from the model the index was built with, the index is rebuilt.
@@ -147,14 +147,17 @@ export function parseZgOutput(output: string, mode: HistorySearchOptions["mode"]
 
 export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 	const bin = options.bin ?? DEFAULT_BIN;
+	const command = typeof bin === "string" ? [bin] : bin;
 	const claimsDir = join(options.dir, "claims");
 	const messagesDir = join(options.dir, "messages");
+	/** A view newer than the index remains pending until zg has indexed it. */
+	const pendingFile = join(options.dir, ".index-pending");
 	/** One zg run at a time: an index update and a query must not overlap. */
 	let queue: Promise<unknown> = Promise.resolve();
 	let updating = 0;
 
 	async function zg(args: string[], timeout: number): Promise<string> {
-		const child = Bun.spawn([bin, ...args], {
+		const child = Bun.spawn([...command, ...args], {
 			cwd: options.dir,
 			env: { ...process.env, ZVEC_GREP_MODE: "direct", NO_COLOR: "1" },
 			stdin: "ignore",
@@ -187,17 +190,27 @@ export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 		return files;
 	}
 
-	/** Brings the views up to date. Returns whether anything was written. */
+	/** Brings the views up to date. Returns whether they still need to be indexed. */
 	function syncViews(skipSessions: ReadonlySet<string>): boolean {
 		mkdirSync(claimsDir, { recursive: true });
 		mkdirSync(messagesDir, { recursive: true });
-		let changed = false;
+		let pending = existsSync(pendingFile);
+		const publishView = (view: string, text: string) => {
+			// Record pending work before publishing the first changed view, even if the
+			// daemon stops before zg runs. Do not leave a partial view looking current.
+			if (!pending) {
+				writeFileSync(pendingFile, "");
+				pending = true;
+			}
+			const temp = join(dirname(view), "." + basename(view) + ".tmp");
+			writeFileSync(temp, text);
+			renameSync(temp, view);
+		};
 		// A handoff never changes once written, so its view is written once.
 		for (const [session, { title, claims }] of claimsBySession()) {
 			const view = join(claimsDir, `${session}.md`);
 			if (existsSync(view)) continue;
-			writeFileSync(view, renderClaimsView(title, claims));
-			changed = true;
+			publishView(view, renderClaimsView(title, claims));
 		}
 		// A transcript grows, so its view is rewritten when the file is newer. The asking
 		// session is skipped: it changes on every turn and is left out of the search anyway.
@@ -205,10 +218,9 @@ export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 			if (skipSessions.has(session)) continue;
 			const view = join(messagesDir, `${session}.md`);
 			if (existsSync(view) && statSync(view).mtimeMs >= statSync(file).mtimeMs) continue;
-			writeFileSync(view, renderMessagesView(loadTranscript(file)));
-			changed = true;
+			publishView(view, renderMessagesView(loadTranscript(file)));
 		}
-		return changed;
+		return pending;
 	}
 
 	const hasViews = () => [claimsDir, messagesDir].some((dir) => readdirSync(dir).some((name) => name.endsWith(".md")));
@@ -222,7 +234,7 @@ export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 	async function update(skipSessions: ReadonlySet<string>): Promise<void> {
 		const hadIndex = indexExists();
 		const embedding = typeof embeddingOption === "function" ? embeddingOption() : embeddingOption;
-		const changed = syncViews(skipSessions);
+		const pending = syncViews(skipSessions);
 		if (!hasViews()) return;
 		updating++;
 		try {
@@ -230,9 +242,12 @@ export function createZgIndex(options: ZgIndexOptions): HistoryIndex {
 				// Vectors of two models cannot be compared, so a change of model embeds everything again.
 				await zg(["--index", ...(hadIndex ? ["--rebuild"] : []), "--embedding", embedding], INDEX_TIMEOUT_MS);
 				writeFileSync(modelFile, `${embedding}\n`);
-			} else if (changed) {
+			} else if (pending) {
 				await zg(["--index"], INDEX_TIMEOUT_MS);
+			} else {
+				return;
 			}
+			rmSync(pendingFile, { force: true });
 		} finally {
 			updating--;
 		}

@@ -1,5 +1,6 @@
 // Turning the daemon's data into the words the screens show. Pure functions.
 
+import { locale } from "nsh";
 import { s } from "../strings";
 
 function startOfDay(t: number): number {
@@ -47,6 +48,22 @@ export function duration(fromIso: string, toIso: string): string {
   return s.hours(Math.round(minutes / 6) / 10);
 }
 
+
+/** Format an instant supplied by the daemon, not a prediction from the cron pattern. */
+export function nextRunTime(at: string, timezone: string | undefined): string {
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) return at;
+  if (timezone) {
+    try {
+      return new Intl.DateTimeFormat(locale(), {
+        dateStyle: "medium", timeStyle: "long", timeZone: timezone,
+      }).format(date);
+    } catch {
+      // Older runtimes may not include a named zone the daemon knows.
+    }
+  }
+  return date.toISOString().slice(0, 16).replace("T", " ") + " UTC";
+}
 
 /** A cron schedule (five fields, local time) in words, for the common shapes; else as written. */
 export function scheduleInWords(kind: string, schedule: string | undefined): string {

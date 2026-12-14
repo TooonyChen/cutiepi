@@ -3,7 +3,7 @@
 import { expect, test } from "nsh/test";
 import { type HttpFetch, createApi } from "../data/api";
 import { type Scheduler, type SocketHandlers, createStore } from "../data/store";
-import type { Message, ServerEvent, TaskView } from "../data/types";
+import type { Message, ServerEvent, TaskView, TriggerView } from "../data/types";
 
 const at = (n: number) => `2026-12-12T09:00:${String(n).padStart(2, "0")}.000Z`;
 const msg = (id: number, role: Message["role"], text: string): Message => ({ id, at: at(id % 60), role, text });
@@ -13,6 +13,7 @@ function fakeDaemon() {
   const requests: string[] = [];
   const tasks: TaskView[] = [];
   const posted: string[] = [];
+  const triggers: TriggerView[] = [];
   const fetchImpl: HttpFetch = async (url, request) => {
     const u = new URL(url);
     requests.push(`${request.method} ${u.pathname}${u.search}`);
@@ -43,7 +44,7 @@ function fakeDaemon() {
       const task = tasks.find((t) => t.id === path.split("/")[2]);
       return json(200, { task: { ...task, questions: [{ id: "q1", text: "要订带早餐的房间吗？", askedAt: at(5) }] } });
     }
-    if (path === "/triggers") return json(200, { triggers: [] });
+    if (path === "/triggers") return json(200, { triggers });
     if (path === "/browser") return json(200, { enabled: true, control: "nobody" });
     if (path === "/memory/search") {
       return json(200, {
@@ -58,7 +59,7 @@ function fakeDaemon() {
     if (path === "/session/new") return json(409, { started: false, code: "turn_in_progress", reason: "The assistant is in the middle of a reply." });
     return json(404, { error: "no route" });
   };
-  return { history, requests, tasks, posted, fetchImpl };
+  return { history, requests, tasks, posted, triggers, fetchImpl };
 }
 
 function fakeClock() {
@@ -299,4 +300,71 @@ test("a refused new conversation gives the daemon's code to the screen", async (
   sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
   await flush();
   expect(await store.newSession()).toEqual({ ok: false, code: "turn_in_progress", message: "The assistant is in the middle of a reply." });
+});
+
+test("Activity refetches the daemon's next trigger times after the earliest expiry, only while visible and connected", async () => {
+  const { daemon, clock, sockets, store } = setup();
+  const first = "2026-12-12T10:01:00.000Z";
+  const second = "2026-12-12T10:02:00.000Z";
+  const following = "2026-12-12T11:00:00.000Z";
+  const trigger = (name: string, nextRunAt: string): TriggerView => ({
+    name, kind: "cron", schedule: "0 9 * * *", brief: "Check.", nextRunAt, fired: 0, dropped: 0,
+  });
+  daemon.triggers.push(trigger("later", second), trigger("earlier", first));
+  const gets = () => daemon.requests.filter((request) => request === "GET /api/v1/triggers").length;
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  const unwatch = store.watchTriggerTimes();
+
+  // The daemon chooses the later instant. A client-side cron would disagree.
+  daemon.triggers[1] = trigger("earlier", following);
+  clock.advance(60_000);
+  expect(gets()).toBe(1);
+  clock.advance(1);
+  await flush();
+  expect(gets()).toBe(2);
+  expect(store.triggers().map((t) => t.nextRunAt)).toEqual([second, following]);
+
+  sockets.last().handlers.onClose();
+  clock.advance(60_000);
+  await flush();
+  expect(gets()).toBe(2);
+  daemon.triggers[0] = trigger("later", "2026-12-12T10:03:00.000Z");
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  expect(gets()).toBe(3);
+  unwatch();
+  clock.advance(60_000);
+  await flush();
+  expect(gets()).toBe(3);
+  store.stop();
+});
+
+test("elapsed trigger times backed by a slow daemon are retried without a busy loop", async () => {
+  const { daemon, clock, sockets, store } = setup();
+  daemon.triggers.push({
+    name: "stale", kind: "cron", schedule: "0 9 * * *", brief: "Check.",
+    nextRunAt: "2026-12-12T09:59:59Z", fired: 0, dropped: 0,
+  });
+  const gets = () => daemon.requests.filter((request) => request === "GET /api/v1/triggers").length;
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  const unwatch = store.watchTriggerTimes();
+  clock.advance(29_999);
+  expect(gets()).toBe(1);
+  clock.advance(1);
+  await flush();
+  expect(gets()).toBe(2);
+  expect(clock.timers).toHaveLength(1);
+
+  // A daemon without nextRunAt needs no polling.
+  daemon.triggers[0] = { name: "legacy", kind: "cron", schedule: "0 9 * * *", brief: "Check.", fired: 0, dropped: 0 };
+  clock.advance(30_000);
+  await flush();
+  expect(gets()).toBe(3);
+  expect(clock.timers).toHaveLength(0);
+  unwatch();
+  store.stop();
 });

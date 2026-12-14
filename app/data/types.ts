@@ -133,6 +133,9 @@ export interface TriggerView {
   title?: string;
   kind: "cron" | "at" | "webhook";
   schedule?: string;
+  timezone?: string;
+  /** UTC instant reported by the live recurring scheduler. */
+  nextRunAt?: string;
   brief: string;
   fired: number;
   dropped: number;
