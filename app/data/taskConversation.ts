@@ -64,13 +64,16 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
   let closed = false;
   let loading: Promise<void> | null = null;
   let catching = false;
-  let reconnectPending = false;
+  let revisitSteps = false;
+  let reconnectOnNextAck = false;
+  let refreshAfterAck = false;
+  let taskVersion = 0;
+  // The follow ack is the server's HTTP / websocket boundary. Live entries
+  // can get ahead of a pending HTTP page; don't use their n to skip that page.
+  let followThrough = 0;
+  let httpThrough = 0;
+  let ackVersion = 0;
   let seq = 0;
-
-  const maxN = () => {
-    const list = entries();
-    return list.length ? (list[list.length - 1] as TaskEntry).n : 0;
-  };
 
   /** Keeps the newest of each entry by `n`, and settles the person's messages an entry now shows. */
   function merge(incoming: readonly TaskEntry[]) {
@@ -125,13 +128,15 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
   }
 
   async function loadFirst() {
+    const version = taskVersion;
     try {
       const page = await deps.api.taskMessages(id, { limit: pageSize });
       if (closed) return;
       batch(() => {
-        task.set(page.task);
+        if (taskVersion === version) task.set(page.task);
         live.set(page.live);
         merge(page.entries);
+        httpThrough = page.entries.at(-1)?.n ?? 0;
         hasOlder.set(page.hasMore);
         error.set(null);
         state.set("ready");
@@ -142,49 +147,47 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
   }
 
   function load(): Promise<void> {
-    if (!loading) loading = loadFirst().finally(() => (loading = null));
+    if (!loading) loading = loadFirst().finally(() => {
+      loading = null;
+      void catchUp();
+    });
     return loading;
   }
 
-  /** Fetch missed entries, revisiting any still-running steps when reconnecting. */
-  async function catchUp(reconnect = false) {
-    if (state() !== "ready") {
-      await load();
-      return;
-    }
-    if (catching) {
-      if (reconnect) reconnectPending = true;
-      return;
-    }
+  /** Fetch through the follow acknowledgement, and revisit steps that were running offline. */
+  async function catchUp() {
+    if (closed || catching || state() !== "ready") return;
+    const running = revisitSteps && entries().find((entry) => entry.kind === "step" && entry.status === "running");
+    revisitSteps = false;
+    const refresh = refreshAfterAck;
+    refreshAfterAck = false;
+    if (!refresh && !running && httpThrough >= followThrough) return;
     catching = true;
+    const version = ackVersion;
     try {
-      let after = maxN();
-      if (reconnect) {
-        const running = entries().find((entry) => entry.kind === "step" && entry.status === "running");
-        if (running) after = running.n - 1;
-      }
+      let after = running ? Math.min(httpThrough, running.n - 1) : httpThrough;
       let guard = 0;
       for (;;) {
+        const viewVersion = taskVersion;
         const page = await deps.api.taskMessages(id, { after, limit: 200 });
         if (closed) return;
+        const last = page.entries.at(-1);
         batch(() => {
-          task.set(page.task);
+          if (taskVersion === viewVersion) task.set(page.task);
           live.set(page.live);
           merge(page.entries);
         });
-        const last = page.entries.at(-1);
+        if (last) httpThrough = Math.max(httpThrough, last.n);
         if (!page.hasMore || !last || last.n <= after || ++guard >= 50) break;
-        // A live event can move maxN() while the missed pages are loading.
         after = last.n;
       }
     } catch (err) {
       await failedLater(err);
     } finally {
       catching = false;
-      if (reconnectPending && !closed) {
-        reconnectPending = false;
-        void catchUp(true);
-      }
+      // A new follow can be acknowledged while an older HTTP request is pending.
+      // Retry only for a new ack, not indefinitely on a stale or failed response.
+      if (ackVersion !== version) void catchUp();
     }
   }
 
@@ -255,7 +258,12 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
 
     // The store's socket events for this task.
     onFollowing(lastEntry: number) {
-      if (state() === "ready" && lastEntry > maxN()) void catchUp();
+      followThrough = lastEntry;
+      ackVersion++;
+      revisitSteps = true;
+      refreshAfterAck ||= reconnectOnNextAck;
+      reconnectOnNextAck = false;
+      void catchUp();
     },
     onEntry(entry: TaskEntry) {
       batch(() => {
@@ -267,13 +275,14 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
       streaming.set((streaming() ?? "") + text);
     },
     onTask(view: TaskView) {
+      taskVersion++;
       task.set(view);
     },
     /** The socket is open again: follow again and fetch what was missed. */
     onReconnect() {
       streaming.set(null);
+      reconnectOnNextAck = true;
       deps.send({ type: "follow_task", taskId: id });
-      void catchUp(true);
     },
     onDisconnect() {
       streaming.set(null);

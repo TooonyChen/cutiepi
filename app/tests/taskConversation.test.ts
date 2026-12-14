@@ -1,0 +1,142 @@
+import { expect, test } from "nsh/test";
+import type { Api } from "../data/api";
+import { createTaskConversation } from "../data/taskConversation";
+import type { StepEntry, TaskConversationPage, TaskEntry, TaskView } from "../data/types";
+
+const at = "2026-12-14T15:00:00.000Z";
+const task: TaskView = { id:"t4",status:"running",brief:"Review",tokens:25,createdAt:at,updatedAt:at,waiting:false };
+const step = (n:number,status:StepEntry["status"]):StepEntry =>
+  ({ n, at, kind:"step", id:"call-"+n, tool:"read", summary:"Read file", status });
+const said = (n:number):TaskEntry => ({ n, at, kind:"assistant", text:"Chunk "+n });
+const page = (entries:TaskEntry[],hasMore=false):TaskConversationPage => ({task,live:true,entries,hasMore});
+const turn = async()=>{for(let i=0;i<16;i++) await Promise.resolve()};
+
+function setup() {
+  const requests: Array<{ after?:number; before?:number; resolve:(p:TaskConversationPage)=>void }> = [];
+  const api = { taskMessages(_id:string,opts:{after?:number;before?:number}) {
+    return new Promise<TaskConversationPage>(resolve=>requests.push({...opts,resolve}));
+  }} as unknown as Api;
+  const view=createTaskConversation({api,send:()=>true,fail(e){throw e},onTooOld(){}},task.id);
+  return {requests,view};
+}
+test("follow ACK during the initial request is reconciled after the pending old snapshot",async()=>{
+  const {requests,view} = setup();
+  view.start();
+  // First query was produced before n=2 was written; the follow handler has already
+  // seeded its feed with n=2, so that entry will never arrive as a standalone event.
+  view.onFollowing(2);
+  requests[0]!.resolve(page([said(1)]));
+  await turn();
+  expect(requests[1]?.after).toBe(1);
+  requests[1]?.resolve(page([said(2)]));
+  await turn();
+  expect(view.entries().map(e=>e.n)).toEqual([1,2]);
+});
+
+test("follow ACK while reconnect catch-up is in flight preserves the confirmed tail",async()=>{
+  const {requests,view} = setup();
+  view.start();
+  requests[0]!.resolve(page([said(1)]));
+  await turn();
+  view.onDisconnect();
+  view.onReconnect();
+  const fetchedBeforeAck = requests.length > 1;
+  view.onFollowing(2);
+  await turn();
+  // Correct behavior is either to only start the request after ACK, or remember
+  // the ACK and make another request if this stale response does not reach n=2.
+  const first = requests[1]!;
+  if (fetchedBeforeAck) {
+    first.resolve(page([]));
+    await turn();
+    expect(requests[2]?.after).toBe(1);
+    requests[2]?.resolve(page([said(2)]));
+  } else {
+    expect(first.after).toBe(1);
+    first.resolve(page([said(2)]));
+  }
+  await turn();
+  expect(view.entries().map(e=>e.n)).toEqual([1,2]);
+});
+
+test("rewind catches the same-step mutation; live completion and a later append don't skip pages",async()=>{
+  const {requests,view} = setup();
+  view.start();
+  requests[0]!.resolve(page([said(1),step(2,"running"),said(3)]));
+  await turn();
+  view.onDisconnect();
+  view.onReconnect();
+  view.onFollowing(3); // Equal watermark still requires refetching mutable running entries.
+  await turn();
+  expect(requests[1]?.after).toBe(1);
+  view.onEntry(step(2,"ok"));
+  view.onEntry(said(5));
+  requests[1]!.resolve(page([step(2,"running"),said(3)],true));
+  await turn();
+  expect(requests[2]?.after).toBe(3);
+  requests[2]!.resolve(page([said(4),said(5)]));
+  await turn();
+  expect(view.entries().map(e=>e.n)).toEqual([1,2,3,4,5]);
+  expect(view.entries()[1]).toEqual(step(2,"ok"));
+});
+
+test("a WS replay ahead of the confirmed HTTP tail does not hide the missing middle",async()=>{
+  const {requests,view} = setup();
+  view.start();
+  requests[0]!.resolve(page([said(1)]));
+  await turn();
+  view.onDisconnect();
+  view.onReconnect();
+  // feed.follow can publish changes to existing subscribers before acknowledging.
+  view.onEntry(said(3));
+  view.onFollowing(3);
+  await turn();
+  expect(requests[1]?.after).toBe(1);
+  requests[1]!.resolve(page([said(2),said(3)]));
+  await turn();
+  expect(view.entries().map(e=>e.n)).toEqual([1,2,3]);
+});
+
+test("a second follow acknowledged during a stale catch-up is drained", async () => {
+  const { requests, view } = setup();
+  view.start();
+  requests[0]!.resolve(page([said(1)]));
+  await turn();
+  view.onFollowing(2);
+  view.onDisconnect();
+  view.onReconnect();
+  view.onFollowing(3);
+  requests[1]!.resolve(page([said(2)]));
+  await turn();
+  expect(requests[2]?.after).toBe(2);
+  requests[2]!.resolve(page([said(3)]));
+  await turn();
+  expect(view.entries().map((e) => e.n)).toEqual([1, 2, 3]);
+});
+
+test("reconnect refreshes metadata even when no new entries were recorded", async () => {
+  const { requests, view } = setup();
+  view.start();
+  requests[0]!.resolve(page([said(1)]));
+  await turn();
+  view.onDisconnect();
+  view.onReconnect();
+  view.onFollowing(1);
+  expect(requests[1]?.after).toBe(1);
+  requests[1]!.resolve({ ...page([]), task: { ...task, waiting: true } });
+  await turn();
+  expect(view.task()?.waiting).toBe(true);
+});
+
+test("an in-flight catch-up page does not overwrite task state received live", async () => {
+  const { requests, view } = setup();
+  view.start();
+  requests[0]!.resolve(page([said(1)]));
+  await turn();
+  view.onFollowing(2);
+  view.onTask({ ...task, waiting: true });
+  requests[1]!.resolve(page([said(2)]));
+  await turn();
+  expect(view.task()?.waiting).toBe(true);
+  expect(view.entries().map((e) => e.n)).toEqual([1, 2]);
+});
