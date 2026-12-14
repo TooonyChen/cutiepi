@@ -34,7 +34,7 @@ import { Notes } from "./notes.ts";
 import { Outbox, type OutboxDelivery, parseQuietHours } from "./outbox.ts";
 import { createPeerTools, PEER_PROTOCOL_NOTE } from "./peer-tools.ts";
 import { createModelLog, type ModelLog } from "./model-log.ts";
-import { requestLogExtension } from "./request-log.ts";
+import { logRequest, requestLogExtension } from "./request-log.ts";
 import { buildFrontPrompt, rotationReason } from "./rotation.ts";
 import { keepAcrossCompaction } from "./compaction-keep.ts";
 import { type CompactionTuning, createSession, type SessionFactoryDeps } from "./session-factory.ts";
@@ -208,6 +208,14 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
 	mkdirSync(paths.piAgentDir, { recursive: true });
 
+	/**
+	 * The endpoint's web search is a model request made outside a session: in development it is
+	 * written to the request log like a session's, under a label of its own. Speech to text is not:
+	 * its request carries a recording.
+	 */
+	const searchRequestLog = (label: string) =>
+		config.logRequests ? { onRequest: (payload: Record<string, unknown>) => logRequest(join(paths.logsDir, "requests.jsonl"), label, payload) } : {};
+
 	// Settings saved from the app win over the environment, and can change while the daemon runs.
 	// The hooks reach parts created further down; they are first called by settings.start().
 	const settings = new SettingsController(
@@ -229,7 +237,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		listLocalEmbeddingModels(),
 		undefined,
 		undefined,
-		{ ...(config.web?.endpointSearchShape ? { shape: config.web.endpointSearchShape } : {}) },
+		{ ...(config.web?.endpointSearchShape ? { shape: config.web.endpointSearchShape } : {}), ...searchRequestLog("search-test") },
 	);
 	// Speech to text reads the settings for every recording, so a change applies to the next one.
 	const voice = new VoiceService({ settings: () => settings.effective.voice, log });
@@ -255,7 +263,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		endpoint:
 			options.endpointSearch ??
 			((target, query, signal) =>
-			endpointSearch(target, query, { ...(config.web?.endpointSearchShape ? { shape: config.web.endpointSearchShape } : {}), ...(signal ? { signal } : {}) })),
+			endpointSearch(target, query, { ...(config.web?.endpointSearchShape ? { shape: config.web.endpointSearchShape } : {}), ...(signal ? { signal } : {}), ...searchRequestLog("web_search") })),
 		searchApi: (query, count, apiKey, signal) => searchApiBody(query, count, { ...webBase, braveApiKey: apiKey }, signal),
 		log,
 	});

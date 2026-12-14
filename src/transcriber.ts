@@ -6,7 +6,7 @@
 // key never appears in what comes back. Of the provider's answer only the transcript
 // and its language are used. No Pi imports here.
 
-import { scrubKey } from "./model-check.ts";
+import { errorMessageOf, scrubKey } from "./model-check.ts";
 import { type AudioFormat, FORMAT_EXTENSION, FORMAT_MEDIA_TYPE, type VoiceStyle } from "./voice-formats.ts";
 
 export interface TranscriberTarget {
@@ -84,17 +84,13 @@ function readOpenai(body: unknown): { text: string; language?: string } | undefi
 	return { text: body.text, ...(isLanguageCode(body.language) ? { language: body.language } : {}) };
 }
 
-/** What the provider said about a failure, in one short line. Long runs that could be audio are dropped. */
+/**
+ * What the provider said about a failure, in one short line: the message of a JSON error body.
+ * A body of any other kind is not quoted, since the address may be one a test request named.
+ * Long runs that could be audio are dropped.
+ */
 function detailOf(body: string, key: string | null): string {
-	let detail = body.trim();
-	try {
-		const parsed = JSON.parse(body) as { error?: { message?: unknown } | string; message?: unknown; detail?: unknown };
-		const message = typeof parsed.error === "string" ? parsed.error : (parsed.error?.message ?? parsed.message ?? parsed.detail);
-		if (typeof message === "string") detail = message;
-	} catch {
-		// Not JSON: the text itself.
-	}
-	detail = detail.replace(/[A-Za-z0-9+/=]{40,}/g, "[...]").replace(/\s+/g, " ").slice(0, DETAIL_CHARS);
+	const detail = errorMessageOf(body, ["message", "detail"]).replace(/[A-Za-z0-9+/=]{40,}/g, "[...]").slice(0, DETAIL_CHARS);
 	return key ? scrubKey(detail, key) : detail;
 }
 

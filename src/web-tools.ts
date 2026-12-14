@@ -9,7 +9,7 @@ import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { ALL_WRAPPER_TAGS, neutraliseTags } from "./bus.ts";
 import type { EndpointSearchTarget, SearchUsage } from "./endpoint-search.ts";
-import { SearchRouter, type SearchVia } from "./search-router.ts";
+import { SearchRouter, type SearchRouting, type SearchVia } from "./search-router.ts";
 import { BlockedUrlError, checkUrl, type GuardOptions, guardedFetch } from "./web-guard.ts";
 import { capText, decodeEntities, htmlToText } from "./web-text.ts";
 
@@ -342,6 +342,19 @@ export function endpointSearchDescription(search: Pick<WebSearchToolOptions, "ma
 		.join(" ");
 }
 
+/** A reason given after the wrapper is one short line. */
+const REASON_MAX_CHARS = 400;
+
+/**
+ * A reason that quotes an endpoint or the search API, for the text after the wrapper and for a
+ * tool error: cut to one short line and neutralised against the same tags as the wrapper's body,
+ * so it cannot open a wrapper of its own or pose as the person, the runtime or a peer.
+ */
+export function outsideReason(reason: string, maxChars = REASON_MAX_CHARS): string {
+	const line = reason.replace(/\s+/g, " ").trim();
+	return neutraliseTags(line.length > maxChars ? `${line.slice(0, maxChars)}...` : line, WEB_NEUTRALISED_TAGS);
+}
+
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: {} });
 
 /** The names of the web tools a front session with these options gets. */
@@ -386,7 +399,14 @@ export function createWebSearchTool(options: WebToolsOptions): ExtensionFactory 
 		// and so is one whose only possible search is the endpoint's (no search API), should it be switched on later.
 		const endpointOn = search.target() !== undefined || (options.search !== undefined && !fallback);
 		let used = 0;
-		if (search.per === "turn") pi.on("agent_start", () => void (used = 0));
+		// A new turn starts the count again; a search of the turn before that is still out gives nothing back to it.
+		let round = 0;
+		if (search.per === "turn") {
+			pi.on("agent_start", () => {
+				used = 0;
+				round++;
+			});
+		}
 		pi.registerTool({
 			name: WEB_SEARCH_TOOL,
 			label: "Search the web",
@@ -404,9 +424,23 @@ export function createWebSearchTool(options: WebToolsOptions): ExtensionFactory 
 			async execute(_toolCallId, params, signal) {
 				const count = Math.min(SEARCH_MAX_COUNT, Math.max(1, Math.round(params.count ?? SEARCH_DEFAULT_COUNT)));
 				const started = Date.now();
-				const skipEndpoint = used >= search.maxEndpointSearches ? `this ${search.per} has used its ${search.maxEndpointSearches} endpoint searches` : undefined;
-				const routed = await search.router.search({ target: search.target(), query: params.query, count, ...(signal ? { signal } : {}), ...(skipEndpoint ? { skipEndpoint } : {}) });
-				if (routed.asked) used++;
+				// Sibling calls of one message run at the same time, so a search takes its place before it waits
+				// and gives it back when the endpoint was not asked after all.
+				const reserved = used < search.maxEndpointSearches;
+				const mine = round;
+				if (reserved) used++;
+				const giveBack = () => {
+					if (reserved && mine === round) used--;
+				};
+				const skipEndpoint = reserved ? undefined : `this ${search.per} has used its ${search.maxEndpointSearches} endpoint searches`;
+				let routed: SearchRouting;
+				try {
+					routed = await search.router.search({ target: search.target(), query: params.query, count, ...(signal ? { signal } : {}), ...(skipEndpoint ? { skipEndpoint } : {}) });
+				} catch (error) {
+					giveBack();
+					throw error;
+				}
+				if (!routed.asked) giveBack();
 				// What the endpoint's call cost counts, also when its answer could not be used.
 				if (routed.usage) search.charge?.(routed.usage);
 				search.record?.({
@@ -416,9 +450,10 @@ export function createWebSearchTool(options: WebToolsOptions): ExtensionFactory 
 					...(routed.searches !== undefined ? { searches: routed.searches } : {}),
 					...(routed.ok && routed.fellBack ? { fellBack: routed.fellBack } : {}),
 				});
-				if (!routed.ok) throw new Error(routed.error);
+				// Why the endpoint was not used quotes what the endpoint said: text from outside, like the results.
+				if (!routed.ok) throw new Error(outsideReason(routed.error, 2 * REASON_MAX_CHARS));
 				const wrapped = wrapWebContent({ source: "search", via: routed.via, query: params.query }, capText(routed.body, options.maxChars ?? DEFAULT_FETCH_MAX_CHARS).text);
-				const note = routed.fellBack ? `\n\nThe endpoint's search was not used: ${routed.fellBack}.` : "";
+				const note = routed.fellBack ? `\n\nThe endpoint's search was not used: ${outsideReason(routed.fellBack)}.` : "";
 				return { content: [{ type: "text" as const, text: `${wrapped}${note}` }], details: { via: routed.via } };
 			},
 		});
