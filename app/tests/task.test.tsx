@@ -414,6 +414,21 @@ test("reconnect: following again catches up on what was missed, with nothing twi
   expect(count(app, "正在运行 10 条命令")).toBe(1);
 });
 
+test("reconnect: a step completed offline updates in place without a new entry", async () => {
+  const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
+  await app.waitFor("text:正在运行 10 条命令");
+  await app.waitUntil(() => calls(app).includes('WS {"type":"follow_task","taskId":"t4"}'));
+  // The fake daemon replays only its newest entry when following. Keep the step
+  // before that entry, so this exercises HTTP catch-up rather than the replay.
+  await app.press("id:ctl-said");
+  await app.waitFor("text:我比较了三家，A 最便宜。");
+  await app.press("id:ctl-dropAndCompleteStep");
+  await app.waitUntil(() => calls(app).split('WS {"type":"follow_task","taskId":"t4"}').length === 3, { timeout: 5000 });
+  await app.waitUntil(() => !app.shows("text:正在运行 10 条命令"));
+  expect(app.count("id:run-working")).toBe(0);
+  expect(app.texts()).toContain("运行了 10 条命令");
+});
+
 test("leaving: going to another page stops following the task", async () => {
   const app = await open("./fixtures/AppTaskDirect.fixture.tsx", wide);
   await app.waitFor("text:正在运行 10 条命令");

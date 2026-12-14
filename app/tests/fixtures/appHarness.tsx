@@ -116,6 +116,10 @@ export const appControls: Record<string, (daemon: Daemon) => void> = {
     daemon.taskEntries.t4?.push({ n: daemon.nextN("t4"), at, kind: "assistant", text: "断线时写的第一句。" });
     daemon.taskEntries.t4?.push({ n: daemon.nextN("t4"), at, kind: "assistant", text: "断线时写的第二句。" });
   },
+  dropAndCompleteStep: (daemon) => {
+    daemon.dropSocket();
+    endStep(daemon, "ok");
+  },
   finish: (daemon) => {
     const task = daemon.tasks.find((t) => t.id === "t4");
     if (!task) return;
