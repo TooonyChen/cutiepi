@@ -153,6 +153,7 @@ export function createStore(options: StoreOptions) {
     if (error instanceof ApiError && error.status === 401) {
       connection.set("unauthorized");
       stopped = true;
+      open = false;
       socket?.close();
       return;
     }
@@ -457,6 +458,7 @@ export function createStore(options: StoreOptions) {
     },
     stop() {
       stopped = true;
+      open = false;
       triggerRequest++;
       clearTriggerTimer();
       if (retry !== undefined) clock.clearTimeout(retry);

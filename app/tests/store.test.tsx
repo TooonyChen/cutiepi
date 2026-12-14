@@ -446,3 +446,19 @@ test("a message rejected by the daemon size limit stays available and is explici
   expect(store.messages()).toEqual([]);
   expect(daemon.posted).toEqual([text]);
 });
+
+test("a restarted store uses HTTP until the replacement socket is ready", async () => {
+  const { daemon, sockets, store } = setup();
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  store.stop();
+  store.start();
+  // The intentional close does not deliver a close event, and the new socket hasn't sent ready.
+  const text = "Chat started before the new socket is ready";
+  expect(store.send(text)).toBe(true);
+  await flush();
+  expect(sockets.last().sent).toEqual([]);
+  expect(daemon.posted).toEqual([text]);
+  expect(store.pending()).toEqual([]);
+});
