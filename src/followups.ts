@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FollowupReport } from "./bus.ts";
+import { calendarDay } from "./timezone.ts";
 
 export type FollowupStatus = "active" | "done" | "cancelled";
 
@@ -26,7 +27,11 @@ export interface FollowupCheck {
 	evidence?: string[];
 	/** Why the check ran: the item was due, the conversation had been idle, or someone asked for it now. */
 	reason: CheckReason;
-	/** The front was offered a notification, but no clean automatic result was confirmed. */
+	/**
+	 * No message about this check's finding was confirmed for the person: every attempt to hand it
+	 * to the front session failed (FINDING_ATTEMPTS_MAX), or the outbox dropped what the front
+	 * session said about it as a duplicate.
+	 */
 	notification?: "unconfirmed";
 	/** What the check session did. Kept on the most recent TRACES_KEPT checks of an item only. */
 	trace?: CheckTrace;
@@ -213,12 +218,20 @@ interface StoreFile {
 export interface PendingFinding {
 	key: string;
 	report: FollowupReport;
+	/** How often it was handed to the front session. Absent: never. */
+	attempts?: number;
+	/** Present while it is with the front session and the outcome of that attempt is not known: in flight. */
+	offeredAt?: string;
+	/** After an attempt that failed: not offered again before this time. */
+	retryAt?: string;
 }
 
-/** The local calendar day of a moment, as 2026-12-13. */
-export function localDay(date: Date): string {
-	const pad = (value: number) => String(value).padStart(2, "0");
-	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+/** Attempts to hand one finding to the front session. After the last one fails it is no longer offered, and its check shows the notification as unconfirmed. */
+export const FINDING_ATTEMPTS_MAX = 3;
+
+/** The local calendar day of a moment, as 2026-12-13: in the named time zone when one is given, on the daemon's clock otherwise. */
+export function localDay(date: Date, timezone?: string): string {
+	return calendarDay(date, timezone);
 }
 
 /** What a verdict leads to, for the runtime to pass on. */
@@ -237,6 +250,8 @@ export class FollowupStore {
 	constructor(
 		private readonly file: string,
 		private readonly log: (line: string) => void = () => {},
+		/** The time zone the person selected, in which a day of the daily cap starts and ends. Undefined: the daemon's clock. */
+		private readonly timezone: () => string | undefined = () => undefined,
 	) {
 		if (!existsSync(file)) return;
 		try {
@@ -250,7 +265,7 @@ export class FollowupStore {
 				items,
 				...(parsed.runs && typeof parsed.runs.day === "string" && typeof parsed.runs.count === "number" ? { runs: parsed.runs } : {}),
 				findings: Array.isArray(parsed.findings)
-					? parsed.findings.filter((finding) => typeof finding?.key === "string" && typeof finding.report?.id === "string" && !cancelled.has(finding.report.id))
+					? parsed.findings.filter((finding) => typeof finding?.key === "string" && typeof finding.report?.id === "string" && !cancelled.has(finding.report.id)).map(attemptFields)
 					: [],
 			};
 		} catch (error) {
@@ -313,8 +328,9 @@ export class FollowupStore {
 		if (patch.endWhen !== undefined) item.endWhen = field("end condition", patch.endWhen, FIELD_MAX);
 		// A new way of checking, or a new interval, ends any backing off.
 		if (patch.check !== undefined || patch.everyMinutes !== undefined) delete item.backoffMinutes;
-		if (patch.everyMinutes !== undefined) {
-			item.everyMinutes = every(patch.everyMinutes);
+		if (patch.everyMinutes !== undefined) item.everyMinutes = every(patch.everyMinutes);
+		// A new interval counts from the last check. So does the item's own interval when the backing off that put the next check off has just ended.
+		if (patch.everyMinutes !== undefined || (patch.check !== undefined && before.backoffMinutes !== undefined)) {
 			const base = item.lastCheckedAt ? new Date(item.lastCheckedAt) : now;
 			item.nextDueAt = new Date(Math.max(now.getTime(), base.getTime() + item.everyMinutes * 60_000)).toISOString();
 		}
@@ -448,44 +464,76 @@ export class FollowupStore {
 		return effect;
 	}
 
-	/** Findings the front session has not been handed yet, oldest first. */
+	/** Findings without a durable outcome yet, oldest first: waiting for the front session, or with it now (`offeredAt`). */
 	pendingFindings(): PendingFinding[] {
-		return (this.data.findings ?? []).map((finding) => ({ key: finding.key, report: finding.report }));
+		return (this.data.findings ?? []).map((finding) => ({ ...finding }));
 	}
 
 	/**
-	 * Claim this attempt before dispatch. A restart does not reoffer it after the
-	 * external boundary becomes uncertain; the check and its result stay in Activity.
+	 * Marks a waiting finding as handed to the front session, before it is handed over. It stays on
+	 * disk until its outcome is durable (`settleFinding`); a restart or a failed turn puts it back
+	 * (`returnFinding`). Undefined when it is gone or already in flight.
 	 */
-	reserveFinding(key: string): PendingFinding | undefined {
+	offerFinding(key: string, now: Date): PendingFinding | undefined {
 		const findings = this.data.findings ?? [];
 		const finding = findings.find((entry) => entry.key === key);
-		if (!finding) return undefined;
-		const { items, changed } = this.findingStatus(key, "unconfirmed");
-		this.saveFindingStatus({ ...this.data, items, findings: findings.filter((entry) => entry !== finding) }, changed);
-		return finding;
+		if (!finding || finding.offeredAt) return undefined;
+		const { retryAt: _retry, ...rest } = finding;
+		const offered: PendingFinding = { ...rest, attempts: (finding.attempts ?? 0) + 1, offeredAt: now.toISOString() };
+		this.save(false, { ...this.data, findings: findings.map((entry) => (entry === finding ? offered : entry)) });
+		return { ...offered };
 	}
 
-	/** Only call when the dispatcher knows there was no receiving endpoint. */
-	releaseUnsentFinding(finding: PendingFinding): void {
+	/** Only call when the dispatcher knows there was no receiving endpoint: the attempt did not happen. */
+	releaseUnsentFinding(key: string): void {
 		const findings = this.data.findings ?? [];
-		if (findings.some((entry) => entry.key === finding.key)) return;
-		const { items, changed } = this.findingStatus(finding.key, undefined);
-		this.saveFindingStatus({ ...this.data, items, findings: [finding, ...findings] }, changed);
+		const finding = findings.find((entry) => entry.key === key);
+		if (!finding?.offeredAt) return;
+		const { offeredAt: _at, attempts, ...rest } = finding;
+		const released: PendingFinding = attempts && attempts > 1 ? { ...rest, attempts: attempts - 1 } : rest;
+		this.save(false, { ...this.data, findings: findings.map((entry) => (entry === finding ? released : entry)) });
 	}
 
-	/** Stop flagging uncertainty after the ordinary automatic route completed cleanly. */
-	clearFindingUncertainty(key: string): void {
-		const { items, changed } = this.findingStatus(key, undefined);
-		if (changed) this.saveFindingStatus({ ...this.data, items }, changed);
+	/**
+	 * The outcome is durable: the outbox took what the front session said about it, or the front
+	 * session answered it on purpose (said nothing, `[silent]`). The finding is removed. With
+	 * "unconfirmed" its check says that no message about it was queued for the person.
+	 */
+	settleFinding(key: string, notification?: FollowupCheck["notification"]): boolean {
+		const findings = this.data.findings ?? [];
+		if (!findings.some((entry) => entry.key === key)) return false;
+		const { items, changed } = this.findingStatus(key, notification);
+		this.saveFindingStatus({ ...this.data, items, findings: findings.filter((entry) => entry.key !== key) }, changed);
+		return true;
+	}
+
+	/**
+	 * An attempt ended without an outcome (a restart, a failed turn): the finding waits again, until
+	 * `retryAt` when one is given. After FINDING_ATTEMPTS_MAX attempts it is removed instead, and its
+	 * check shows the notification as unconfirmed. Nothing happens to a finding that is not in flight,
+	 * or that was discarded meanwhile (its watch withdrawn or changed).
+	 */
+	returnFinding(key: string, retryAt?: Date): "waiting" | "given_up" | undefined {
+		const findings = this.data.findings ?? [];
+		const finding = findings.find((entry) => entry.key === key);
+		if (!finding?.offeredAt) return undefined;
+		if ((finding.attempts ?? 1) >= FINDING_ATTEMPTS_MAX) {
+			const { items, changed } = this.findingStatus(key, "unconfirmed");
+			this.saveFindingStatus({ ...this.data, items, findings: findings.filter((entry) => entry !== finding) }, changed);
+			return "given_up";
+		}
+		const { offeredAt: _at, retryAt: _retry, ...rest } = finding;
+		const waiting: PendingFinding = retryAt ? { ...rest, retryAt: retryAt.toISOString() } : rest;
+		this.save(false, { ...this.data, findings: findings.map((entry) => (entry === finding ? waiting : entry)) });
+		return "waiting";
 	}
 
 	private saveFindingStatus(next: StoreFile, changed: boolean): void {
 		this.save(false, next);
 		if (!changed || this.notificationUpdateQueued) return;
 		this.notificationUpdateQueued = true;
-		// Deliver one current-state update after synchronous handoff or rollback.
-		// An observer cannot interfere with a durable reservation or block its dispatch.
+		// Deliver one current-state update after the finding's state was saved.
+		// An observer cannot interfere with that state or block a handoff.
 		queueMicrotask(() => {
 			this.notificationUpdateQueued = false;
 			let listenerFailed = false;
@@ -528,15 +576,20 @@ export class FollowupStore {
 		return check ? copyCheck(check) : undefined;
 	}
 
+	/** The person's calendar day at `now`: the day the daily cap counts. */
+	day(now: Date): string {
+		return localDay(now, this.timezone());
+	}
+
 	/** Check runs started on the local day of `now`. */
 	runsOn(now: Date): number {
 		const runs = this.data.runs;
-		return runs && runs.day === localDay(now) ? runs.count : 0;
+		return runs && runs.day === this.day(now) ? runs.count : 0;
 	}
 
 	/** Counts one check run against the daily cap. */
 	countRun(now: Date): void {
-		const day = localDay(now);
+		const day = this.day(now);
 		this.data.runs = { day, count: this.runsOn(now) + 1 };
 		this.save(false);
 	}
@@ -582,6 +635,17 @@ function boundTrace(trace: CheckTrace): CheckTrace {
 	const left = trace.steps.length - steps.length + (trace.stepsLeftOut ?? 0);
 	const { stepsLeftOut: _left, ...rest } = trace;
 	return { ...rest, items: [...trace.items], steps, ...(left > 0 ? { stepsLeftOut: left } : {}) };
+}
+
+/** Keeps the attempt fields of a saved finding only when they are well formed. */
+function attemptFields(finding: PendingFinding): PendingFinding {
+	const { attempts, offeredAt, retryAt, ...rest } = finding;
+	return {
+		...rest,
+		...(typeof attempts === "number" && attempts > 0 ? { attempts } : {}),
+		...(typeof offeredAt === "string" && Number.isFinite(Date.parse(offeredAt)) ? { offeredAt } : {}),
+		...(typeof retryAt === "string" && Number.isFinite(Date.parse(retryAt)) ? { retryAt } : {}),
+	};
 }
 
 /** Keeps only items that have the fields the runtime relies on, so a hand-edited file cannot crash the daemon. */

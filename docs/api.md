@@ -437,7 +437,7 @@ Things the assistant keeps an eye on for the person (since M17): a price, a deli
 
 A check that cannot get a place under the cap on live sessions does not run; the item keeps its time and is checked by a later one.
 
-A finding is saved with its check verdict in `followups.json`. Before offering the finding to the front session, the daemon records that an attempt is underway. If it knows that nothing received the offer, the finding stays pending. Otherwise a restart does not replay the attempt or repeat the check. A recent check can include `notification: "unconfirmed"` when the daemon could not confirm the outcome of the attempt. A normal automatic handoff or intentional silence can clear it. This optional field is not proof of failure or delivery; older checks omit it.
+A finding is saved with its check verdict in `followups.json`. Before offering the finding to the front session, the daemon records the attempt there (in flight, with the number of attempts and the time). The finding is removed once the outbox has taken the assistant's message about it, or the assistant read it and chose to say nothing. If the daemon restarts, or the assistant's turn fails or ends without reading it, the finding is offered again, a minute later at the earliest after a failed turn, unless the outbox already holds or has sent a message about it; the check is not repeated. After three attempts the finding is no longer offered, and its check includes `notification: "unconfirmed"`. The same field marks a check whose message the outbox dropped as a duplicate. These are the only two cases; older checks omit it.
 
 There is no route that adds, edits or records an observation of a follow-up: the assistant adds and changes them in the conversation, and only the runtime records what a check found.
 
@@ -447,7 +447,7 @@ When checks run, all decided by the daemon:
 - Also, once the person has not written in the main conversation for `CUTIEPI_FOLLOWUP_IDLE_S` (3 hours by default), every active item not checked since their last message.
 - Never while the person is talking to the assistant: while the assistant is in a turn, or within `CUTIEPI_FOLLOWUP_RECENT_S` (5 minutes) of the person's last message. Checks wait until then.
 - Items due at the same time are checked by one session, at most 8 per session.
-- At most `CUTIEPI_FOLLOWUP_DAILY_RUNS` check runs per local day (24 by default). After that, due items wait until the next day, and the daemon's log says so.
+- At most `CUTIEPI_FOLLOWUP_DAILY_RUNS` check runs per local day (24 by default). After that, due items wait until the next day, and the daemon's log says so. The day is the one of the time zone selected for quiet hours (`quietHoursTimezone` in the settings), or the daemon's clock when none is selected.
 - Quiet hours do not stop checks. They hold what the assistant says about a finding, as for any message nobody asked for in that moment, and the outbox drops a repeat.
 
 ### Memory
