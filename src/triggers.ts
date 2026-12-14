@@ -11,8 +11,10 @@ export type TriggerKind = "cron" | "at" | "webhook";
 export interface Trigger {
 	name: string;
 	kind: TriggerKind;
-	/** cron: a five-field cron pattern in local time. at: a local date and time such as 2026-12-13T09:00. */
+	/** cron: a five-field cron pattern in timezone (daemon local time if omitted). at: a local date and time such as 2026-12-13T09:00. */
 	schedule?: string;
+	/** Cron only. IANA time zone, for example Pacific/Auckland. */
+	timezone?: string;
 	/** What the background session is asked to do on every firing. */
 	brief: string;
 	/** A few words that name the trigger for the person. The brief is the instruction, not a name. */
@@ -32,6 +34,7 @@ export interface TriggerInput {
 	name: string;
 	kind: TriggerKind;
 	schedule?: string;
+	timezone?: string;
 	brief: string;
 	/** One line of at most TITLE_MAX_CHARS characters. Empty or absent: no title. */
 	title?: string;
@@ -39,6 +42,20 @@ export interface TriggerInput {
 }
 
 export class TriggerError extends Error {}
+
+function cronTimezone(value: string | undefined, kind: TriggerKind): string | undefined {
+	if (value === undefined) return undefined;
+	if (kind !== "cron") throw new TriggerError("A timezone can only be set on a recurring cron trigger.");
+	const zone = typeof value === "string" ? value.trim() : "";
+	try {
+		// Intl also accepts offset strings in newer runtimes. Only accept IANA names.
+		if (!/^[A-Za-z]/.test(zone)) throw new RangeError();
+		new Intl.DateTimeFormat("en", { timeZone: zone });
+		return zone;
+	} catch {
+		throw new TriggerError('The timezone must be an IANA name such as "Pacific/Auckland", "America/New_York" or "UTC".');
+	}
+}
 
 /**
  * A schedule spaces its own firings, so only a webhook gets a minimum distance by
@@ -77,6 +94,7 @@ export class TriggerStore {
 					name: raw.name,
 					kind: raw.kind,
 					...(raw.schedule ? { schedule: raw.schedule } : {}),
+					...(raw.kind === "cron" && raw.timezone !== undefined ? { timezone: raw.timezone } : {}),
 					brief: raw.brief,
 					// A file written before titles existed has none, and a hand-written title is kept as it is.
 					...(typeof raw.title === "string" && raw.title.trim() ? { title: raw.title.trim() } : {}),
@@ -153,11 +171,25 @@ export class TriggerRunner {
 
 	constructor(private readonly deps: TriggerRunnerDeps) {
 		this.now = deps.now ?? (() => new Date());
-		for (const trigger of deps.store.list()) this.schedule(trigger, true);
+		for (const trigger of deps.store.list()) {
+			try {
+				this.schedule(trigger, true);
+			} catch (error) {
+				if (trigger.kind !== "cron" || trigger.timezone === undefined) throw error;
+				// A malformed hand-edited zoned schedule must not run silently in local time.
+				deps.log?.(`trigger ${trigger.name} was not scheduled: ${String(error)}`);
+			}
+		}
 	}
 
 	list(): Trigger[] {
 		return this.deps.store.list();
+	}
+
+	/** UTC instant from the running Croner job. Never persisted or recomputed on a client. */
+	nextRunAt(name: string): string | undefined {
+		const job = this.jobs.get(name);
+		return job?.getPattern() ? job.nextRun(this.now())?.toISOString() : undefined;
 	}
 
 	/** Creates a trigger, or replaces the one with the same name. */
@@ -169,12 +201,13 @@ export class TriggerRunner {
 		if (!Number.isFinite(minIntervalS) || minIntervalS < 0) throw new TriggerError("The minimum interval must be zero or more.");
 
 		const schedule = input.schedule?.trim();
+		const timezone = cronTimezone(input.timezone, input.kind);
 		if (input.kind === "cron") {
 			if (!schedule || schedule.split(/\s+/).length !== 5) {
 				throw new TriggerError('A cron trigger needs a five-field pattern: minute hour day month weekday, for example "0 9 * * *".');
 			}
 			try {
-				new Cron(schedule, { paused: true }).stop();
+				new Cron(schedule, { paused: true, ...(timezone ? { timezone } : {}) }).stop();
 			} catch (error) {
 				throw new TriggerError(`The cron pattern is not valid: ${error instanceof Error ? error.message : String(error)}`);
 			}
@@ -191,6 +224,7 @@ export class TriggerRunner {
 			name: input.name,
 			kind: input.kind,
 			...(input.kind !== "webhook" && schedule ? { schedule } : {}),
+			...(timezone ? { timezone } : {}),
 			brief: input.brief.trim(),
 			// Setting a trigger replaces it whole: no title given means none.
 			...(title ? { title } : {}),
@@ -265,7 +299,8 @@ export class TriggerRunner {
 			this.jobs.set(trigger.name, new Cron(when, { unref: true }, run));
 			return;
 		}
-		this.jobs.set(trigger.name, new Cron(trigger.schedule, { unref: true }, run));
+		const timezone = cronTimezone(trigger.timezone, trigger.kind);
+		this.jobs.set(trigger.name, new Cron(trigger.schedule, { unref: true, ...(timezone ? { timezone } : {}) }, run));
 	}
 }
 

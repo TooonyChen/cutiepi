@@ -56,7 +56,7 @@ stays acceptable when nothing else works.
 | `Gallery.tsx`, `gallery/data.ts` | The component gallery, a second entry |
 | `dev/daemon.ts` | A daemon to develop against (below) |
 | `tests/` | Headless tests and the fixture entries they open |
-| `docs/screenshots/` | `app-<screen>-<width>.png` (dark unless named light) and the gallery |
+| `docs/screenshots/` | `app-<screen>-<width>.png` (dark unless named light, Chinese unless named en), `phones-en.png` (two phone shots side by side) and the gallery |
 
 ## Run the app
 
@@ -67,6 +67,7 @@ talk to (or use the real one):
 bun run app/dev/daemon.ts                 # prints the address and the token
 bun run app/dev/daemon.ts --browser       # also a real browser and its live view (Camoufox and voxl)
 bun run app/dev/daemon.ts --app app/.nsh/out/cutiepi   # also serves the web build at its own address
+bun run app/dev/daemon.ts --lang en       # the scripted model, triggers and notes in English
 ```
 
 and from `app/`:
@@ -91,14 +92,17 @@ the fake model of `test/support/fake-llm.ts` scripted so the app has something t
 | Say | What happens |
 |---|---|
 | anything | a short Markdown reply after a moment |
-| something with 任务 | the front session delegates; the background session writes a result and reports |
-| something with 提问 | the background session asks "要订带早餐的房间吗？" and waits; your next message answers it (or answer it on the task's page) |
+| something with 任务 or the word task | the front session delegates; the background session writes a result and reports |
+| something with 提问 or the word ask | the background session asks "要订带早餐的房间吗？" ("Should I book a room with breakfast?") and waits; your next message answers it (or answer it on the task's page) |
+| something with 浏览器 or the word browser (with `--browser`) | the background session opens a local login page in the real browser, then asks "要现在登录 X 吗？", so the browser stays in its hands until you answer |
 | (the microphone) | speech to text is set up with a scripted provider (`test/support/fake-asr.ts`, the Qwen style) that answers every recording with "明天下午三点开会，提醒我带电脑。"; the log names each recording's media type and size, nothing more |
 | something with 长任务 | the background session works slowly: a few words, then five shell steps of about three seconds each (the first prints markup, which the task's page shows as plain text), then it reports. A message written to it on its page starts five more steps (steering it); one written once it has finished reopens it the same way |
-| something with 浏览器 (with `--browser`) | the background session opens a local login page in the real browser, then asks "要现在登录 X 吗？", so the browser stays in its hands until you answer |
 | something with 拆分 | the background session splits the work: it starts two subtasks (the invoices and the contracts), each working slowly (four shell steps of about four seconds) before it reports, waits for both and reports the combined result, so a parent with subtasks, its strip, its subtask rows and a subtask's own page can be watched |
 | something with 技能 | the background session writes a skill (travel-booking) into the skills folder with its file tools and reports, so 设置 > 技能 shows one cutiepi wrote |
 | 整理上下文 (or `POST /session/new`) | the handoff writer answers with a title and two points with pointers, which the memory page shows and searches |
+
+Use `--lang en` for English replies, the login page, triggers and notes in screenshots. The long-task, subtask, skill,
+voice, and follow-up fixtures retain their scripted Chinese content.
 
 获取模型 lists three models with what a real gateway says about them: `fake-chat` (low, medium, high, ultra),
 `fake-chat-2` (none, low, high) and `fake-small` (no thinking levels), with their context windows and output limits.
