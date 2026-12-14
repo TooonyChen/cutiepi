@@ -29,6 +29,10 @@ function QuietHours(props: { settings: DaemonSettings; view: () => SettingsView;
   const zoneError = () => error()?.field === "quietHoursTimezone" ? error()?.message : undefined;
   const timeError = () => error()?.field === "quietHoursTimezone" ? undefined : error()?.message;
   const saving = signal(false);
+  const savesZone = () => on() && supportsZone() && zoneDirty();
+  // Switching on and then back off on an already disabled daemon is not a change.
+  const savesTime = () => timeDirty() && (on() || splitQuietHours(props.view().quietHours).on);
+  const canSave = () => !saving() && (savesTime() || savesZone());
 
   // From the daemon, and again when it changes, unless something was changed here.
   effect(() => {
@@ -50,11 +54,12 @@ function QuietHours(props: { settings: DaemonSettings; view: () => SettingsView;
   };
 
   const save = async () => {
+    if (!canSave()) return;
     error.set(undefined);
     saving.set(true);
     const result = await props.settings.save({
-      ...(timeDirty() ? { quietHours: on() ? `${from().trim()}-${to().trim()}` : "off" } : {}),
-      ...(supportsZone() && zoneDirty() ? { quietHoursTimezone: zone().trim() || null } : {}),
+      ...(savesTime() ? { quietHours: on() ? `${from().trim()}-${to().trim()}` : "off" } : {}),
+      ...(savesZone() ? { quietHoursTimezone: zone().trim() || null } : {}),
     });
     saving.set(false);
     if (!result.ok) {
@@ -62,6 +67,7 @@ function QuietHours(props: { settings: DaemonSettings; view: () => SettingsView;
       return;
     }
     timeDirty.set(false);
+    // Turning the window off discards the hidden edit, not the zone already saved on the daemon.
     zoneDirty.set(false);
     zone.set(result.view.quietHoursTimezone ?? "");
     const parts = splitQuietHours(result.view.quietHours);
@@ -126,7 +132,7 @@ function QuietHours(props: { settings: DaemonSettings; view: () => SettingsView;
           size="sm"
           label={s.save}
           leading={pendingMark(saving())}
-          disabled={(!timeDirty() && !zoneDirty()) || saving()}
+          disabled={!canSave()}
           onPress={() => void save()}
           testID="quiet-save"
         />

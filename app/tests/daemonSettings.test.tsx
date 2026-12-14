@@ -119,6 +119,52 @@ test("通知: saves a named zone separately, refuses an offset, and restores the
   await app.waitUntil(() => calls(app).includes('{"quietHoursTimezone":null}'));
 });
 
+for (const unsaved of ["+13:00", "UTC"]) {
+  test(`通知: turning quiet hours off ignores a hidden unsaved zone (${unsaved}) and restores the saved zone`, async () => {
+    const app = await open("./fixtures/AppNotifications.fixture.tsx", wide);
+    await app.waitFor("id:quiet-timezone");
+    await app.type("id:quiet-timezone", "Pacific/Auckland");
+    await app.press("id:quiet-save");
+    await app.waitUntil(() => calls(app).includes('PATCH /settings {"quietHoursTimezone":"Pacific/Auckland"}'));
+
+    await app.clear("id:quiet-timezone");
+    await app.type("id:quiet-timezone", unsaved);
+    if (unsaved === "+13:00") {
+      await app.press("id:quiet-save");
+      await app.waitFor("text:请输入 Pacific/Auckland 或 UTC 这样的 IANA 时区名称。");
+    }
+    await app.press("label:免打扰时段");
+    await app.waitUntil(() => !app.shows("id:quiet-timezone"));
+    await app.press("id:quiet-save");
+    await app.waitUntil(() => calls(app).includes('PATCH /settings {"quietHours":"off"}'));
+    expect(calls(app)).not.toContain('PATCH /settings {"quietHours":"off","quietHoursTimezone":');
+
+    await app.press("label:免打扰时段");
+    await app.waitFor("id:quiet-timezone");
+    expect(app.value("id:quiet-timezone")).toBe("Pacific/Auckland");
+    expect(app.texts()).not.toContain("请输入 Pacific/Auckland 或 UTC 这样的 IANA 时区名称。");
+    await app.press("id:quiet-save");
+    await app.waitUntil(() => calls(app).includes('PATCH /settings {"quietHours":"23:00-08:00"}'));
+  });
+}
+
+test("通知: turning quiet hours off again before saving leaves a hidden timezone edit non-saveable", async () => {
+  const app = await open("./fixtures/AppNotifications.fixture.tsx", wide);
+  await app.waitFor("id:quiet-timezone");
+  await app.press("label:免打扰时段");
+  await app.press("id:quiet-save");
+  await app.waitUntil(() => calls(app).includes('PATCH /settings {"quietHours":"off"}') && !app.enabled("id:quiet-save"));
+
+  await app.press("label:免打扰时段");
+  await app.waitFor("id:quiet-timezone");
+  await app.type("id:quiet-timezone", "UTC");
+  expect(app.enabled("id:quiet-save")).toBe(true);
+  await app.press("label:免打扰时段");
+  expect(app.shows("id:quiet-timezone")).toBe(false);
+  expect(app.enabled("id:quiet-save")).toBe(false);
+  expect(calls(app)).not.toContain("quietHoursTimezone");
+});
+
 test("通知: legacy server keeps the daemon-clock control and never receives a zone field", async () => {
   const app = await open("./fixtures/AppLegacyNotifications.fixture.tsx", wide);
   await app.waitFor("id:quiet-from");
