@@ -938,6 +938,14 @@ app.modelsListed:
   en: "%{n} models found."
   zh: "找到 %{n} 个模型。"
 
+app.modelsListedDraft:
+  en: "%{n} models found at the address and key typed here. A model chosen from them for the conversation is saved with them when you press Save."
+  zh: "用这里填的地址和密钥找到 %{n} 个模型。在前台对话里从中选的模型，会在按「保存」时和它们一起保存。"
+
+app.modelWaitsForEndpoint:
+  en: "Not saved yet: it is saved with the address and key under Endpoint."
+  zh: "还没保存：会和下面「接口」里的地址和密钥一起保存。"
+
 app.listFailed:
   en: "Could not fetch the models: %{why}"
   zh: "没取到模型列表：%{why}"

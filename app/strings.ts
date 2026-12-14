@@ -595,6 +595,10 @@ export const s = {
     return t("app.pickModelFromList");
   },
   modelsListed: (n: string | number) => t("app.modelsListed", { n }),
+  modelsListedDraft: (n: string | number) => t("app.modelsListedDraft", { n }),
+  get modelWaitsForEndpoint() {
+    return t("app.modelWaitsForEndpoint");
+  },
   listFailed: (why: string | number) => t("app.listFailed", { why }),
   get effort() {
     return t("app.effort");

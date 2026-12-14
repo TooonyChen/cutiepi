@@ -171,7 +171,7 @@ test("checker: its own model saves to the checker slot; what it follows is backg
 test("manual: a name the endpoint does not list is typed and saved; a failed list says why and typing stays possible", async () => {
   const app = await open("./fixtures/AppModels.fixture.tsx", wide);
   await app.waitFor("id:model-main-pick");
-  // The endpoint cannot be reached: the list fails by the row.
+  // The endpoint typed cannot be reached: 接口 says why.
   await app.clear("id:model-main-baseUrl");
   await app.type("id:model-main-baseUrl", "https://down.example.test/v1");
   await app.press("id:model-main-fetch");
@@ -197,7 +197,7 @@ test("endpoint: the saved address, the key never; 获取模型 and 测试连接 
   await app.type("id:model-main-apiKey", "made-up-key-0003");
   await app.press("id:model-main-fetch");
   await app.waitUntil(() => calls(app).includes('POST /settings/models/list {"which":"main","baseUrl":"https://other.example.test/v1","apiKey":"<typed>"}'));
-  await app.waitFor("text:找到 44 个模型。");
+  await app.waitFor("text:用这里填的地址和密钥找到 44 个模型。在前台对话里从中选的模型，会在按「保存」时和它们一起保存。");
   // The main picker uses that list without fetching again.
   await openPicker(app, "model-main-pick", "example-reasoner");
   expect(calls(app).split("/settings/models/list").length).toBe(2);
@@ -345,4 +345,84 @@ test("phone: the pickers sit under the purpose's text and fit the screen", async
   await openPicker(app, "model-main-pick", "example-reasoner");
   await app.press("text:example-reasoner");
   await app.waitUntil(() => calls(app).includes('"id":"example-reasoner"'));
+});
+
+const draftNote = "用这里填的地址和密钥找到 44 个模型。在前台对话里从中选的模型，会在按「保存」时和它们一起保存。";
+const waiting = "还没保存：会和下面「接口」里的地址和密钥一起保存。";
+
+test("endpoint: a model chosen from the list of an address and key not saved waits for them and is saved with them", async () => {
+  const app = await open("./fixtures/AppModels.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://llm.example.test/v1");
+  await app.clear("id:model-main-baseUrl");
+  await app.type("id:model-main-baseUrl", "https://other.example.test/v1");
+  await app.type("id:model-main-apiKey", "made-up-key-0009");
+  await app.press("id:model-main-fetch");
+  await app.waitFor(`text:${draftNote}`);
+  // Chosen from that list: nothing is saved against the saved endpoint; the choice waits.
+  await openPicker(app, "model-main-pick", "example-reasoner");
+  await app.press("text:example-reasoner");
+  await app.waitFor(`text:${waiting}`);
+  expect(app.texts()).toContain("example-reasoner");
+  // Typing in the address or key again drops the list and the choice, which came from what was typed before.
+  await app.type("id:model-main-apiKey", "0");
+  await app.waitUntil(() => !app.shows(`text:${waiting}`));
+  expect(app.shows(`text:${draftNote}`)).toBe(false);
+  expect(app.texts()).toContain("example-large");
+  await app.press("id:model-main-fetch");
+  await app.waitFor(`text:${draftNote}`);
+  await openPicker(app, "model-main-pick", "example-reasoner");
+  await app.press("text:example-reasoner");
+  await app.waitFor(`text:${waiting}`);
+  // The effort waits with it, from the waiting model's own levels.
+  await openPicker(app, "model-main-effort", "ultra");
+  await app.press("text:ultra");
+  await app.wait(200);
+  // Background tasks still run on the saved endpoint: their picker asks for its list, not the typed one.
+  await openPicker(app, "model-background-pick", "example-small");
+  await app.waitUntil(() => calls(app).includes('POST /settings/models/list {"which":"background"}'));
+  await app.keyboard.press("Escape");
+  // 测试连接 tests the waiting model on what is typed.
+  await app.press("id:model-main-test");
+  await app.waitUntil(() =>
+    calls(app).includes('POST /settings/models/test {"which":"main","id":"example-reasoner","baseUrl":"https://other.example.test/v1","apiKey":"<typed>"}'),
+  );
+  expect(calls(app)).not.toContain("PATCH");
+  // Saved together, in one change.
+  await app.press("id:model-main-save");
+  await app.waitUntil(() =>
+    calls(app).includes(
+      'PATCH /settings {"models":{"main":{"baseUrl":"https://other.example.test/v1","apiKey":"<typed>","id":"example-reasoner","efforts":["low","medium","high","xhigh","max","ultra"],"contextWindow":1000000,"maxTokens":128000,"effort":"ultra"}}}',
+    ),
+  );
+  expect(calls(app).split("PATCH").length).toBe(2);
+  await app.waitUntil(() => !app.shows(`text:${waiting}`));
+  expect(app.texts()).toContain("example-reasoner");
+  expect(app.texts()).toContain("ultra");
+  // The saved endpoint is another one now: the picker asks for its list again.
+  expect(calls(app)).not.toContain('POST /settings/models/list {"which":"main"}');
+  await openPicker(app, "model-main-pick", "example-large");
+  await app.waitUntil(() => calls(app).includes('POST /settings/models/list {"which":"main"}'));
+});
+
+test("endpoint: the list kept for the saved endpoint goes when another client saves another address", async () => {
+  const app = await open("./fixtures/AppModelsMoved.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://llm.example.test/v1");
+  await openPicker(app, "model-main-pick", "example-reasoner");
+  await app.keyboard.press("Escape");
+  const listed = () => calls(app).split('POST /settings/models/list {"which":"main"}').length - 1;
+  expect(listed()).toBe(1);
+  // Opened again on the same endpoint, the kept list serves.
+  await openPicker(app, "model-main-pick", "example-reasoner");
+  await app.keyboard.press("Escape");
+  expect(listed()).toBe(1);
+  // Another client saves another address (while 测试连接 runs here).
+  await app.press("id:model-main-test");
+  await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://moved.example.test/v1");
+  await openPicker(app, "model-main-pick", "example-reasoner");
+  await app.waitUntil(() => listed() === 2);
+  await app.keyboard.press("Escape");
+  // So do the purposes that follow its endpoint.
+  await openPicker(app, "model-background-pick", "example-reasoner");
+  await app.keyboard.press("Escape");
+  expect(calls(app)).not.toContain('POST /settings/models/list {"which":"background"}');
 });

@@ -468,6 +468,11 @@ export function createFakeDaemon() {
     badLinks?: boolean;
     /** gh is installed but nobody is logged in. */
     githubLoggedOut?: boolean;
+    /**
+     * Another client saves these main addresses, one each time the app tests the main model's
+     * connection (before the test answers), and the daemon says so with the `settings` event.
+     */
+    moveMainOnTest?: string[];
     /** A daemon from before skills: 404 on their routes. */
     noSkills?: boolean;
     /** A daemon from before the skills index: no `author`, `createdAt`, changes or history. */
@@ -1326,7 +1331,14 @@ export function createFakeDaemon() {
       }
       const body: unknown = bodyText ? JSON.parse(bodyText) : undefined;
       calls[calls.length - 1] = `${request.method} ${path} ${redact(bodyText ?? "")}`;
-      if (path === "/settings/models/test") return json(...testModel(body));
+      if (path === "/settings/models/test") {
+        const moved = isObject(body) && body.which === "main" ? state.moveMainOnTest?.shift() : undefined;
+        if (moved !== undefined) {
+          settings.models.main.baseUrl = moved;
+          push({ type: "settings" });
+        }
+        return json(...testModel(body));
+      }
       if (path === "/settings/models/list") return json(...listModels(body));
       const refused = patchSettings(body);
       if (refused) return json(400, refused);

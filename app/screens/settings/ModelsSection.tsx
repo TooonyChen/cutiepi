@@ -11,9 +11,13 @@
 // while `inherited` says the endpoint or key is the purpose's own; the conversation's holds the
 // two limits only. Below, 接口: the main endpoint and key (typed,
 // saved with 保存; the key is write-only), 获取模型, 测试连接, and the endpoint's own web search
-// with 测试搜索. The history search model keeps its row. A daemon without a field shows nothing
-// of what it lacks: no third row without `checker`, no effort without efforts, no switch without
-// `webSearch`; without `inherited` a slot of its own is shown as its own.
+// with 测试搜索. A list fetched under 接口 for an address or key typed and not saved is the
+// conversation picker's until they are saved: a model chosen from it waits in the same draft and is
+// saved with them (other purposes keep the saved endpoint's list). A kept list is dropped when the
+// saved address or key it came from changes. The history search model keeps its row. A daemon
+// without a field shows nothing of what it lacks: no third row without `checker`, no effort
+// without efforts, no switch without `webSearch`; without `inherited` a slot of its own is shown
+// as its own.
 
 import type { JSX } from "nsh";
 import { Text, View, effect, signal, untracked } from "nsh";
@@ -61,6 +65,21 @@ function createModels(settings: DaemonSettings, view: () => SettingsView) {
   const listGone = signal(false);
   /** A refusal of a choice, shown by the purpose's row. */
   const errors = signal<Partial<Record<ModelSlot, string>>>({});
+  /** Counts the times a slot's kept list was dropped, so a list on its way for the old endpoint is not kept. */
+  const dropped: Record<ModelSlot, number> = { main: 0, background: 0, checker: 0 };
+  /**
+   * The main endpoint as typed under 接口, with the list fetched for it while it is not saved and
+   * the conversation's model chosen from that list: they are saved together. Typing in the
+   * address or key again drops the list and the choice, which came from what was typed before.
+   */
+  const draftList = signal<ListedModel[] | null>(null);
+  const draftChoice = signal<ModelPatch | null>(null);
+  let draftEdits = 0;
+  const mainDraft = createEndpointDraft(() => {
+    draftEdits++;
+    if (draftList() !== null) draftList.set(null);
+    if (draftChoice() !== null) draftChoice.set(null);
+  });
 
   /** The slot as the daemon shows it; null when it follows as a whole. */
   const slot = (which: ModelSlot): ModelView | null =>
@@ -81,18 +100,52 @@ function createModels(settings: DaemonSettings, view: () => SettingsView) {
   /** The efforts a purpose's model offers: its own, or the fallback when they are not known. */
   const choices = (which: ModelSlot): readonly string[] => inEffect(which).efforts ?? fallback() ?? [];
 
-  async function fetchList(which: ModelSlot, typed: { baseUrl?: string; apiKey?: string } = {}) {
+  /** Drops the list kept for a slot's endpoint: its saved address or key is no longer the one the list came from. */
+  function forgetList(which: ModelSlot) {
+    dropped[which]++;
+    if (lists()[which] !== undefined) lists.set({ ...lists(), [which]: undefined });
+    if (listErrors()[which] !== undefined) listErrors.set({ ...listErrors(), [which]: undefined });
+  }
+  // A saved address that changed, or a key set or removed (here or in another client), is another
+  // endpoint: its list goes. A key replaced by another one shows nothing in the view; this
+  // client's own saves drop the list themselves.
+  for (const which of ["main", "background", "checker"] as const) {
+    let seen: string | undefined;
+    effect(() => {
+      const own = slot(which);
+      const endpoint = JSON.stringify([own?.baseUrl ?? null, own?.apiKeySet ?? null]);
+      untracked(() => {
+        if (seen !== undefined && seen !== endpoint) forgetList(which);
+        seen = endpoint;
+      });
+    });
+  }
+
+  /**
+   * The models of a purpose's endpoint, kept for the pickers, and its failure shown by them. With
+   * `draft`, the address and key typed under 接口 and not saved: the list is the draft's (the
+   * conversation's picker offers it, a choice from it waits for the save), and a failure is only
+   * given back, for 接口 to show.
+   */
+  async function fetchList(which: ModelSlot, typed: { baseUrl?: string; apiKey?: string } = {}, draft = false) {
     const root = endpointOf(which);
+    const drops = dropped[root];
+    const edits = draftEdits;
     listing.set({ ...listing(), [root]: true });
-    listErrors.set({ ...listErrors(), [root]: undefined });
+    if (!draft) listErrors.set({ ...listErrors(), [root]: undefined });
     const result = await settings.listModels({ which, ...typed });
     listing.set({ ...listing(), [root]: false });
     if (result.ok) {
-      lists.set({ ...lists(), [root]: result.models });
+      if (draft) {
+        if (edits === draftEdits) {
+          draftList.set(result.models);
+          draftChoice.set(null);
+        }
+      } else if (drops === dropped[root]) lists.set({ ...lists(), [root]: result.models });
       return result;
     }
     if ("unsupported" in result) listGone.set(true);
-    else listErrors.set({ ...listErrors(), [root]: "field" in result ? s.settingError(result.field, result.message) : s.listFailed(result.error) });
+    else if (!draft) listErrors.set({ ...listErrors(), [root]: "field" in result ? s.settingError(result.field, result.message) : s.listFailed(result.error) });
     return result;
   }
 
@@ -116,7 +169,41 @@ function createModels(settings: DaemonSettings, view: () => SettingsView) {
   const withName = (which: ModelSlot, patch: ModelPatch): ModelPatch =>
     which !== "main" && slot(which) === null && patch.id === undefined ? { id: inEffect(which).id ?? "", ...patch } : patch;
 
-  return { lists, listing, listErrors, listGone, errors, slot, inEffect, inherits, ownEndpoint, endpointOf, fallback, choices, fetchList, save, withName };
+  /** The model a test of a purpose's endpoint names: for the conversation, the one waiting to be saved with what is typed. */
+  const testedId = (which: ModelSlot): string | null | undefined => {
+    const waiting = which === "main" ? draftChoice()?.id : undefined;
+    return waiting ?? inEffect(which).id;
+  };
+
+  /** The draft's list and choice are saved or no longer apply. */
+  const clearDraft = () => {
+    draftList.set(null);
+    draftChoice.set(null);
+  };
+
+  return {
+    lists,
+    listing,
+    listErrors,
+    listGone,
+    errors,
+    mainDraft,
+    draftList,
+    draftChoice,
+    clearDraft,
+    testedId,
+    slot,
+    inEffect,
+    inherits,
+    ownEndpoint,
+    endpointOf,
+    fallback,
+    choices,
+    fetchList,
+    forgetList,
+    save,
+    withName,
+  };
 }
 
 type ModelsState = ReturnType<typeof createModels>;
@@ -159,7 +246,7 @@ function SearchSwitch(props: {
   const test = async () => {
     outcome.set(null);
     testing.set(true);
-    const id = props.models.inEffect(props.which).id;
+    const id = props.models.testedId(props.which);
     const result = await props.settings.searchTest({ which: props.which, ...(id ? { id } : {}), ...props.typed() });
     testing.set(false);
     // A value the daemon refused is shown under its own field, as for a save or a connection test.
@@ -224,8 +311,11 @@ function SearchSwitch(props: {
   );
 }
 
-/** An address and a key typed for an endpoint; the key is write-only and never filled in. */
-function createEndpointDraft() {
+/**
+ * An address and a key typed for an endpoint; the key is write-only and never filled in.
+ * `onEdit` is told when the person types in either field.
+ */
+function createEndpointDraft(onEdit?: () => void) {
   const baseUrl = signal("");
   const apiKey = signal("");
   const dirty = signal(false);
@@ -243,6 +333,7 @@ function createEndpointDraft() {
     set(field: "baseUrl" | "apiKey", value: string) {
       (field === "baseUrl" ? baseUrl : apiKey).set(value);
       dirty.set(true);
+      onEdit?.();
       if (errors()[field]) errors.set({});
     },
     /** The values typed, for a test or a list: those not typed are the saved ones. */
@@ -309,7 +400,7 @@ function EndpointFields(props: {
 
 /** 测试连接 for a purpose, with what is typed: the time it took, or why not, as a toast; a refused value under its field. */
 async function testConnection(which: ModelSlot, models: ModelsState, settings: DaemonSettings, typed: ModelCheckFields, refuse: (field: string, message: string) => boolean) {
-  const id = models.inEffect(which).id;
+  const id = models.testedId(which);
   const result = await settings.testModel({ which, ...(id ? { id } : {}), ...typed });
   if (result.ok) notify(`model-${which}`, { tone: "ok", text: s.testOk(result.ms) });
   else if ("field" in result) {
@@ -341,6 +432,8 @@ function OwnEndpoint(props: { which: ModelSlot; models: ModelsState; settings: D
       if (!draft.refuse(result.field, text)) props.models.errors.set({ ...props.models.errors(), [props.which]: text });
       return;
     }
+    // Another address or another key is another endpoint: the list kept for the old one goes.
+    props.models.forgetList(props.which);
     draft.dirty.set(false);
     draft.load(draft.baseUrl());
     notify(`model-${props.which}`, { tone: "quiet", text: s.saved });
@@ -363,7 +456,11 @@ function OwnEndpoint(props: { which: ModelSlot; models: ModelsState; settings: D
             variant="quiet"
             size="sm"
             label={s.sameEndpoint}
-            onPress={() => void props.models.save(props.which, { baseUrl: null, apiKey: null })}
+            onPress={() =>
+              void props.models.save(props.which, { baseUrl: null, apiKey: null }).then((saved) => {
+                if (saved) props.models.forgetList(props.which);
+              })
+            }
             testID={`model-${props.which}-endpoint-reset`}
           />
         </If>
@@ -497,14 +594,26 @@ function Purpose(props: { which: ModelSlot; models: ModelsState; settings: Daemo
     if (m.ownEndpoint(which)) untracked(() => showAdvanced.set(true));
   });
   const askFollow = signal(false);
+  /** The conversation's model chosen from the list of an endpoint typed under 接口, waiting to be saved with it. */
+  const pending = (): ModelPatch | null => (which === "main" ? m.draftChoice() : null);
+  /** The list of the endpoint typed under 接口 and not saved: only the conversation's picker offers it. */
+  const draftList = () => (which === "main" ? m.draftList() : null);
   const model = () => m.inEffect(which);
   const follows = () => which !== "main" && m.slot(which) === null;
-  const list = () => m.lists()[m.endpointOf(which)];
-  const none = () => model().efforts?.length === 0;
+  const list = () => draftList() ?? m.lists()[m.endpointOf(which)];
+  /** The model shown: the one waiting to be saved, else the one saved. */
+  const shownId = () => pending()?.id ?? model().id;
+  /** The efforts of the model shown: the waiting one's (as the endpoint listed them), else the saved one's. */
+  const shownEfforts = (): readonly string[] | null | undefined => {
+    const waiting = pending();
+    if (!waiting) return model().efforts;
+    return (draftList() ?? []).find((entry) => entry.id === waiting.id)?.efforts ?? null;
+  };
+  const none = () => shownEfforts()?.length === 0;
 
   const modelItems = () => {
     const listed = list() ?? [];
-    const id = model().id;
+    const id = shownId();
     // Following and typing a name come first: a long list would hide them at its end.
     return [
       ...(which !== "main" ? [{ value: FOLLOW, title: sameAs(which) }] : []),
@@ -524,6 +633,13 @@ function Purpose(props: { which: ModelSlot; models: ModelsState; settings: Daemo
     const effort = model().effort;
     const ownEffort = which === "main" || !m.inherits(which, "effort");
     if (props.knowsEfforts && ownEffort && effort && !(listed?.efforts ?? m.fallback() ?? []).includes(effort)) patch.effort = null;
+    // From the list of an endpoint that is typed and not saved: saved with its address and key,
+    // never against the saved endpoint.
+    if (draftList() !== null) {
+      m.draftChoice.set(patch);
+      manual.set(false);
+      return;
+    }
     if (await m.save(which, patch)) manual.set(false);
   };
 
@@ -544,10 +660,12 @@ function Purpose(props: { which: ModelSlot; models: ModelsState; settings: Daemo
 
   const effortItems = () => [
     which === "main" ? { value: DEFAULT_EFFORT, title: s.effortDefault } : { value: FOLLOW, title: sameAs(which) },
-    ...m.choices(which).map((effort) => ({ value: effort, title: effort })),
+    ...(pending() ? (shownEfforts() ?? m.fallback() ?? []) : m.choices(which)).map((effort) => ({ value: effort, title: effort })),
   ];
   const effortValue = (): string | null => {
     if (none()) return null;
+    const waiting = pending();
+    if (waiting && waiting.effort !== undefined) return waiting.effort ?? DEFAULT_EFFORT;
     if (which === "main") return model().effort ?? DEFAULT_EFFORT;
     return m.inherits(which, "effort") ? null : (model().effort ?? null);
   };
@@ -555,7 +673,10 @@ function Purpose(props: { which: ModelSlot; models: ModelsState; settings: Daemo
   const chooseEffort = (value: string | null) => {
     if (!value || value === effortValue()) return;
     const effort = value === DEFAULT_EFFORT || value === FOLLOW ? null : value;
-    void m.save(which, m.withName(which, { effort }));
+    // The model waiting to be saved with the endpoint takes its effort with it.
+    const waiting = pending();
+    if (waiting) m.draftChoice.set({ ...waiting, effort });
+    else void m.save(which, m.withName(which, { effort }));
   };
 
   return (
@@ -565,19 +686,19 @@ function Purpose(props: { which: ModelSlot; models: ModelsState; settings: Daemo
           <View class={`flex-row flex-wrap items-center gap-2 ${props.compact ? "self-start" : "justify-end"}`}>
             {/* The rows are given as `items`, so a list arriving while it is open shows in it. */}
                 <Select
-                  value={follows() ? null : (model().id ?? null)}
+                  value={follows() ? null : (shownId() ?? null)}
                   placeholder={follows() ? s.inheritedValue(model().id ?? s.noModelYet, sameAs(which)) : s.chooseModel}
                   onOpen={() => {
                     const root = m.endpointOf(which);
-                    if (!m.lists()[root] && !m.listing()[root] && !m.listGone()) void m.fetchList(which);
+                    if (!list() && !m.listing()[root] && !m.listGone()) void m.fetchList(which);
                   }}
                   onValueChange={(value) => {
                     if (!value) return;
                     if (value === FOLLOW) follow();
                     else if (value === MANUAL) {
-                      typedName.set(follows() ? "" : (model().id ?? ""));
+                      typedName.set(follows() ? "" : (shownId() ?? ""));
                       manual.set(true);
-                    } else if (value !== model().id || follows()) void choose(value);
+                    } else if (value !== shownId() || follows()) void choose(value);
                   }}
                 >
                   <SelectTrigger
@@ -626,6 +747,9 @@ function Purpose(props: { which: ModelSlot; models: ModelsState; settings: Daemo
           </If>
           <If when={m.listErrors()[m.endpointOf(which)]}>
             {(text) => <FieldError testID={`model-${which}-list-error`} errors={[{ message: text() }]} />}
+          </If>
+          <If when={pending()}>
+            <FieldDescription testID={`model-${which}-pending`}>{s.modelWaitsForEndpoint}</FieldDescription>
           </If>
           <View class={`flex-row flex-wrap gap-1 ${props.compact ? "self-start" : "justify-end"}`}>
             <Button
@@ -699,10 +823,21 @@ function Purpose(props: { which: ModelSlot; models: ModelsState; settings: Daemo
 /** 接口: the main endpoint and key, 获取模型, 测试连接, 保存, and the endpoint's own web search. */
 function Endpoint(props: { models: ModelsState; settings: DaemonSettings; compact?: boolean }) {
   const m = props.models;
-  const draft = createEndpointDraft();
+  const draft = m.mainDraft;
   const saving = signal(false);
   const testing = signal(false);
   const note = signal<string | null>(null);
+  /** Why a list for what is typed here could not be fetched (the saved endpoint's failure is the pickers' to show). */
+  const noteError = signal<string | null>(null);
+  // What a list came to is about what was typed then: typing again clears it.
+  effect(() => {
+    draft.baseUrl();
+    draft.apiKey();
+    untracked(() => {
+      note.set(null);
+      noteError.set(null);
+    });
+  });
   effect(() => {
     const main = m.slot("main");
     untracked(() => {
@@ -717,6 +852,9 @@ function Endpoint(props: { models: ModelsState; settings: DaemonSettings; compac
     if (draft.baseUrl().trim() !== saved) patch.baseUrl = draft.baseUrl().trim() || null;
     if (typed.apiKey) patch.apiKey = typed.apiKey;
     if (Object.keys(patch).length === 0) return;
+    // The conversation's model chosen from this endpoint's list goes with it, in the same change.
+    const choice = m.draftChoice();
+    if (choice) Object.assign(patch, choice);
     saving.set(true);
     const result = await props.settings.save({ models: { main: patch } });
     saving.set(false);
@@ -725,15 +863,27 @@ function Endpoint(props: { models: ModelsState; settings: DaemonSettings; compac
       if (!refuse(result.field, text)) notify("model-main", { tone: "bad", text });
       return;
     }
+    // Another address or another key is another endpoint: the list kept for the old one goes, and
+    // the draft's list and choice are saved or no longer apply.
+    m.forgetList("main");
+    m.clearDraft();
     // The key was sent once and is not kept; the field is empty again.
     draft.load(result.view.models.main.baseUrl ?? "");
     notify("model-main", { tone: "quiet", text: s.saved });
   };
+  /** An address other than the saved one, or a key, is typed: a list for them is the draft's. */
+  const unsaved = () => draft.baseUrl().trim() !== (m.slot("main")?.baseUrl ?? "") || draft.apiKey().trim() !== "";
   const fetch = async () => {
     note.set(null);
-    const result = await m.fetchList("main", draft.typed());
-    if (result.ok) note.set(s.modelsListed(result.models.length));
-    else if (!("unsupported" in result) && "field" in result) refuse(result.field, s.settingError(result.field, result.message));
+    noteError.set(null);
+    const forDraft = unsaved();
+    const result = await m.fetchList("main", draft.typed(), forDraft);
+    if (result.ok) note.set(forDraft ? s.modelsListedDraft(result.models.length) : s.modelsListed(result.models.length));
+    else if ("unsupported" in result) return;
+    else if ("field" in result) {
+      const text = s.settingError(result.field, result.message);
+      if (!refuse(result.field, text) && forDraft) noteError.set(text);
+    } else if (forDraft) noteError.set(s.listFailed(result.error));
   };
   return (
     <View testID="settings-endpoint">
@@ -781,7 +931,7 @@ function Endpoint(props: { models: ModelsState; settings: DaemonSettings; compac
       <If when={note()}>
         <FieldDescription testID="model-main-list-note">{note() ?? ""}</FieldDescription>
       </If>
-      <If when={m.listErrors().main}>
+      <If when={noteError() ?? m.listErrors().main}>
         {(text) => <FieldError testID="model-main-list-note" errors={[{ message: text() }]} />}
       </If>
     </View>
