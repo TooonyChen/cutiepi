@@ -167,7 +167,10 @@ export class Supervisor implements PeerOps {
 						break;
 					case "result":
 						// Without a wake the message is stored in the transcript and read on the next turn.
-						peer.sendMessage({ customType: "peer.result", content: text }, { deliverAs: "followUp", triggerTurn: wake });
+						peer.sendMessage(
+							{ customType: "peer.result", content: text, ...("followup" in message && message.presentation ? { details: message.presentation } : {}) },
+							{ deliverAs: "followUp", triggerTurn: wake },
+						);
 						break;
 					case "message":
 						// Read after the step running now, before the next model call; on an idle session it starts a turn.

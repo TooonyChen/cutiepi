@@ -124,6 +124,7 @@ test("old daemon: without check numbers or records the page shows no steps and n
   await app.waitFor("text:大阪机票降到 1980 元了，比上次低 400 元。");
   await app.wait(300);
   expect(app.shows("id:check-0-trace")).toBe(false);
+  expect(app.shows("id:followup-notification-unconfirmed")).toBe(false);
   expect(has(app, "运行了")).toBe(false);
   expect(has(app, "tokens")).toBe(false);
   await app.press("id:followup-back");
@@ -432,3 +433,14 @@ test("checking: a daemon from before the flag keeps the app's own turn until the
   await app.waitUntil(() => !app.shows("label:正在检查"));
   expect(app.texts()).toContain("快递到驿站了。");
 });
+
+for (const language of ["en", "zh"] as const) {
+  test("an uncertain follow-up notification is local to its Activity check (" + language + ")", async () => {
+    const app = await open("./fixtures/AppFollowupChanged.fixture.tsx", language === "en" ? { ...wide, storage: english } : phone);
+    await app.waitFor("id:followup-notification-unconfirmed");
+    expect(app.count("id:followup-notification-unconfirmed")).toBe(1);
+    expect(app.texts()).toContain(language === "en" ? "Couldn’t confirm that a notification was sent." : "无法确认是否已发送通知。");
+    expect(app.texts()).toContain("大阪机票降到 1980 元了，比上次低 400 元。");
+    expect(calls(app)).not.toContain("POST /followups/");
+  });
+}

@@ -111,7 +111,7 @@ export function seedFollowups(): FollowupView[] {
       history: [
         check(900, "unchanged", "经济舱最低 2380 元"),
         check(540, "unchanged", "经济舱最低 2380 元", { reason: "idle" }),
-        check(180, "changed", MARKUP_OBSERVATION, { note: "大阪机票降到 1980 元了，比上次低 400 元。", evidence: [...MARKUP_EVIDENCE] }),
+        check(180, "changed", MARKUP_OBSERVATION, { note: "大阪机票降到 1980 元了，比上次低 400 元。", evidence: [...MARKUP_EVIDENCE], notification: "unconfirmed" }),
       ],
     },
     {
@@ -558,7 +558,7 @@ export function createFakeDaemon() {
   /** The list as a daemon without check records gives it. */
   const shownFollowups = () => {
     const list = state.noTraces
-      ? followups.map(({ checksMade: _c, backoffMinutes: _b, ...item }) => ({ ...item, history: item.history.map(({ n: _n, hasTrace: _h, ...check }) => check) }))
+      ? followups.map(({ checksMade: _c, backoffMinutes: _b, ...item }) => ({ ...item, history: item.history.map(({ n: _n, hasTrace: _h, notification: _notification, ...check }) => check) }))
       : followups;
     return state.noChecking ? list.map(({ checking: _c, ...item }) => item) : list;
   };

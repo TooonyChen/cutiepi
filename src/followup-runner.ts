@@ -64,8 +64,8 @@ export interface FollowupRunnerDeps {
 	lastPersonAt(): Date | undefined;
 	/** Whether a model is configured, so a session can be created. */
 	ready(): boolean;
-	/** Hands a finding to the front session as a peer result. False when it could not be delivered now. */
-	tell(report: FollowupReport): boolean;
+	/** False only when nothing reached a receiving endpoint. */
+	tell(report: FollowupReport, key: string): boolean;
 	now?: () => Date;
 	log?: (line: string) => void;
 }
@@ -263,17 +263,27 @@ export class FollowupRunner {
 		if (this.timer) clearInterval(this.timer);
 	}
 
-	/** Hands what waits to the front session while it is free. */
 	/**
-	 * Hands what waits to the front session while it is free, oldest first. A finding is kept in the
-	 * store until it has been handed over, so a restart does not lose it, and is removed in the same
-	 * step, so it is handed over once.
+	 * Offers pending findings oldest first. After the attempt is durably claimed,
+	 * only a definite no-receiver result can return it to pending.
 	 */
 	flush(): void {
 		if (this.stopped) return;
-		for (const { key, report } of this.deps.store.pendingFindings()) {
-			if (this.deps.frontBusy() || !this.deps.tell(report)) return;
-			this.deps.store.findingDelivered(key);
+		for (const { key } of this.deps.store.pendingFindings()) {
+			if (this.deps.frontBusy()) return;
+			try {
+				const finding = this.deps.store.reserveFinding(key);
+				if (!finding) continue;
+				if (!this.deps.tell(finding.report, key)) {
+					this.deps.store.releaseUnsentFinding(finding);
+					return;
+				}
+			} catch {
+				// Neither a refused disk write before dispatch nor uncertain dispatch
+				// should escape the timer or disclose internal data.
+				this.deps.log?.("follow-ups: could not confirm the notification handoff");
+				return;
+			}
 		}
 	}
 

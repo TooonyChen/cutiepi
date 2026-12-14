@@ -131,6 +131,9 @@ interface Run {
 	/** Triggers whose results woke this run, with how long a second message about each counts as a duplicate. */
 	keys: Map<string, number>;
 	collected: string[];
+	/** Only set for one exact finding and one complete output in a pure live cycle. */
+	presentation?: { key: string; text: string };
+	presentationDisqualified?: true;
 }
 const newRun = (): Run => ({ userPending: false, peerUrgent: false, keys: new Map(), collected: [] });
 const sendsImmediately = (run: Run): boolean => run.userPending || run.peerUrgent || run.keys.size === 0;
@@ -693,7 +696,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	let retriedAfterSilence = false;
 
 	/** Ends the current run: what was collected about triggered work goes to the outbox as one message. */
-	function closeRun(): void {
+	function closeRun(clean = false): void {
 		const finished = run;
 		run = newRun();
 		if (finished.collected.length > 0) {
@@ -703,6 +706,18 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				key: [...finished.keys.keys()].sort().join("+"),
 				keyWindowMs: Math.max(...finished.keys.values()),
 			});
+		}
+		const owner = finished.presentation;
+		if (
+			clean && owner && !finished.presentationDisqualified && !sendsImmediately(finished) && finished.keys.size === 1 &&
+			(SILENT.test(owner.text) ? finished.collected.length === 0 : finished.collected.length === 1 && finished.collected[0] === owner.text)
+		) {
+			// A durable source bookkeeping failure must not interrupt Pi, regular chat,
+			// or the existing Outbox path. A crash in this gap leaves an honest unknown.
+			setTimeout(() => {
+				try { followups.store.clearFindingUncertainty(owner.key); }
+				catch { log("follow-ups: could not confirm the notification handoff"); }
+			}, 0);
 		}
 	}
 
@@ -716,6 +731,26 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				if (sendsImmediately(run)) to.send({ type: "assistant_delta", text: event.assistantMessageEvent.delta });
 				return;
 			}
+			if (event.type === "agent_end") {
+				// The public Pi event gives *fresh consumed* messages, unlike a
+				// non-waking transcript append or the bus accepting a queued handoff.
+				const messages = event.messages.filter((message) => message.role !== "system");
+				const [input, output] = messages;
+				if (
+					!event.willRetry && messages.length === 2 &&
+					input?.role === "custom" && input.customType === "peer.result" &&
+					output?.role === "assistant" && output.stopReason === "stop"
+				) {
+					const key = followups.presentationKey(input.details);
+					const text = output.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("");
+					if (key && text.trim() && !run.presentation) {
+						run.presentation = { key, text };
+						return;
+					}
+				}
+				run.presentationDisqualified = true;
+				return;
+			}
 			if (event.type === "agent_settled") {
 				lastActivityAt = new Date();
 				// A model chosen during the turn takes over now, before the next one.
@@ -727,9 +762,12 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				// A review that waited for the person is looked at again; it still waits while they write.
 				setTimeout(() => reviews.runner.tick(), 0);
 				// A turn the guard stopped may be started again. What started it still holds then.
-				if (guarding) return;
+				if (guarding) {
+					run.presentationDisqualified = true;
+					return;
+				}
 				retriedAfterSilence = false;
-				closeRun();
+				closeRun(!event.aborted);
 				return;
 			}
 			if (event.type !== "message_end" || event.message.role !== "assistant") return;

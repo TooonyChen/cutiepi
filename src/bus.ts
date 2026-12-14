@@ -42,7 +42,7 @@ export type PeerMessage =
 	 * What a follow-up check found that the front session should know: a result of the runtime's
 	 * read-only checker, which works for the front session without a task in the ledger.
 	 */
-	| { type: "result"; followup: FollowupReport; from: string; to: string };
+	| { type: "result"; followup: FollowupReport; from: string; to: string; presentation?: object };
 
 /** A follow-up check's finding, as the front session reads it. The texts come from the checker and from pages it read. */
 export interface FollowupReport {

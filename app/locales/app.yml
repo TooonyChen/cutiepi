@@ -1868,6 +1868,9 @@ app.followupHistory:
   en: "Recent checks"
   zh: "最近几次检查"
 
+app.followupNotificationUnconfirmed:
+  en: Couldn’t confirm that a notification was sent.
+  zh: 无法确认是否已发送通知。
 app.followupNoChecks:
   en: "Not checked yet."
   zh: "还没检查过。"
