@@ -426,3 +426,26 @@ test("endpoint: the list kept for the saved endpoint goes when another client sa
   await app.keyboard.press("Escape");
   expect(calls(app)).not.toContain('POST /settings/models/list {"which":"background"}');
 });
+
+test("endpoint: 保存 sends only what was changed, also after another client saved another address", async () => {
+  const app = await open("./fixtures/AppModelsMoved.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://llm.example.test/v1");
+  // A key typed alone: the address was not touched, so it follows the one another client saves.
+  await app.type("id:model-main-apiKey", "made-up-key-0007");
+  await app.press("id:model-main-test");
+  await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://moved.example.test/v1");
+  expect(app.value("id:model-main-apiKey")).toBe("made-up-key-0007");
+  await app.press("id:model-main-save");
+  await app.waitUntil(() => calls(app).includes('PATCH /settings {"models":{"main":{"apiKey":"<typed>"}}}'));
+  expect(calls(app)).not.toContain('PATCH /settings {"models":{"main":{"baseUrl"');
+  await app.waitUntil(() => app.value("id:model-main-apiKey") === "");
+  expect(app.value("id:model-main-baseUrl")).toBe("https://moved.example.test/v1");
+  // An address being typed stays the person's when another client saves one, and is what is saved.
+  await app.clear("id:model-main-baseUrl");
+  await app.type("id:model-main-baseUrl", "https://moved.example.test/v2");
+  await app.press("id:model-main-test");
+  await app.wait(300);
+  expect(app.value("id:model-main-baseUrl")).toBe("https://moved.example.test/v2");
+  await app.press("id:model-main-save");
+  await app.waitUntil(() => calls(app).includes('PATCH /settings {"models":{"main":{"baseUrl":"https://moved.example.test/v2"}}}'));
+});

@@ -164,7 +164,7 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   first otherwise; the checker following background tasks; a name typed by hand; the endpoint area (the key never
   shown, 获取模型 and 测试连接 with what is typed, a refusal under its field; a model chosen from the list of an address
   and key not saved saved only with them, in one change; the kept list dropped when another client saves another
-  address); one 高级 per purpose, holding another endpoint
+  address; 保存 sending only what was changed, a key typed alone not sending back an address another client changed); one 高级 per purpose, holding another endpoint
   for background tasks and checks above the limits (named with the model it runs on, shown open by itself when its
   own, back to the same one), the conversation's holding the limits only; daemons from before the checker,
   `inherited`, efforts and model lists; English; a phone.
@@ -383,7 +383,8 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
     `inherited` says the endpoint or key is the purpose's own. The conversation's 高级 holds the two limits only. The
     limits are saved with 保存 (a number that is not one is refused before sending), with 改回跟…一样 for the others.
     Below, **接口**: the main address and the API key (typed masked, never shown or kept; an empty field keeps it),
-    saved with 保存; 获取模型 with what is typed (the pickers then use that list; for an address or key typed and not
+    saved with 保存, which sends only what the person changed (an address not typed in follows the saved one, also
+    while a key is typed); 获取模型 with what is typed (the pickers then use that list; for an address or key typed and not
     saved, only the conversation's picker offers it, and a model chosen there waits, with a line under the row saying
     so, to be saved with the address and key by 保存, its effort too; typing again drops it); a list kept for an
     endpoint goes when its saved address or key changes, here or in another client; 测试连接 with what is typed (the time

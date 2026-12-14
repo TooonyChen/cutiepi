@@ -320,21 +320,50 @@ function createEndpointDraft(onEdit?: () => void) {
   const apiKey = signal("");
   const dirty = signal(false);
   const errors = signal<{ baseUrl?: string; apiKey?: string }>({});
+  /** The saved address, as last heard from the daemon. */
+  let saved = "";
+  /** The person typed in the address since the draft was filled (a key typed alone leaves it the saved one). */
+  let addressTouched = false;
   return {
     baseUrl,
     apiKey,
     dirty,
     errors,
     load(address: string) {
+      saved = address;
+      addressTouched = false;
       baseUrl.set(address);
       apiKey.set("");
       dirty.set(false);
     },
+    /**
+     * The saved address changed (in another client) while something is typed here: an address
+     * the person has not touched follows it, so a key typed alone never carries an old address
+     * back. What came from the address shown before goes with it (`onEdit`).
+     */
+    follow(address: string) {
+      saved = address;
+      if (addressTouched || baseUrl() === address) return;
+      baseUrl.set(address);
+      onEdit?.();
+    },
     set(field: "baseUrl" | "apiKey", value: string) {
       (field === "baseUrl" ? baseUrl : apiKey).set(value);
+      if (field === "baseUrl") addressTouched = true;
       dirty.set(true);
       onEdit?.();
       if (errors()[field]) errors.set({});
+    },
+    /**
+     * Only what the person changed, for a save: the address when they typed another one than the
+     * saved one ("" clears it), the key when one is typed.
+     */
+    changes(): { baseUrl?: string; apiKey?: string } {
+      const out: { baseUrl?: string; apiKey?: string } = {};
+      const typed = baseUrl().trim();
+      if (addressTouched && typed !== saved) out.baseUrl = typed;
+      if (apiKey().trim()) out.apiKey = apiKey().trim();
+      return out;
     },
     /** The values typed, for a test or a list: those not typed are the saved ones. */
     typed(): { baseUrl?: string; apiKey?: string } {
@@ -418,11 +447,16 @@ function OwnEndpoint(props: { which: ModelSlot; models: ModelsState; settings: D
   effect(() => {
     const own = view();
     untracked(() => {
-      if (!draft.dirty()) draft.load(own && !props.models.inherits(props.which, "baseUrl") ? (own.baseUrl ?? "") : "");
+      const address = own && !props.models.inherits(props.which, "baseUrl") ? (own.baseUrl ?? "") : "";
+      if (draft.dirty()) draft.follow(address);
+      else draft.load(address);
     });
   });
   const save = async () => {
-    const typed = draft.typed();
+    // Only what the person changed: an address left alone is not sent back with a new key. An
+    // emptied address is not sent: 改回同一个接口 is the way back to the one followed.
+    const { baseUrl, apiKey } = draft.changes();
+    const typed: ModelPatch = { ...(baseUrl ? { baseUrl } : {}), ...(apiKey ? { apiKey } : {}) };
     if (Object.keys(typed).length === 0) return;
     saving.set(true);
     const result = await props.settings.save({ models: { [props.which]: props.models.withName(props.which, typed) } });
@@ -434,8 +468,8 @@ function OwnEndpoint(props: { which: ModelSlot; models: ModelsState; settings: D
     }
     // Another address or another key is another endpoint: the list kept for the old one goes.
     props.models.forgetList(props.which);
-    draft.dirty.set(false);
-    draft.load(draft.baseUrl());
+    const now = result.view.models[props.which];
+    draft.load(now && !(now.inherited?.includes("baseUrl") ?? false) ? (now.baseUrl ?? "") : "");
     notify(`model-${props.which}`, { tone: "quiet", text: s.saved });
   };
   return (
@@ -841,16 +875,18 @@ function Endpoint(props: { models: ModelsState; settings: DaemonSettings; compac
   effect(() => {
     const main = m.slot("main");
     untracked(() => {
-      if (!draft.dirty()) draft.load(main?.baseUrl ?? "");
+      if (draft.dirty()) draft.follow(main?.baseUrl ?? "");
+      else draft.load(main?.baseUrl ?? "");
     });
   });
   const refuse = (field: string, message: string) => draft.refuse(field, message);
   const save = async () => {
-    const typed = draft.typed();
+    // Only what the person changed: a key typed alone does not send back the address shown,
+    // which another client may have changed since.
+    const { baseUrl, apiKey } = draft.changes();
     const patch: ModelPatch = {};
-    const saved = m.slot("main")?.baseUrl ?? "";
-    if (draft.baseUrl().trim() !== saved) patch.baseUrl = draft.baseUrl().trim() || null;
-    if (typed.apiKey) patch.apiKey = typed.apiKey;
+    if (baseUrl !== undefined) patch.baseUrl = baseUrl || null;
+    if (apiKey) patch.apiKey = apiKey;
     if (Object.keys(patch).length === 0) return;
     // The conversation's model chosen from this endpoint's list goes with it, in the same change.
     const choice = m.draftChoice();
