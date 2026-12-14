@@ -19,7 +19,7 @@ test("conversation: history with day separators, an error row, and a message tha
   await app.type("label:Prompt", "明天几点出发");
   await app.submit("label:Prompt");
   await app.waitFor("text:明天几点出发");
-  expect(calls(app)).toContain('WS {"type":"user_message","text":"明天几点出发"}');
+  expect(calls(app)).toContain('WS {"type":"user_message","text":"明天几点出发"');
   await app.waitUntil(() => app.texts().join(" ").includes("收到：明天几点出发"));
   // The echo settled the bubble: it shows once.
   expect(app.texts().filter((t) => t === "明天几点出发")).toHaveLength(1);
@@ -66,26 +66,47 @@ test("conversation: a lost HTTP response keeps the draft through reconnect witho
 
 test("conversation: tasks as status lines, a waiting task's question card, and stopping it", async () => {
   const app = await open("./fixtures/AppChat.fixture.tsx", wide);
-  await app.waitFor("text:做完了：整理待办");
+  await app.waitFor("text:整理待办");
   await app.waitFor("text:要订带早餐的房间吗？");
-  expect(app.texts()).toContain("订酒店：等你回答");
+  // A task's state is its line's icon, named for screen readers.
+  expect(app.shows("label:等你回答")).toBe(true);
+  expect(app.shows("label:做完了")).toBe(true);
   expect(app.texts()).toContain("1 件事在等你");
   expect(app.texts()).toContain("1 个等你");
-  // The status line opens to the task's story.
-  await app.press("做完了：整理待办");
-  await app.waitUntil(() => app.texts().some((t) => t.includes("结果：整理好了，一共 3 件事。")));
+  // The status line opens the task's page (tests/task.test.tsx); back returns here.
+  await app.press("整理待办");
+  await app.waitFor("id:task-page");
+  await app.waitFor("text:整理好了，一共 3 件事。");
+  await app.press("id:task-back");
+  await app.waitFor("text:要订带早餐的房间吗？");
   // Stop the waiting task from the card's other options.
   await app.press("其他做法");
   await app.press("停止任务");
   await app.press("label:停止任务");
   await app.waitUntil(() => calls(app).includes("POST /tasks/t2/cancel"));
-  await app.waitFor("text:没做成：订酒店");
+  await app.waitFor("label:没做成");
+});
+
+test("conversation: the live question card does not reuse saved text while the new detail arrives", async () => {
+  const app = await open("./fixtures/AppTaskPendingQuestion.fixture.tsx", wide);
+  await app.waitFor("id:task-page");
+  await app.press("id:task-back");
+  await app.press("id:ctl-original-question-id");
+  await app.waitFor("text:要订带早餐的房间吗？");
+  await app.press("id:ctl-new-question-id");
+  await app.waitUntil(() => !app.texts().includes("要订带早餐的房间吗？"));
+  expect(app.shows("id:question-t2")).toBe(true);
+  await app.press("id:ctl-deliver-question");
+  await app.waitFor("text:需要无烟房吗？");
+  expect(app.texts()).not.toContain("要订带早餐的房间吗？");
 });
 
 test("conversation: the browser block takes over and hands back", async () => {
   const app = await open("./fixtures/AppBrowser.fixture.tsx", wide);
   await app.waitFor("text:cutiepi 在操作");
-  expect(app.texts()).toContain("正在用浏览器");
+  // A task holds the browser, but what waits for the person comes first in the header.
+  expect(app.texts()).toContain("1 件事在等你");
+  expect(app.texts()).not.toContain("正在用浏览器");
   expect(app.texts()).toContain("任务 t2 的浏览器");
   await app.press("接管");
   await app.waitFor("text:你在操作，cutiepi 已暂停");
@@ -136,8 +157,11 @@ test("activity: running, watching and finished; stop, run now and delete", async
   // With the trigger gone its task goes back to its own brief.
   expect(app.texts()).not.toContain("大阪机票降价");
   expect(app.texts()).toContain("查机票");
+  // A task's row opens its page, where 停止 asks first.
   await app.press("id:task-t2");
-  await app.press("停止");
+  await app.waitFor("id:task-page");
+  app.onDialog(() => "停止");
+  await app.press("id:task-stop");
   await app.waitUntil(() => calls(app).includes("POST /tasks/t2/cancel"));
 });
 
@@ -195,12 +219,12 @@ test("conversation: a task shows after the reply that handed it off, its card af
   await app.waitFor("text:要订带早餐的房间吗？");
   const texts = app.texts();
   const where = (text: string) => texts.indexOf(text);
-  const order = ["帮我订酒店。", "好，我交给后台去做了。", "订酒店：等你回答", "后台的任务想问你：要订带早餐的房间吗？", "要订带早餐的房间吗？", "模型没有回应，稍后再试。"];
+  const order = ["帮我订酒店。", "好，我交给后台去做了。", "订酒店", "后台的任务想问你：要订带早餐的房间吗？", "要订带早餐的房间吗？", "模型没有回应，稍后再试。"];
   for (const text of order) expect(where(text)).toBeGreaterThan(-1);
   const positions = order.map(where);
   expect(positions).toEqual([...positions].sort((a, b) => a - b));
   // Yesterday's finished task follows yesterday's reply, not the message before it.
-  expect(where("做完了：整理待办")).toBeGreaterThan(where("好，每天早上查一次上海到大阪的票价，比现在低才告诉你。"));
+  expect(where("整理待办")).toBeGreaterThan(where("好，每天早上查一次上海到大阪的票价，比现在低才告诉你。"));
 });
 
 test("composer: no model control and no empty slots, and it is no taller than one line needs", async () => {
@@ -231,7 +255,7 @@ test("header: a refused tidy says why in Chinese, by the daemon's code", async (
   await app.press("label:更多");
   await app.press("id:menu-tidy");
   await app.waitUntil(() => shown.length >= 2);
-  expect(shown[1]).toEqual({ title: "现在不能整理", message: "还有任务在做或在等你回答，做完再整理。" });
+  expect(shown[1]).toEqual({ title: "现在不能整理", message: "有个任务正在启动，稍等再试。" });
 });
 
 test("sidebar and conversation: a titled trigger by its title, an untitled one by its brief", async () => {
@@ -240,7 +264,7 @@ test("sidebar and conversation: a titled trigger by its title, an untitled one b
   await app.waitFor("text:大阪机票降价");
   expect(app.texts()).toContain(shortBrief(diskBrief));
   // The task the titled trigger started is named after it.
-  expect(app.texts()).toContain("做完了：大阪机票降价");
+  expect(app.texts().filter((t) => t === "大阪机票降价")).toHaveLength(2);
 });
 
 test("header: the more menu tidies the context after a confirmation", async () => {

@@ -11,18 +11,34 @@ export interface RecordedRequest {
 	body: Record<string, unknown>;
 	/** The Authorization header the request carried. */
 	authorization: string | null;
+	/** The request asked for the endpoint's own web search (`web_search_options`, or a `web_search` entry in `tools`). */
+	asksSearch: boolean;
 }
+
+/**
+ * How the fake plays an endpoint that has its own web search, for a request that asks for it:
+ * `searches` answers from "search results" and reports the search in `usage` as one gateway does
+ * (`magpie_searches`), with the prompt grown; `refuses` answers 400 naming the field; `ignores`
+ * answers as if the field were not there (the default).
+ */
+export type FakeWebSearch = "searches" | "refuses" | "ignores";
+
+/** What the fake's search finds, unless the responder says otherwise. */
+export const FAKE_SEARCH_ANSWER = "Bun 9.9 was released on 1 December 2026, with a faster installer. Source: https://bun.example/blog/bun-v9.9";
 
 /** What the fake model answers. Tool calls are only supported on the OpenAI wire. */
 export interface FakeReply {
 	text?: string;
 	toolCalls?: Array<{ name: string; args: Record<string, unknown> }>;
-	/** `cached` is the part of `input` that the provider says it read from its prompt cache. */
-	usage?: { input: number; output: number; cached?: number };
-	/** Wait for a fixture to release this reply, independently of other requests. */
-	waitUntil?: Promise<void>;
+	/**
+	 * `cached` is the part of `input` that the provider says it read from its prompt cache.
+	 * `searches` is sent as `magpie_searches`, as one gateway counts its own web searches.
+	 */
+	usage?: { input: number; output: number; cached?: number; searches?: number };
 	/** Wait this long before answering. */
 	delayMs?: number;
+	/** Let a test release this reply after another session has acted. */
+	waitUntil?: Promise<unknown>;
 	/** Never answer. The request stays open until the client gives up or the server stops. */
 	hang?: boolean;
 	/** Start the stream with `text`, then go quiet without ever finishing it. OpenAI wire only. */
@@ -46,6 +62,8 @@ export interface FakeLlm {
 	setModelList(body: unknown, status?: number): void;
 	/** The Authorization header of each `GET /models`, in order. */
 	modelListCalls: Array<string | null>;
+	/** How a request that asks for the endpoint's web search is answered. */
+	setWebSearch(mode: FakeWebSearch): void;
 	stop(): Promise<void>;
 }
 
@@ -80,10 +98,37 @@ function openAiStream(model: string, seq: number, reply: FakeReply): string {
 				completion_tokens: usage.output,
 				total_tokens: usage.input + usage.output,
 				...(usage.cached ? { prompt_tokens_details: { cached_tokens: usage.cached } } : {}),
+				...(usage.searches !== undefined ? { magpie_searches: usage.searches } : {}),
 			},
 		}),
 		sse(undefined, "[DONE]"),
 	].join("");
+}
+
+/** A whole chat completion in one JSON body, for a request with `stream` not true. */
+function openAiCompletion(model: string, reply: FakeReply): Record<string, unknown> {
+	const usage = reply.usage ?? { input: 10, output: 5 };
+	return {
+		id: "chatcmpl-fake",
+		object: "chat.completion",
+		created: 0,
+		model,
+		choices: [{ index: 0, message: { role: "assistant", content: reply.text ?? null }, finish_reason: "stop" }],
+		usage: {
+			prompt_tokens: usage.input,
+			completion_tokens: usage.output,
+			total_tokens: usage.input + usage.output,
+			...(usage.cached ? { prompt_tokens_details: { cached_tokens: usage.cached } } : {}),
+			...(usage.searches !== undefined ? { magpie_searches: usage.searches } : {}),
+		},
+	};
+}
+
+/** Whether a request body asks for the endpoint's own web search. */
+export function asksForSearch(body: Record<string, unknown>): boolean {
+	if (body.web_search_options !== undefined) return true;
+	const tools = Array.isArray(body.tools) ? (body.tools as Array<{ type?: unknown }>) : [];
+	return tools.some((tool) => tool.type === "web_search");
 }
 
 function anthropicStream(model: string, text: string): string {
@@ -119,6 +164,7 @@ export function startFakeLlm(): FakeLlm {
 	let delayMs = 0;
 	let responder: Responder | undefined;
 	let requiredKey: string | undefined;
+	let webSearch: FakeWebSearch = "ignores";
 	let modelList: { body: unknown; status: number } = {
 		body: { object: "list", data: ["fake-chat", "fake-chat-2", "fake-small"].map((id) => ({ id, object: "model", owned_by: "fake" })) },
 		status: 200,
@@ -158,11 +204,25 @@ export function startFakeLlm(): FakeLlm {
 				return Response.json({ error: { message: "Incorrect API key provided.", type: "invalid_request_error" } }, { status: 401 });
 			}
 			const seq = requests.length + 1;
-			const recorded: RecordedRequest = { seq, api, path, body, authorization };
+			const recorded: RecordedRequest = { seq, api, path, body, authorization, asksSearch: asksForSearch(body) };
 			requests.push(recorded);
 			if (delayMs > 0) await Bun.sleep(delayMs);
 
-			const reply = responder?.(recorded) ?? { text: `fake reply #${seq}` };
+			if (recorded.asksSearch && webSearch === "refuses") {
+				const field = body.web_search_options !== undefined ? "web_search_options" : "tools[].type";
+				return Response.json({ error: { message: `Unrecognized request argument supplied: ${field}`, type: "invalid_request_error" } }, { status: 400 });
+			}
+			const scripted = responder?.(recorded);
+			let reply = scripted ?? { text: `fake reply #${seq}` };
+			if (recorded.asksSearch && webSearch === "searches") {
+				// The gateway searched: the results went into the prompt, and usage counts the search.
+				const usage = reply.usage ?? { input: 10, output: 5 };
+				reply = {
+					...reply,
+					...(scripted ? {} : { text: FAKE_SEARCH_ANSWER }),
+					usage: { ...usage, input: usage.input + 3000, searches: usage.searches ?? 1 },
+				};
+			}
 			if (reply.waitUntil) await reply.waitUntil;
 			if (reply.delayMs) await Bun.sleep(reply.delayMs);
 			if (reply.refuse) return Response.json({ error: { message: reply.refuse.message, type: "invalid_request_error" } }, { status: reply.refuse.status });
@@ -199,6 +259,7 @@ export function startFakeLlm(): FakeLlm {
 				});
 				return new Response(open, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
 			}
+			if (api === "openai" && body.stream !== true) return Response.json(openAiCompletion(model, reply));
 			const stream = api === "openai" ? openAiStream(model, seq, reply) : anthropicStream(model, reply.text ?? "");
 			return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
 		},
@@ -218,6 +279,9 @@ export function startFakeLlm(): FakeLlm {
 		},
 		setModelList(body, status = 200) {
 			modelList = { body, status };
+		},
+		setWebSearch(mode) {
+			webSearch = mode;
 		},
 		modelListCalls,
 		async stop() {

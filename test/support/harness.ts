@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import type { ClientMessage, ServerMessage } from "../../src/channel.ts";
 import { type Config, dataPaths } from "../../src/config.ts";
+import { DEFAULT_REVIEW_LIMITS } from "../../src/review-runner.ts";
 import type { FakeLlm } from "./fake-llm.ts";
 
 export function testConfig(
@@ -24,6 +25,8 @@ export function testConfig(
 		limits: { maxLiveSessions: 4, taskTimeoutMs: 30_000, askTimeoutMs: 30_000, taskTokenBudget: 1_000_000, modelSilenceMs: 0, frontTurnTimeoutMs: 0, ...limits },
 		// Automatic rotation is off in tests unless a test turns it on.
 		rotation: { atTokens: 60_000, hardAtTokens: 108_800, quietMs: 0, idleMs: 3_600_000, nightlyHour: -1, checkIntervalMs: 0, recentTurns: 12, ...rotation },
+		// Reviews of finished tasks are off in tests unless a test turns them on: a review is one more session whose requests a test would have to script.
+		reviews: { ...DEFAULT_REVIEW_LIMITS, dailyRuns: 0, checkIntervalMs: 0 },
 	};
 }
 

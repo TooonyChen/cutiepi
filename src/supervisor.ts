@@ -5,8 +5,8 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import { type Bus, type Endpoint, renderAnswer } from "./bus.ts";
-import type { Ledger, Task } from "./ledger.ts";
+import { type Bus, carriesPersonWords, type Endpoint, renderAnswer } from "./bus.ts";
+import type { Ledger, Task, TaskOutcome } from "./ledger.ts";
 import type { PeerOps, SendPeerMessage } from "./peer-tools.ts";
 import {
 	messageWhileWaiting,
@@ -19,7 +19,29 @@ import {
 	UNREAD_PERSON_MESSAGE,
 	UNREAD_REQUESTER_MESSAGE,
 } from "./task-talk.ts";
+import {
+	DELEGATE_WITHOUT_TASK,
+	notYourSubtask,
+	STOP_REASON_CHARS,
+	STOP_WITHOUT_SUBTASKS,
+	stopNeedsPerson,
+	stoppedByParent,
+	stoppedWithParent,
+	subtaskCapRefusal,
+	subtaskDepthRefusal,
+	subtasksRunning,
+	UNREAD_SUBTASK_RESULT,
+} from "./subtasks.ts";
+import { discardTaskArtifacts, prepareTaskExports, snapshotTaskArtifacts } from "./task-artifacts.ts";
 import { sessionEntryCount } from "./transcript.ts";
+
+/** Tokens one model call spent, as the supervisor counts them. */
+export interface Usage {
+	input: number;
+	output: number;
+	cacheRead?: number;
+	cacheWrite?: number;
+}
 
 export interface Limits {
 	maxLiveSessions: number;
@@ -28,6 +50,13 @@ export interface Limits {
 	/** Input plus output tokens a single task may spend. */
 	taskTokenBudget: number;
 }
+
+/** How a detached session ended. `refused`: it never started, for `reason`. */
+export type DetachedOutcome =
+	| { ended: "finished"; tokens: number }
+	| { ended: "timed_out" | "over_budget"; tokens: number }
+	| { ended: "failed"; error: string; tokens: number }
+	| { ended: "refused"; reason: "live_sessions_full" | "shutting_down"; tokens: number };
 
 export interface PeerSession {
 	session: AgentSession;
@@ -46,8 +75,22 @@ interface Worker {
 	disposed: boolean;
 	/** Messages of the requester delivered to the session and not read by it yet. */
 	unreadMessages: number;
-	/** Tokens the task had spent before this opening. The budget applies to each opening. */
-	spentBefore: number;
+	/** Results of the task's subtasks delivered to the session and not read by it yet. */
+	unreadResults: number;
+	/** True until the task prompt of a new task has entered the session: that first user message is the brief, not the person. */
+	awaitingPrompt: boolean;
+	/**
+	 * Whether the session's latest input is the person's own words, which the runtime carried: a
+	 * direct message from the person, a requester's message with the runtime's <person_message>,
+	 * or an answer to its question that holds the person's words. Any other input after it (a
+	 * peer message, a runtime notice) clears it. The rule of the front session's turn (M15).
+	 */
+	personWords: boolean;
+	/**
+	 * Tokens the task and its subtasks had spent before this opening, and the task alone. The
+	 * budget applies to each opening, and a subtask's spending counts against its parent's.
+	 */
+	spentBefore: { tree: number; own: number };
 	/** Settles once the session has been removed from the runtime. */
 	retired: Promise<void>;
 	markRetired: () => void;
@@ -81,11 +124,14 @@ export class Supervisor implements PeerOps {
 			resultsDir: string;
 			/**
 			 * Creates a background session. The supervisor never creates the front session.
-			 * `resumeFile` continues the session of a task that is reopened.
+			 * `resumeFile` continues the session of a task that is reopened. `place.subtask` is true
+			 * for a subtask, whose session gets no tool that starts or writes to a task.
 			 */
-			spawn: (taskId: string, resumeFile?: string) => Promise<PeerSession>;
+			spawn: (taskId: string, resumeFile?: string, place?: { subtask: boolean }) => Promise<PeerSession>;
 			/** Every event of every background session, with the task it works on. */
 			onSessionEvent?: (taskId: string, event: AgentSessionEvent) => void;
+			/** The actual waiting question changed, independently of what is in the ledger. */
+			onPendingQuestionChanged?: (taskId: string) => void;
 			/**
 			 * The reference data a new task starts with: the durable notes, and the person's latest
 			 * message when it belongs with this delegation. Asked once per delegated task, never for a
@@ -121,7 +167,10 @@ export class Supervisor implements PeerOps {
 						break;
 					case "result":
 						// Without a wake the message is stored in the transcript and read on the next turn.
-						peer.sendMessage({ customType: "peer.result", content: text }, { deliverAs: "followUp", triggerTurn: wake });
+						peer.sendMessage(
+							{ customType: "peer.result", content: text, ...("followup" in message && message.presentation ? { details: message.presentation } : {}) },
+							{ deliverAs: "followUp", triggerTurn: wake },
+						);
 						break;
 					case "message":
 						// Read after the step running now, before the next model call; on an idle session it starts a turn.
@@ -133,21 +182,128 @@ export class Supervisor implements PeerOps {
 		return this.deps.bus.register(peer.session.sessionId, endpoint);
 	}
 
+	private pendingFor(taskId: string): [string, PendingQuestion] | undefined {
+		for (const entry of this.pending) if (entry[1].taskId === taskId) return entry;
+		return undefined;
+	}
+
+	/** The same active question that the serialized answer/continue guard checks. */
+	pendingQuestionId(taskId: string): string | undefined {
+		return this.pendingFor(taskId)?.[0];
+	}
+
 	get liveSessions(): number {
 		return this.workers.size;
 	}
 
+	/** Background sessions that run or are being created, task sessions and detached ones alike: what the cap counts. */
+	private occupied(): number {
+		return this.workers.size + this.starting + this.detached.size;
+	}
+
+	// ---------- sessions the runtime runs for itself ----------
+
+	/** Detached sessions running now: follow-up checks. They have no task and count against the cap. */
+	private readonly detached = new Set<AgentSession>();
+
+	/** How many detached sessions run now. */
+	get detachedSessions(): number {
+		return this.detached.size;
+	}
+
+	/**
+	 * Runs one session outside the ledger, for the runtime's own purposes: a follow-up check. It
+	 * takes a place under the cap on live sessions like any background session, and has its own
+	 * time limit and token budget; the session is stopped when it passes either. It has no
+	 * requester and sends nothing on the bus: the caller reads what it handed in.
+	 */
+	async runDetached(spec: {
+		label: string;
+		/** `charge` counts tokens spent outside the session's own model calls (a web search's call) against its budget. */
+		spawn: (charge: (usage: Usage) => void) => Promise<AgentSession>;
+		prompt: string;
+		timeoutMs: number;
+		tokenBudget: number;
+	}): Promise<DetachedOutcome> {
+		if (this.stopped) return { ended: "refused", reason: "shutting_down", tokens: 0 };
+		if (this.occupied() >= this.deps.limits.maxLiveSessions) return { ended: "refused", reason: "live_sessions_full", tokens: 0 };
+		// The place is taken before the first await, as in delegate.
+		this.starting++;
+		/** Set once the session exists, so a charge during its creation can still stop it. */
+		let current: AgentSession | undefined;
+		let tokens = 0;
+		let stoppedFor: "timed_out" | "over_budget" | undefined;
+		const stop = (why: "timed_out" | "over_budget") => {
+			if (stoppedFor) return;
+			stoppedFor = why;
+			this.deps.log?.(`${spec.label}: stopped, ${why === "timed_out" ? `it ran past ${Math.round(spec.timeoutMs / 1000)} seconds` : `it spent ${tokens} tokens, past its budget of ${spec.tokenBudget}`}`);
+			current?.abort().catch(() => undefined);
+		};
+		const charge = (usage: Usage) => {
+			tokens += usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0) + usage.output;
+			if (tokens > spec.tokenBudget) stop("over_budget");
+		};
+		let session: AgentSession;
+		try {
+			session = await spec.spawn(charge);
+			current = session;
+		} catch (error) {
+			return { ended: "failed", error: `the session could not be created: ${errorText(error)}`, tokens: 0 };
+		} finally {
+			this.starting--;
+		}
+		if (this.stopped) {
+			session.dispose();
+			return { ended: "refused", reason: "shutting_down", tokens: 0 };
+		}
+		this.detached.add(session);
+		const unsubscribe = session.subscribe((event) => {
+			if (event.type !== "message_end" || event.message.role !== "assistant") return;
+			charge(event.message.usage);
+		});
+		const timer = setTimeout(() => stop("timed_out"), spec.timeoutMs);
+		this.stopDetached.set(session, () => session.abort().catch(() => undefined));
+		try {
+			await session.prompt(spec.prompt, { expandPromptTemplates: false });
+			if (stoppedFor) return { ended: stoppedFor, tokens };
+			if (this.stopped) return { ended: "refused", reason: "shutting_down", tokens };
+			const last = session.messages[session.messages.length - 1];
+			if (last?.role === "assistant" && last.stopReason === "error") return { ended: "failed", error: `the model request failed: ${last.errorMessage ?? "unknown error"}`, tokens };
+			return { ended: "finished", tokens };
+		} catch (error) {
+			return stoppedFor ? { ended: stoppedFor, tokens } : { ended: "failed", error: errorText(error), tokens };
+		} finally {
+			clearTimeout(timer);
+			unsubscribe();
+			this.stopDetached.delete(session);
+			this.detached.delete(session);
+			session.dispose();
+		}
+	}
+
+	/** How to stop each detached session at shutdown. */
+	private readonly stopDetached = new Map<AgentSession, () => void>();
+
 	// ---------- operations behind the peer tools ----------
 
-	/** `origin` names the trigger that started the task, when it was not the caller's own idea. */
-	async delegate(callerId: string, brief: string, origin?: string): Promise<{ taskId: string }> {
+	/**
+	 * `origin` names the trigger that started the task, when it was not the caller's own idea.
+	 * `toolCallId` is the delegate call that asked for it. A background session that delegates
+	 * starts a subtask of its own task; a session that works on a subtask is refused.
+	 */
+	async delegate(callerId: string, brief: string, options: { origin?: string; toolCallId?: string } = {}): Promise<{ taskId: string }> {
 		const { ledger, bus, limits } = this.deps;
+		const { origin, toolCallId } = options;
 		if (this.stopped) throw new Error("The assistant is shutting down. No new tasks can be started.");
+		// One level, by construction: the session of a subtask is not offered delegate, and is refused here anyway.
+		const own = this.ownTask(callerId);
+		if (own === null) throw new Error(DELEGATE_WITHOUT_TASK);
+		if (own?.parent) throw new Error(subtaskDepthRefusal(own.id, own.parent));
 		if (!brief.trim()) throw new Error("The brief is empty.");
-		const live = this.workers.size + this.starting;
+		const live = this.occupied();
 		if (live >= limits.maxLiveSessions) {
 			throw new Error(
-				`${live} background sessions are already running, which is the limit. Wait for one to finish, then delegate again.`,
+				own ? subtaskCapRefusal(live) : `${live} background sessions are already running, which is the limit. Wait for one to finish, then delegate again.`,
 			);
 		}
 
@@ -157,7 +313,14 @@ export class Supervisor implements PeerOps {
 		try {
 			const taskId = ledger.allocateTaskId();
 			const resultPath = join(this.deps.resultsDir, `${taskId}.md`);
-			const peer = await this.deps.spawn(taskId).catch((error: unknown) => {
+			let exportPath: string | undefined;
+			try {
+				exportPath = prepareTaskExports(this.deps.resultsDir, taskId);
+			} catch (error) {
+				// Downloads are optional. A text-only result still works with the standard result path.
+				this.deps.log?.(`task ${taskId} export directory unavailable: ${errorText(error)}`);
+			}
+			const peer = await this.deps.spawn(taskId, undefined, { subtask: own !== undefined }).catch((error: unknown) => {
 				throw new Error(`The background session could not be created: ${errorText(error)}`);
 			});
 			const assignee = peer.session.sessionId;
@@ -169,19 +332,41 @@ export class Supervisor implements PeerOps {
 				resultPath,
 				...(peer.session.sessionFile ? { transcript: peer.session.sessionFile } : {}),
 				...(origin ? { origin } : {}),
+				...(own ? { parent: own.id, ...(toolCallId ? { callId: toolCallId } : {}) } : {}),
 			});
 
-			this.startWorker(taskId, peer, 0);
+			this.startWorker(taskId, peer, { tree: 0, own: 0 });
 			const reference = this.deps.taskReference?.(callerId, origin) ?? {};
-			bus.send({ type: "task", taskId, from: callerId, to: assignee, brief, resultPath, ...reference });
+			// The person's words are attached only to what the front session sends; a subtask's prompt never carries them.
+			if (own) delete reference.personMessage;
+			bus.send({ type: "task", taskId, from: callerId, to: assignee, brief, resultPath, ...(exportPath ? { exportPath } : {}), ...reference });
 			return { taskId };
 		} finally {
 			this.starting--;
 		}
 	}
 
+	/**
+	 * The task the caller works on: undefined when the caller is not a background session (the
+	 * front session), null when it is one but works on no running task.
+	 */
+	private ownTask(callerId: string): Task | null | undefined {
+		const { ledger } = this.deps;
+		const running = ledger.runningTaskOf(callerId);
+		if (running) return running;
+		return ledger.list().some((task) => task.assignee === callerId) ? null : undefined;
+	}
+
+	/**
+	 * The person's latest message, to attach to what the caller sends. Only ever for the front
+	 * session: the runtime carries the person's words to the tasks it started, never further down.
+	 */
+	private personWordsFor(callerId: string): string | undefined {
+		return this.ownTask(callerId) === undefined ? this.deps.personMessage?.(callerId) : undefined;
+	}
+
 	/** Puts a session to work on a task: its limits, its inbox, and what is watched of it. */
-	private startWorker(taskId: string, peer: PeerSession, spentBefore: number): Worker {
+	private startWorker(taskId: string, peer: PeerSession, spentBefore: Worker["spentBefore"]): Worker {
 		const { limits } = this.deps;
 		let markRetired = () => {};
 		const retired = new Promise<void>((resolve) => {
@@ -199,15 +384,21 @@ export class Supervisor implements PeerOps {
 			nudged: false,
 			disposed: false,
 			unreadMessages: 0,
+			unreadResults: 0,
+			awaitingPrompt: !this.deps.ledger.get(taskId)?.events?.some((event) => event.kind === "reopened"),
+			personWords: false,
 			spentBefore,
 			retired,
 			markRetired,
 		};
 		worker.unsubscribe = peer.session.subscribe((event) => {
+			if (event.type === "message_end") this.notePersonWords(worker, event.message);
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				this.recordSpend(worker, event.message.usage);
 			} else if (event.type === "message_start" && event.message.role === "custom" && event.message.customType === "peer.message") {
 				worker.unreadMessages = Math.max(0, worker.unreadMessages - 1);
+			} else if (event.type === "message_start" && event.message.role === "custom" && event.message.customType === "peer.result") {
+				worker.unreadResults = Math.max(0, worker.unreadResults - 1);
 			} else if (event.type === "agent_settled") {
 				this.onSettled(worker);
 			}
@@ -215,6 +406,27 @@ export class Supervisor implements PeerOps {
 		});
 		this.workers.set(taskId, worker);
 		return worker;
+	}
+
+	/** Keeps track of whether a session's latest input is the person's own words. See `Worker.personWords`. */
+	private notePersonWords(worker: Worker, message: Extract<AgentSessionEvent, { type: "message_end" }>["message"]): void {
+		const text = (content: unknown) =>
+			typeof content === "string"
+				? content
+				: Array.isArray(content)
+					? content.map((block: { type?: string; text?: string }) => (block.type === "text" ? (block.text ?? "") : "")).join("\n")
+					: "";
+		if (message.role === "user") {
+			// The first user message of a new task is its prompt, written by the runtime from the brief.
+			if (worker.awaitingPrompt) {
+				worker.awaitingPrompt = false;
+				worker.personWords = false;
+			} else worker.personWords = true;
+		} else if (message.role === "custom") {
+			worker.personWords = message.customType === "peer.message" && carriesPersonWords("message", text(message.content));
+		} else if (message.role === "toolResult" && message.toolName === "ask" && !message.isError) {
+			worker.personWords = carriesPersonWords("answer", text(message.content));
+		}
 	}
 
 	/** Whether the task's session is running in this daemon right now. */
@@ -231,6 +443,7 @@ export class Supervisor implements PeerOps {
 		return new Promise<string>((resolve, reject) => {
 			const settle: PendingQuestion["settle"] = (outcome) => {
 				if (!this.pending.delete(questionId)) return;
+				this.deps.onPendingQuestionChanged?.(task.id);
 				clearTimeout(timer);
 				signal?.removeEventListener("abort", onAbort);
 				if ("answer" in outcome) resolve(outcome.answer);
@@ -246,6 +459,7 @@ export class Supervisor implements PeerOps {
 			}, limits.askTimeoutMs);
 
 			this.pending.set(questionId, { taskId: task.id, settle });
+			this.deps.onPendingQuestionChanged?.(task.id);
 			signal?.addEventListener("abort", onAbort, { once: true });
 
 			const delivered = bus.send({
@@ -279,21 +493,37 @@ export class Supervisor implements PeerOps {
 				`Question ${questionId} is no longer waiting for an answer. It was already answered, it timed out, or task ${found.task.id} has ended.`,
 			);
 		}
-		const personMessage = this.deps.personMessage?.(callerId);
+		const personMessage = this.personWordsFor(callerId);
 		this.deps.ledger.answerQuestion(questionId, text, "requester", { withPersonMessage: Boolean(personMessage?.trim()) });
 		waiting.settle({ answer: renderAnswer({ by: "requester", text, personMessage }) });
 	}
 
-	report(callerId: string, summary: string, status: "done" | "failed"): { taskId: string } {
+	report(callerId: string, summary: string, status: "done" | "failed", files: readonly string[] = []): { taskId: string } {
 		const task = this.deps.ledger.runningTaskOf(callerId);
 		if (!task) throw new Error("report is only available while you are working on a delegated task.");
+		// A subtask's result would reach a closed task, and the subtask would be stopped with it. The task waits for them.
+		const running = this.deps.ledger.subtasksOf(task.id).filter((subtask) => subtask.status === "running");
+		if (running.length > 0) throw new Error(subtasksRunning(running.map((subtask) => subtask.id)));
 		// A message of the person or the requester that is still queued would be read only after
 		// the task is closed, and its answer would reach nobody. The session reads it first.
 		const worker = this.workers.get(task.id);
 		const person = (worker?.session.getSteeringMessages().length ?? 0) > 0;
 		const requester = (worker?.unreadMessages ?? 0) > 0;
 		if (person || requester) throw new Error(person && requester ? UNREAD_MESSAGES : person ? UNREAD_PERSON_MESSAGE : UNREAD_REQUESTER_MESSAGE);
-		this.close(task.id, status === "done" ? { status, summary } : { status, failure: "reported as failed by the session", summary });
+		if ((worker?.unreadResults ?? 0) > 0) throw new Error(UNREAD_SUBTASK_RESULT);
+		const staged = snapshotTaskArtifacts(this.deps.resultsDir, task.id, files, task.artifacts ?? []);
+		const artifacts = staged.length ? { artifacts: staged } : {};
+		try {
+			if (!this.close(task.id, status === "done" ? { status, summary, ...artifacts } : { status, failure: "reported as failed by the session", summary, ...artifacts })) {
+				throw new Error("The task was already closed.");
+			}
+		} catch (error) {
+			// Disk failure leaves the task unchanged. If something after the commit (such as
+			// a feed listener or the result notification) threw, these IDs are already live.
+			const committed = new Set(this.deps.ledger.get(task.id)?.artifacts?.map(({ id }) => id));
+			discardTaskArtifacts(this.deps.resultsDir, task.id, staged.filter(({ id }) => !committed.has(id)));
+			throw error;
+		}
 		return { taskId: task.id };
 	}
 
@@ -304,8 +534,8 @@ export class Supervisor implements PeerOps {
 	 * answered with them; a task at work gets them as a user message that steers it; a task
 	 * that has finished is reopened with them. The runtime's limits apply as always.
 	 */
-	talk(taskId: string, text: string): Promise<TalkResult> {
-		return this.inTurn(taskId, () => this.talkInTurn(taskId, { by: "person", text }));
+	talk(taskId: string, text: string, expectedQuestionId?: string | null): Promise<TalkResult> {
+		return this.inTurn(taskId, () => this.talkInTurn(taskId, { by: "person", text }, expectedQuestionId));
 	}
 
 	/**
@@ -317,7 +547,7 @@ export class Supervisor implements PeerOps {
 	async message(callerId: string, taskId: string, text: string): Promise<{ outcome: "steered" | "reopened" }> {
 		if (!text.trim()) throw new Error("The message is empty.");
 		// Taken now, while the turn the caller writes in is the one that decides it.
-		const personMessage = this.deps.personMessage?.(callerId);
+		const personMessage = this.personWordsFor(callerId);
 		const result = await this.inTurn(taskId, () => this.talkInTurn(taskId, { by: "requester", callerId, text, personMessage }));
 		if ("refused" in result) {
 			if (result.refused === "unknown_task") throw new Error(`There is no task ${taskId}.`);
@@ -330,6 +560,8 @@ export class Supervisor implements PeerOps {
 	/** Whether the caller may write to the task: it is the task's requester, or stands in for one that is gone. */
 	private mayWrite(callerId: string, task: Task): boolean {
 		if (task.requester === callerId) return true;
+		// A subtask belongs to its parent task: nobody stands in for it.
+		if (task.parent) return false;
 		return !this.deps.bus.has(task.requester) && this.deps.fallbackRequester?.() === callerId;
 	}
 
@@ -354,7 +586,7 @@ export class Supervisor implements PeerOps {
 	private readonly talking = new Map<string, Promise<void>>();
 
 	/** Handles one message to a task, in its turn. Throws when the requester may not write to it. */
-	private async talkInTurn(taskId: string, writer: Writer): Promise<TalkResult> {
+	private async talkInTurn(taskId: string, writer: Writer, expectedQuestionId?: string | null): Promise<TalkResult> {
 		const { ledger } = this.deps;
 		if (this.stopped) return { refused: "shutting_down" };
 		if (!ledger.get(taskId)) return { refused: "unknown_task" };
@@ -363,8 +595,13 @@ export class Supervisor implements PeerOps {
 			throw new Error(`Task ${taskId} was not delegated by you, so you cannot write to it.`);
 		}
 
+		const question = task.status === "running" ? this.pendingFor(taskId) : undefined;
+		// A task-view answer belongs to the exact question the person saw, not to the
+		// next one another device, the requester or a timeout let the task ask.
+		// null is a task-view draft written without a question; undefined keeps the
+		// ordinary message semantics for legacy clients and non-task-page channels.
+		if (expectedQuestionId !== undefined && (question?.[0] ?? null) !== expectedQuestionId) return { refused: "question_changed" };
 		if (task.status === "running") {
-			const question = [...this.pending.entries()].find(([, waiting]) => waiting.taskId === taskId);
 			if (question) {
 				const [questionId, waiting] = question;
 				if (writer.by === "requester") throw new Error(messageWhileWaiting(taskId, questionId));
@@ -426,14 +663,16 @@ export class Supervisor implements PeerOps {
 		const task = ledger.get(taskId) as Task;
 		if (this.stopped) return Promise.resolve({ refused: "shutting_down" });
 		if (!task.transcript || !existsSync(task.transcript)) return Promise.resolve({ refused: "transcript_missing" });
-		if (this.workers.size + this.starting >= limits.maxLiveSessions) return Promise.resolve({ refused: "live_sessions_full" });
+		// A subtask runs only while its parent task runs, so nothing is left running when a parent ends.
+		if (task.parent && ledger.get(task.parent)?.status !== "running") return Promise.resolve({ refused: "parent_not_running" });
+		if (this.occupied() >= limits.maxLiveSessions) return Promise.resolve({ refused: "live_sessions_full" });
 
 		// The slot is taken before the first await, as in delegate.
 		this.starting++;
 		return (async (): Promise<TalkResult> => {
 			let peer: PeerSession;
 			try {
-				peer = await this.deps.spawn(taskId, task.transcript);
+				peer = await this.deps.spawn(taskId, task.transcript, { subtask: task.parent !== undefined });
 			} catch (error) {
 				return { refused: "reopen_failed", detail: errorText(error) };
 			}
@@ -442,10 +681,11 @@ export class Supervisor implements PeerOps {
 				return { refused: this.stopped ? "shutting_down" : "reopen_failed" };
 			}
 			// The result goes where it went before, unless that session is gone, as a front session is after a rotation.
+			// A subtask's result always goes to its parent task.
 			const fallback = this.deps.fallbackRequester?.();
-			const requester = !bus.has(task.requester) && fallback ? fallback : undefined;
+			const requester = !task.parent && !bus.has(task.requester) && fallback ? fallback : undefined;
 			ledger.reopen(taskId, { anchor: peer.session.sessionManager.getEntryCount(), by: writer.by, ...(requester ? { requester } : {}) });
-			const worker = this.startWorker(taskId, peer, task.tokens.input + task.tokens.output);
+			const worker = this.startWorker(taskId, peer, { tree: ledger.treeTokens(taskId), own: task.tokens.input + task.tokens.output });
 			// The notice is written to the idle session without starting a turn, so it comes before the message.
 			const notice = writer.by === "person" ? REOPENED_NOTICE : REOPENED_BY_REQUESTER_NOTICE;
 			worker.sendMessage({ customType: "runtime.notice", content: notice }, { deliverAs: "steer", triggerTurn: false });
@@ -497,7 +737,7 @@ export class Supervisor implements PeerOps {
 			this.deps.fallbackRequester?.() === callerId
 				? ledger
 						.list()
-						.filter((task) => task.requester !== callerId && !bus.has(task.requester))
+						.filter((task) => task.requester !== callerId && !task.parent && !bus.has(task.requester))
 						.slice(-INHERITED_TASKS_SHOWN)
 				: [];
 		const tasks = [...inherited, ...own];
@@ -520,6 +760,26 @@ export class Supervisor implements PeerOps {
 		return this.deps.ledger.setProgress(task.id, note) as string;
 	}
 
+	/**
+	 * A parent stops one of its running subtasks, which only the person can decide: the runtime
+	 * carries it out only while the parent's latest input is the person's own words, which the
+	 * runtime carried (see `Worker.personWords`). No agent decides whether another lives; the
+	 * person does, and the parent carries it out. The subtask is cancelled as the person's cancel
+	 * would; its result is recorded for the parent without waking it.
+	 */
+	async stopSubtask(callerId: string, taskId: string, reason: string): Promise<{ taskId: string }> {
+		const own = this.ownTask(callerId);
+		if (!own || own.parent) throw new Error(STOP_WITHOUT_SUBTASKS);
+		const task = this.deps.ledger.get(taskId);
+		if (!task || task.parent !== own.id) throw new Error(notYourSubtask(taskId, own.id));
+		if (task.status !== "running") throw new Error(`Subtask ${taskId} is not running any more, so there is nothing to stop.`);
+		if (!this.workers.get(own.id)?.personWords) throw new Error(stopNeedsPerson(taskId));
+		const line = reason.replace(/\s+/g, " ").trim() || "no reason given";
+		const short = line.length > STOP_REASON_CHARS ? `${line.slice(0, STOP_REASON_CHARS - 3)}...` : line;
+		await this.fail(taskId, stoppedByParent(own.id, short), { stoppedByParent: true });
+		return { taskId };
+	}
+
 	// ---------- supervision ----------
 
 	/** Ends a running task from the outside and stops its session. Returns false if it was not running. */
@@ -536,6 +796,7 @@ export class Supervisor implements PeerOps {
 		for (const question of [...this.pending.values()]) {
 			question.settle({ error: new Error("The assistant is shutting down.") });
 		}
+		for (const stop of this.stopDetached.values()) stop();
 		await Promise.all([...this.workers.values()].map((worker) => this.retire(worker, true)));
 	}
 
@@ -545,17 +806,22 @@ export class Supervisor implements PeerOps {
 		return worker && !worker.disposed ? worker.session.sessionManager.getEntryCount() : sessionEntryCount(task.transcript);
 	}
 
-	private async fail(taskId: string, failure: string): Promise<boolean> {
-		const closed = this.close(taskId, { status: "failed", failure });
+	private async fail(taskId: string, failure: string, options: { stoppedByParent?: true } = {}): Promise<boolean> {
+		const closed = this.close(taskId, { status: "failed", failure, ...options }, options.stoppedByParent ? { wake: false } : {});
 		const worker = this.workers.get(taskId);
 		if (worker) await this.retire(worker, true);
 		return closed;
 	}
 
-	/** Records the outcome and tells the requester. The first outcome wins. */
+	/**
+	 * Records the outcome and tells the requester. The first outcome wins. The task's running
+	 * subtasks are stopped with it, so no subtask outlives its parent. `notify: false` tells nobody:
+	 * a subtask stopped with its parent, whose session is going away.
+	 */
 	private close(
 		taskId: string,
-		outcome: { status: "done"; summary: string } | { status: "failed"; failure: string; summary?: string },
+		outcome: TaskOutcome,
+		{ notify = true, wake = true }: { notify?: boolean; wake?: boolean } = {},
 	): boolean {
 		const { ledger, bus } = this.deps;
 		const open = ledger.get(taskId);
@@ -569,6 +835,12 @@ export class Supervisor implements PeerOps {
 		for (const question of [...this.pending.values()]) {
 			if (question.taskId === taskId) question.settle({ error: new Error("The task has ended.") });
 		}
+		for (const subtask of ledger.subtasksOf(taskId)) {
+			if (subtask.status !== "running") continue;
+			this.close(subtask.id, { status: "failed", failure: stoppedWithParent(taskId, outcome) }, { notify: false });
+			const running = this.workers.get(subtask.id);
+			if (running) void this.retire(running, true);
+		}
 
 		const summary =
 			outcome.status === "done"
@@ -579,29 +851,75 @@ export class Supervisor implements PeerOps {
 			mkdirSync(dirname(task.resultPath), { recursive: true });
 			writeFileSync(task.resultPath, `${summary}\n`);
 		}
-		bus.send({
-			type: "result",
-			taskId,
-			from: task.assignee,
-			to: task.requester,
-			status: outcome.status,
-			summary,
-			resultPath: task.resultPath,
-			...(task.origin && !reopened ? { trigger: task.origin } : {}),
-		});
+		if (!notify) return true;
+		// A subtask's result wakes its parent's session: new input, so it may be reminded to report once more.
+		// A subtask the parent stopped itself is recorded without a wake: the parent knows, and need not read it before it reports.
+		const parent = task.parent && wake ? this.workers.get(task.parent) : undefined;
+		if (parent) {
+			parent.nudged = false;
+			parent.unreadResults++;
+		}
+		const sent = bus.send(
+			{
+				type: "result",
+				taskId,
+				from: task.assignee,
+				to: task.requester,
+				status: outcome.status,
+				summary,
+				resultPath: task.resultPath,
+				...(task.origin && !reopened ? { trigger: task.origin } : {}),
+			},
+			{ wake },
+		);
+		if (parent && !sent) parent.unreadResults--;
 		return true;
 	}
 
-	private recordSpend(worker: Worker, usage: { input: number; output: number; cacheRead?: number; cacheWrite?: number }): void {
+	/**
+	 * Leaves a record in the session of a subtask's parent task, without starting a turn: what the
+	 * person said to the subtask directly (built by the bus module). Returns false when the task is
+	 * no subtask or its parent's session is not running.
+	 */
+	recordForParent(taskId: string, text: string): boolean {
+		const parentId = this.deps.ledger.get(taskId)?.parent;
+		const parent = parentId ? this.workers.get(parentId) : undefined;
+		if (!parent || parent.disposed) return false;
+		// Stored at once when the session is idle, after its turn when it works. Never starts a turn.
+		parent.sendMessage({ customType: "runtime.notice", content: text }, { deliverAs: "followUp", triggerTurn: false });
+		return true;
+	}
+
+	/**
+	 * Counts tokens a task spent outside its session's own model calls (a web search's call to
+	 * the endpoint) against the task's budget, as if the session had spent them.
+	 */
+	chargeTask(taskId: string, usage: Usage): void {
+		const worker = this.workers.get(taskId);
+		if (worker) this.recordSpend(worker, usage);
+	}
+
+	private recordSpend(worker: Worker, usage: Usage): void {
 		// A provider with prompt caching reports only the uncached part as input. What the
 		// model read from or wrote to the cache was still processed, so it counts.
 		const input = usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
 		const task = this.deps.ledger.addTokens(worker.taskId, { input, output: usage.output });
+		this.checkBudget(worker);
+		// A subtask spends from its parent's budget as it goes.
+		const parent = task.parent ? this.workers.get(task.parent) : undefined;
+		if (parent) this.checkBudget(parent);
+	}
+
+	/** Stops a task, and with it its subtasks, once it and they together spent more than the budget in this opening. */
+	private checkBudget(worker: Worker): void {
+		const { ledger, limits } = this.deps;
+		const task = ledger.get(worker.taskId);
+		if (!task || task.status !== "running" || worker.disposed) return;
 		// Each opening of a task has the whole budget: a reopening is a new request, of the person or of the requester.
-		const spent = task.tokens.input + task.tokens.output - worker.spentBefore;
-		if (task.status === "running" && spent > this.deps.limits.taskTokenBudget) {
-			void this.kill(worker.taskId, `token budget of ${this.deps.limits.taskTokenBudget} exceeded (${spent} spent)`);
-		}
+		const spent = ledger.treeTokens(task.id) - worker.spentBefore.tree;
+		if (spent <= limits.taskTokenBudget) return;
+		const bySubtasks = spent - (task.tokens.input + task.tokens.output - worker.spentBefore.own);
+		void this.kill(worker.taskId, `token budget of ${limits.taskTokenBudget} exceeded (${spent} spent${bySubtasks > 0 ? `, ${bySubtasks} of it by its subtasks` : ""})`);
 	}
 
 	/** The session has stopped working. Either its task is closed, or it forgot to report. */
@@ -617,6 +935,8 @@ export class Supervisor implements PeerOps {
 			void this.fail(worker.taskId, `the model request failed: ${last.errorMessage ?? "unknown error"}`);
 			return;
 		}
+		// A task whose subtasks run is waiting for their results, which wake it. Its time limit keeps running.
+		if (this.deps.ledger.subtasksOf(worker.taskId).some((subtask) => subtask.status === "running")) return;
 		if (!worker.nudged) {
 			worker.nudged = true;
 			// Sent after the settled callback has returned, not from inside it. A runtime notice and

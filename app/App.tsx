@@ -2,12 +2,13 @@
 // and its memory. This is the app's entry; the component gallery is
 // Gallery.tsx.
 
-import { View, mount, signal } from "nsh";
+import { View, mount, platform, signal } from "nsh";
 import { type Connection, ApiError, createApi, normalizeAddress } from "./data/api";
 import { type PrefsStore, loadPrefs } from "./data/prefs";
 import { type ConnectionCheckResult, createConnectionActions, defaultAddress, loadConnection } from "./data/settings";
 import { type Store, createStore } from "./data/store";
 import { httpFetch, socketOpener } from "./data/transport";
+import { webRecorder, webRecorderAvailable } from "./data/webRecorder";
 import { ConnectForm } from "./screens/ConnectForm";
 import { Main } from "./screens/Main";
 import { s } from "./strings";
@@ -25,7 +26,9 @@ export async function check(connection: Connection): Promise<ConnectionCheckResu
 }
 
 function makeStore(connection: Connection): Store {
-  return createStore({ api: createApi(connection, httpFetch), openSocket: socketOpener(connection) });
+  // The microphone only on the web, where the browser's capture is reachable (data/webRecorder.ts).
+  const recorder = platform.os === "web" && webRecorderAvailable() ? webRecorder : undefined;
+  return createStore({ api: createApi(connection, httpFetch), openSocket: socketOpener(connection), ...(recorder ? { recorder } : {}) });
 }
 
 function App() {

@@ -63,6 +63,7 @@ ws.addEventListener("message", (event) => {
 			break;
 		case "tasks":
 		case "triggers":
+		case "followups":
 		case "notice":
 		case "task_message_outcome":
 			console.log(`\n${renderServerMessage(message)}`);

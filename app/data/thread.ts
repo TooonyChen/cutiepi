@@ -39,6 +39,8 @@ export function arrangeThread(messages: readonly Message[], tasks: readonly Task
   const first = messages[0];
   const events: TaskEntry[] = [];
   for (const task of tasks) {
+    // A subtask belongs to its parent task: nothing it does shows in the conversation.
+    if (task.parent) continue;
     if (first && hasOlder && time(task.createdAt) < time(first.at)) continue;
     events.push({ kind: "task", at: task.createdAt, task });
     // The task's last change while it waits is the question being asked.

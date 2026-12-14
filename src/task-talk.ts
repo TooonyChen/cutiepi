@@ -14,18 +14,21 @@ export type TalkOutcome =
 /** Why a message to a task was not delivered. One value per cause; clients may rely on them. */
 export type TalkRefusal =
 	| "unknown_task"
+	| "question_changed"
 	| "task_not_live"
 	| "task_busy"
 	| "shutting_down"
 	| "no_model"
 	| "live_sessions_full"
 	| "transcript_missing"
-	| "reopen_failed";
+	| "reopen_failed"
+	| "parent_not_running";
 
 export type TalkResult = TalkOutcome | { refused: TalkRefusal; detail?: string };
 
 export const TALK_REFUSAL_REASONS: Record<TalkRefusal, string> = {
 	unknown_task: "There is no such task.",
+	question_changed: "What the task is waiting for changed. Nothing was sent to the task.",
 	task_not_live: "The task is marked as running, but its session is not running in this daemon.",
 	task_busy: "The task's session is just finishing. Try again in a moment.",
 	shutting_down: "The assistant is shutting down.",
@@ -33,6 +36,7 @@ export const TALK_REFUSAL_REASONS: Record<TalkRefusal, string> = {
 	live_sessions_full: "As many background sessions are running as the limit allows. Wait for one to finish, or stop one, and try again.",
 	transcript_missing: "The task's session file is gone, so the task cannot be continued.",
 	reopen_failed: "The task's session could not be started again.",
+	parent_not_running: "This task is a subtask, and the task that started it has finished. A subtask runs only while its parent task runs: write to the parent task instead, which can continue its subtask.",
 };
 
 /** Added to the instructions of every background session. */

@@ -4,6 +4,7 @@
 // opens the task's detail steps. The original scripts the statuses on a timer;
 // here each row's status is a prop.
 
+import type { JSX } from "nsh";
 import { Canvas, Text, View, createMotion, signal } from "nsh";
 import { Button, Collapsible } from "nsh/base";
 import { fadeIn, fadeUp, popIn } from "../theme/motion";
@@ -54,6 +55,16 @@ export type TaskRowsProps = {
   onAction?: (rowKey: string, actionKey: string) => void;
   /** Hide the retry control on failed rows. */
   noRetry?: boolean;
+  /**
+   * A small element in a row's header, before its amount (the app: a parent task's subtask count
+   * and their state icons). An extension for the app, see PORTING.md.
+   */
+  renderMarker?: (row: TaskRow) => JSX.Element | undefined;
+  /**
+   * What an open row shows under its detail text, made only while it is open (the app: a parent
+   * task's subtasks, each opening its page). An extension for the app, see PORTING.md.
+   */
+  renderContent?: (row: TaskRow) => JSX.Element | undefined;
   class?: string;
 };
 
@@ -141,6 +152,8 @@ function Row(props: {
   onRetry: () => void;
   onAction: (key: string) => void;
   noRetry: boolean;
+  renderMarker?: (row: TaskRow) => JSX.Element | undefined;
+  renderContent?: (row: TaskRow) => JSX.Element | undefined;
 }) {
   const m = createMotion({ enter: fadeUp({ duration: 450, delay: props.index * 80 }) });
   const status = () => props.row.status;
@@ -163,6 +176,7 @@ function Row(props: {
               {props.row.detailText ? (
                 <Text class="select-text text-[12.5px] leading-[20px] text-ink-2">{props.row.detailText}</Text>
               ) : null}
+              {props.open && props.renderContent ? props.renderContent(props.row) : null}
               {props.row.details.map((d, j) => (
                 <Detail detail={d} index={j} />
               ))}
@@ -204,6 +218,7 @@ function Row(props: {
             )}
           </View>
           <Text class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{props.row.label}</Text>
+          {props.renderMarker ? props.renderMarker(props.row) : null}
           <Text class="text-[12.5px] tabular-nums text-ink-2">{props.row.amount}</Text>
           {status() === "done" ? (
             <Pill tone="green" label={props.row.pillLabel ?? props.labels.completed} />
@@ -263,6 +278,8 @@ export function TaskRows(props: TaskRowsProps) {
             onRetry={() => props.onRetry?.(row().key)}
             onAction={(key) => props.onAction?.(row().key, key)}
             noRetry={props.noRetry ?? false}
+            renderMarker={props.renderMarker}
+            renderContent={props.renderContent}
           />
         )}
       </Each>

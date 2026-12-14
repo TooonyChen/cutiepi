@@ -1,16 +1,24 @@
 // The app's state as signals, kept in step with the daemon: the conversation
 // (history plus what arrives live), the reply being written, tasks, triggers,
-// the browser and memory. It talks to the daemon through an Api and a socket
+// follow-ups, the browser and memory. It talks to the daemon through an Api and a socket
 // opener it is given, and schedules through a Scheduler it is given, so tests
 // drive it without a network or real time. No UI here.
 
 import { batch, computed, signal } from "nsh";
+import { deviceTimezone } from "./format";
 import { type Api, ApiError } from "./api";
+import { createConnectors } from "./connectors";
 import { createDaemonSettings } from "./daemonSettings";
+import { createSkills } from "./skills";
+import type { Recorder } from "./recorder";
+import { type TaskConversation, createTaskConversation } from "./taskConversation";
+import { createVoice } from "./voice";
 import type {
   BrowserState,
+  CheckTrace,
   ClientEvent,
   ConversationSummary,
+  FollowupView,
   Message,
   Notes,
   RawMessage,
@@ -62,6 +70,22 @@ export interface PendingMessage {
   delivery: "socket" | "http" | "not_sent" | "unconfirmed";
 }
 
+/** What asking for something about a follow-up came to: on a refusal, the daemon's `code` and its reason. */
+export type FollowupResult = { ok: true } | { ok: false; code?: string; reason: string };
+
+/**
+ * How long the turning icon of a check this app started waits for the daemon to record it: the
+ * check session's own default time limit (5 minutes) and a minute more. A check that never ran
+ * (no place under the cap on live sessions) is recorded by nothing, so this ends the wait.
+ */
+export const CHECK_WAIT_MS = 6 * 60 * 1000;
+
+/**
+ * With a daemon that says when a check runs (`checking`), the turn after 现在检查 is only an
+ * acknowledgement until the daemon's next word on the list, a few seconds at most.
+ */
+export const CHECK_ACK_MS = 5000;
+
 export const isRecoverableDraft = (message: PendingMessage): boolean =>
   message.delivery === "not_sent" || message.delivery === "unconfirmed";
 
@@ -75,6 +99,8 @@ export interface StoreOptions {
   backoffMs?: { first: number; max: number };
   /** Wait this long after typing stops before searching memory. */
   searchDebounceMs?: number;
+  /** The microphone, where the platform has one the app can use (speech to text). */
+  recorder?: Recorder;
 }
 
 function byId(a: Message, b: Message) {
@@ -104,6 +130,23 @@ export function createStore(options: StoreOptions) {
   const tasks = signal<TaskView[]>([]);
   const details = signal<Record<string, TaskDetail>>({});
   const triggers = signal<TriggerView[]>([]);
+  /** What the assistant keeps an eye on, as the daemon last listed it. */
+  const followups = signal<FollowupView[]>([]);
+  /** Whether the daemon has follow-ups: null until asked; false when it answers 404 (a daemon from before them). */
+  const followupsAvailable = signal<boolean | null>(null);
+  /**
+   * The checks this app asked for that the daemon has not recorded yet, by item: the item's
+   * `lastCheckedAt` when it was asked (null when never checked). The API says nothing while a
+   * check runs, so only checks asked for here turn.
+   */
+  const checking = signal<Record<string, string | null>>({});
+  const checkTimers = new Map<string, unknown>();
+  /**
+   * The records of checks asked for, by `<id>:<n>`: the record, or null when the daemon no
+   * longer keeps it (404). Absent while not asked for or on the way.
+   */
+  const traces = signal<Record<string, CheckTrace | null>>({});
+  const tracesAsked = new Set<string>();
   const browser = signal<BrowserState | null>(null);
   const notes = signal<Notes | null>(null);
   const conversations = signal<ConversationSummary[] | null>(null);
@@ -113,18 +156,32 @@ export function createStore(options: StoreOptions) {
   const searchFailed = signal(false);
   /** The front session now, as the socket last said. */
   const sessionId = signal<string | null>(null);
+  /**
+   * Whether the daemon has task conversations (GET /tasks/:id/messages): null until a task it
+   * lists has been asked about. A daemon from before them answers 404, and tasks open no page.
+   */
+  const taskPages = signal<boolean | null>(null);
 
   const daemonSettings = createDaemonSettings(api, (error) => fail(error));
+  const skills = createSkills(api, (error) => fail(error));
+  const connectors = createConnectors(api, (error) => fail(error));
+  const voice = createVoice({ api, recorder: options.recorder, settings: () => daemonSettings.view()?.voice, clock });
 
   let socket: SocketHandle | null = null;
   let open = false;
   let liveReplyCursor = 0;
+  let hasReplySnapshot = false;
   let stopped = false;
   let attempt = 0;
   let retry: unknown = undefined;
   let pendingSeq = 0;
   let searchTimer: unknown = undefined;
   let searchSeq = 0;
+  /** The task conversations open on screen, by task id; the socket's task events go to them. */
+  const following = new Map<string, TaskConversation>();
+  /** Live task events received while the current list request is in flight. */
+  let taskListRefresh: Map<string, TaskView> | undefined;
+  let probing = false;
   let triggerRequest = 0;
   let triggerRefreshing = false;
   let triggerTimer: unknown = undefined;
@@ -211,13 +268,22 @@ export function createStore(options: StoreOptions) {
   }
 
   async function refreshTasks() {
+    const live = new Map<string, TaskView>();
+    taskListRefresh = live;
     try {
-      tasks.set((await api.tasks()).tasks);
+      const answer = await api.tasks();
+      if (taskListRefresh !== live || stopped) return;
+      // HTTP can finish after a newer socket event, even at the same ledger timestamp.
+      // Preserve only events observed during this request, not all older cached rows.
+      const merged = new Map(answer.tasks.map((task) => [task.id, task]));
+      for (const [id, task] of live) merged.set(id, task);
+      const list = [...merged.values()];
+      tasks.set(list);
       const cached = details();
-      for (const task of tasks()) {
+      for (const task of list) {
         // The list does not name the question. A different question can have
         // the same waiting flag and timestamp, so always refresh its detail.
-        if (task.waiting) {
+        if (task.waiting && !task.parent) {
           void loadTask(task.id, task);
           continue;
         }
@@ -236,9 +302,33 @@ export function createStore(options: StoreOptions) {
           void loadTask(task.id, task);
         }
       }
+      void probeTaskPages();
     } catch (error) {
-      fail(error);
+      if (taskListRefresh === live && !stopped) fail(error);
+    } finally {
+      if (taskListRefresh === live) taskListRefresh = undefined;
     }
+  }
+
+  /** Asks for one entry of a task the daemon listed: a 404 then means it has no task conversations. */
+  async function probeTaskPages() {
+    const first = tasks()[0];
+    if (!first || probing) return;
+    probing = true;
+    try {
+      await api.taskMessages(first.id, { limit: 1 });
+      taskPages.set(true);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) taskPages.set(false);
+    } finally {
+      probing = false;
+    }
+  }
+
+  function sendEvent(event: ClientEvent): boolean {
+    if (!socket || !open) return false;
+    socket.send(JSON.stringify(event));
+    return true;
   }
 
   function clearTriggerTimer() {
@@ -286,6 +376,54 @@ export function createStore(options: StoreOptions) {
     }
   }
 
+  /** Takes the daemon's whole list, and stops waiting for every check it has recorded since. */
+  function setFollowups(list: FollowupView[]) {
+    batch(() => {
+      followups.set(list);
+      followupsAvailable.set(true);
+      const waiting = checking();
+      let next: Record<string, string | null> | null = null;
+      for (const [id, before] of Object.entries(waiting)) {
+        const item = list.find((f) => f.id === id);
+        // A daemon that reports `checking` is the one to say whether it turns: the app's own turn ends at its next word.
+        if (item && item.checking === undefined && item.status === "active" && (item.lastCheckedAt ?? null) === before) continue;
+        next ??= { ...waiting };
+        delete next[id];
+        stopWaiting(id);
+      }
+      if (next) checking.set(next);
+    });
+  }
+
+  function stopWaiting(id: string) {
+    const timer = checkTimers.get(id);
+    if (timer !== undefined) clock.clearTimeout(timer);
+    checkTimers.delete(id);
+  }
+
+  async function refreshFollowups() {
+    try {
+      setFollowups((await api.followups()).followups);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        followupsAvailable.set(false);
+        followups.set([]);
+        return;
+      }
+      fail(error);
+    }
+  }
+
+  /** A refusal of a follow-up action, as the daemon gave it; a 404 without a code is an unknown item. */
+  function followupRefusal(error: unknown): FollowupResult {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
+      const code = error.code ?? (error.status === 404 ? "unknown_followup" : undefined);
+      return { ok: false, reason: error.message, ...(code ? { code } : {}) };
+    }
+    fail(error);
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+
   async function refreshBrowser() {
     try {
       browser.set(await api.browser());
@@ -314,11 +452,16 @@ export function createStore(options: StoreOptions) {
   }
 
   function upsertTask(task: TaskView) {
-    const list = tasks();
-    const i = list.findIndex((t) => t.id === task.id);
-    tasks.set(i >= 0 ? [...list.slice(0, i), task, ...list.slice(i + 1)] : [...list, task]);
-    // An open detail still follows the task while its first fetch is pending.
-    if (details()[task.id] || detailRequests.has(task.id) || task.waiting) void loadTask(task.id, task);
+    taskListRefresh?.set(task.id, task);
+    batch(() => {
+      const list = tasks();
+      const i = list.findIndex((t) => t.id === task.id);
+      tasks.set(i >= 0 ? [...list.slice(0, i), task, ...list.slice(i + 1)] : [...list, task]);
+      following.get(task.id)?.onTask(task);
+    });
+    // An open detail follows its task even while its first fetch is pending.
+    if (details()[task.id] || detailRequests.has(task.id) || (task.waiting && !task.parent)) void loadTask(task.id, task);
+    if (taskPages() === null) void probeTaskPages();
   }
 
   function handle(event: ServerEvent) {
@@ -328,6 +471,7 @@ export function createStore(options: StoreOptions) {
         attempt = 0;
         open = true;
         liveReplyCursor = event.lastMessageId ?? 0;
+        hasReplySnapshot = typeof event.busy === "boolean";
         awaitingReply.set(event.busy === true);
         connection.set("open");
         lastError.set(null);
@@ -339,8 +483,20 @@ export function createStore(options: StoreOptions) {
         for (const [id, request] of reconnectDetails) void loadTask(id, request.view);
         void refreshTasks();
         void refreshTriggers();
+        void refreshFollowups();
         void refreshBrowser();
         void daemonSettings.refresh();
+        void skills.refresh();
+        void connectors.refresh();
+        for (const conversation of following.values()) conversation.onReconnect();
+        return;
+      case "skills":
+        // A skill was deleted, or the daemon noticed a change on disk.
+        void skills.refresh();
+        return;
+      case "connectors":
+        // A connector was added, changed or removed, its state or tools changed, or a sign-in moved.
+        void connectors.refresh();
         return;
       case "settings":
         // Changed here, in another client, or the bot's state or waiting list moved.
@@ -361,17 +517,39 @@ export function createStore(options: StoreOptions) {
           merge([{ id: event.id, at: event.at, role: "assistant", text: event.text }]);
         });
         return;
-      case "error":
+      case "error": {
+        const { id, at } = event;
+        if (typeof id !== "number" || typeof at !== "string") {
+          // Modern daemons number conversation errors. An unnumbered error
+          // answers a command. Older daemons may use it to end a reply.
+          if (!hasReplySnapshot) noteLiveCompletion(undefined);
+          return;
+        }
         batch(() => {
-          noteLiveCompletion(event.id);
-          merge([{ id: event.id, at: event.at, role: "error", text: event.message }]);
+          noteLiveCompletion(id);
+          merge([{ id, at, role: "error", text: event.message }]);
         });
+        return;
+      }
+      case "task_following":
+        following.get(event.taskId)?.onFollowing(event.lastEntry);
+        return;
+      case "task_entry":
+        following.get(event.taskId)?.onEntry(event.entry);
+        return;
+      case "task_delta":
+        following.get(event.taskId)?.onDelta(event.text);
         return;
       case "triggers_changed":
         void refreshTriggers(true);
         return;
       case "task":
         upsertTask(event.task);
+        return;
+      case "followups":
+      case "followups_changed":
+        // A follow-up was added, changed, checked, ended or deleted: the whole list again.
+        if (Array.isArray(event.followups)) setFollowups(event.followups);
         return;
       case "browser": {
         const current = browser();
@@ -423,6 +601,7 @@ export function createStore(options: StoreOptions) {
         unconfirmSocketSends();
         awaitingReply.set(false);
         streaming.set(null);
+        for (const conversation of following.values()) conversation.onDisconnect();
         connection.set("reconnecting");
         const delay = Math.min(backoff.first * 2 ** attempt, backoff.max);
         attempt += 1;
@@ -435,10 +614,11 @@ export function createStore(options: StoreOptions) {
     const text = raw.trim();
     if (!text) return false;
     const key = `p${++pendingSeq}`;
+    const timezone = deviceTimezone();
     const activeSocket = open ? socket : null;
     pending.set([...pending(), { key, text, at: new Date(clock.now()).toISOString(), delivery: activeSocket ? "socket" : "http" }]);
     if (activeSocket) {
-      const event: ClientEvent = { type: "user_message", text };
+      const event: ClientEvent = { type: "user_message", text, ...(timezone ? { timezone } : {}) };
       try {
         activeSocket.send(JSON.stringify(event));
       } catch (error) {
@@ -447,7 +627,7 @@ export function createStore(options: StoreOptions) {
       }
     } else {
       // Bind the receipt to this request, not to a same-text broadcast from another device.
-      void api.postMessage(text)
+      void api.postMessage(text, timezone)
         .then((answer) => {
           const message = answer?.message;
           if (!message || message.role !== "user" || !Number.isSafeInteger(message.id) || message.id < 1 || message.text !== text ||
@@ -533,7 +713,12 @@ export function createStore(options: StoreOptions) {
     else searchTimer = clock.setTimeout(start, options.searchDebounceMs ?? 400);
   }
 
-  const waitingTasks = computed(() => tasks().filter((t) => t.status === "running" && t.waiting));
+  /**
+   * The tasks the person deals with directly: every task but subtasks, which belong to their
+   * parent task (their questions and results go to it, never to the person or the assistant).
+   */
+  const topTasks = computed(() => tasks().filter((t) => !t.parent));
+  const waitingTasks = computed(() => topTasks().filter((t) => t.status === "running" && t.waiting));
   /** The live connection reports work, or a locally submitted message still awaits confirmation. */
   const replying = computed(() => awaitingReply() || streaming() !== null || pending().some((p) => !isRecoverableDraft(p)));
 
@@ -548,8 +733,13 @@ export function createStore(options: StoreOptions) {
     loaded,
     streaming,
     tasks,
+    topTasks,
     details,
     triggers,
+    followups,
+    followupsAvailable,
+    checking,
+    traces,
     browser,
     notes,
     conversations,
@@ -560,8 +750,16 @@ export function createStore(options: StoreOptions) {
     searchFailed,
     waitingTasks,
     replying,
-    /** The daemon's settings: models, history search, Telegram, quiet hours. */
+    taskPages,
+    fetchTaskArtifact: api.artifact,
+    /** The daemon's settings: models, history search, Telegram, quiet hours, voice. */
     daemonSettings,
+    /** Speech to text in the composer. */
+    voice,
+    /** The skills on the daemon: view and delete. */
+    skills,
+    /** The connectors (MCP servers) and the GitHub CLI's state. */
+    connectors,
 
     start() {
       stopped = false;
@@ -569,19 +767,50 @@ export function createStore(options: StoreOptions) {
     },
     stop() {
       stopped = true;
+      taskListRefresh = undefined;
+      voice.cancel();
       triggerRequest++;
       triggerRefreshing = false;
       clearTriggerTimer();
       if (retry !== undefined) clock.clearTimeout(retry);
       if (searchTimer !== undefined) clock.clearTimeout(searchTimer);
+      for (const id of [...checkTimers.keys()]) stopWaiting(id);
       closeSocket();
     },
     send,
     takeDraft,
     loadOlder,
     loadTask,
+    /**
+     * Opens a task's conversation: follows it on the socket and fetches its newest page. Close
+     * it (which unfollows) when its page goes.
+     */
+    openTask(id: string): TaskConversation {
+      following.get(id)?.close();
+      const conversation = createTaskConversation(
+        {
+          api,
+          send: sendEvent,
+          fail,
+          onTooOld: () => taskPages.set(false),
+        },
+        id,
+      );
+      const close = conversation.close;
+      const tracked: TaskConversation = {
+        ...conversation,
+        close() {
+          if (following.get(id) === tracked) following.delete(id);
+          close();
+        },
+      };
+      following.set(id, tracked);
+      tracked.start();
+      return tracked;
+    },
     refreshTasks,
     refreshTriggers,
+    refreshFollowups,
     /** While Activity is mounted, ask the daemon for a new instant after the current one. */
     watchTriggerTimes() {
       scheduleViewers++;
@@ -622,6 +851,91 @@ export function createStore(options: StoreOptions) {
         await refreshTriggers(true);
       } catch (error) {
         fail(error);
+      }
+    },
+    /**
+     * Asks the daemon to check one follow-up now. Once it started, the item turns: with a daemon that
+     * reports `checking`, until its next followups_changed (which then says), else until it records the check.
+     */
+    async checkFollowup(id: string): Promise<FollowupResult> {
+      const before = followups().find((f) => f.id === id)?.lastCheckedAt ?? null;
+      try {
+        await api.checkFollowup(id);
+      } catch (error) {
+        return followupRefusal(error);
+      }
+      // The check may have ended (and the list come again) before this answer arrived.
+      const now = followups().find((f) => f.id === id);
+      if (now && now.status === "active" && (now.lastCheckedAt ?? null) === before) {
+        stopWaiting(id);
+        checking.set({ ...checking(), [id]: before });
+        checkTimers.set(
+          id,
+          clock.setTimeout(
+            () => {
+              checkTimers.delete(id);
+              const { [id]: _done, ...rest } = checking();
+              checking.set(rest);
+            },
+            now.checking === undefined ? CHECK_WAIT_MS : CHECK_ACK_MS,
+          ),
+        );
+      }
+      return { ok: true };
+    },
+    /** Fetches the record of what a check did, once per check; a record no longer kept is stored as null. */
+    async loadCheckTrace(id: string, n: number) {
+      const key = `${id}:${n}`;
+      if (tracesAsked.has(key)) return;
+      tracesAsked.add(key);
+      try {
+        const { check } = await api.followupCheck(id, n);
+        traces.set({ ...traces(), [key]: check.trace ?? null });
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 404 || error.status === 400)) traces.set({ ...traces(), [key]: null });
+        else {
+          tracesAsked.delete(key);
+          fail(error);
+        }
+      }
+    },
+    /** Pause automatic checks without waking the assistant or changing the interval. */
+    async snoozeFollowup(id: string): Promise<FollowupResult> {
+      try {
+        const { followup } = await api.snoozeFollowup(id);
+        // A cancellation or a newer edit may have already arrived over the socket.
+        setFollowups(followups().map((f) => (f.id === id && f.status === "active" && f.updatedAt <= followup.updatedAt ? followup : f)));
+        return { ok: true };
+      } catch (error) {
+        // This route can be missing on a daemon that has other follow-up actions.
+        if (error instanceof ApiError && error.status === 404 && !error.code) return { ok: false, code: "snooze_unsupported", reason: error.message };
+        const refusal = followupRefusal(error);
+        void refreshFollowups();
+        return refusal;
+      }
+    },
+    /** Ends an active follow-up (the daemon records it as cancelled). */
+    async endFollowup(id: string): Promise<FollowupResult> {
+      try {
+        const { followup } = await api.endFollowup(id);
+        setFollowups(followups().map((f) => (f.id === id ? followup : f)));
+        return { ok: true };
+      } catch (error) {
+        const refusal = followupRefusal(error);
+        void refreshFollowups();
+        return refusal;
+      }
+    },
+    /** Removes a follow-up with its history. One that is gone already leaves the list too. */
+    async deleteFollowup(id: string): Promise<FollowupResult> {
+      try {
+        await api.deleteFollowup(id);
+        setFollowups(followups().filter((f) => f.id !== id));
+        return { ok: true };
+      } catch (error) {
+        const refusal = followupRefusal(error);
+        if (!refusal.ok && refusal.code === "unknown_followup") setFollowups(followups().filter((f) => f.id !== id));
+        return refusal;
       }
     },
     async takeover() {

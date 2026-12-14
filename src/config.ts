@@ -4,7 +4,12 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { BrowserConfig } from "./browser.ts";
 import type { Effort } from "./effort.ts";
+import type { SearchShape } from "./endpoint-search.ts";
+import { DEFAULT_FOLLOWUP_LIMITS, type FollowupLimits } from "./followup-runner.ts";
+import { DEFAULT_REVIEW_LIMITS, type ReviewLimits } from "./review-runner.ts";
 import { parseQuietHours } from "./outbox.ts";
+import type { VoiceStyle } from "./voice-formats.ts";
+import type { VoiceDraft } from "./voice-settings.ts";
 
 export interface ModelConfig {
 	/** Base URL of an OpenAI-compatible endpoint, including the /v1 suffix if it has one. */
@@ -29,13 +34,14 @@ export interface ModelDraft {
 	maxTokens: number;
 }
 
-/** The background model from the environment. A missing endpoint or key is the main model's. */
-export interface BackgroundDraft {
+/** The background or checker model from the environment. A missing endpoint or key is the model's it follows. */
+export interface FollowerDraft {
 	id: string;
 	baseUrl?: string;
 	apiKey?: string;
-	contextWindow: number;
-	maxTokens: number;
+	/** Absent: the followed model's. The background model always has them (the environment's defaults). */
+	contextWindow?: number;
+	maxTokens?: number;
 }
 
 export interface Config {
@@ -47,7 +53,9 @@ export interface Config {
 	/** The settings saved from the app (see settings.ts) win over this. */
 	model: ModelDraft;
 	/** The model background sessions run on. The front session's model when absent. */
-	backgroundModel?: BackgroundDraft;
+	backgroundModel?: FollowerDraft;
+	/** The model follow-up checks run on. The background model's (or the main model's) when absent. */
+	checkerModel?: FollowerDraft;
 	/** Append every outgoing model request to <dataDir>/logs/requests.jsonl. */
 	logRequests: boolean;
 	/** Directory background sessions work in. */
@@ -63,6 +71,8 @@ export interface Config {
 		chatId?: number;
 		apiRoot?: string;
 	};
+	/** Speech to text from the environment (CUTIEPI_VOICE_*). The settings saved from the app win over this. */
+	voice?: VoiceDraft;
 	/** Web origins whose pages may use the channel and the API, for a client that runs in a browser. */
 	allowedOrigins: string[];
 	/** Present when background sessions get a browser. */
@@ -71,11 +81,27 @@ export interface Config {
 	web?: {
 		/** The text of one fetched page is cut at this many characters. */
 		fetchMaxChars: number;
-		/** A Brave Search API key. Without one the front session has no web_search. */
+		/** A Brave Search API key: the search API, and the fallback of the endpoint's own search. */
 		braveApiKey?: string;
+		/** How a request asks for the endpoint's own web search. Absent: `options` (`web_search_options: {}`). */
+		endpointSearchShape?: SearchShape;
 	};
 	/** The web build of the app, served at the daemon's address. Absent when no app is served. */
 	appDir?: string;
+	/**
+	 * The redirect URI connectors' OAuth sign-ins use, served by the daemon at `/oauth/callback`
+	 * (CUTIEPI_OAUTH_REDIRECT_URL). Absent: a loopback callback on the daemon's machine per sign-in.
+	 */
+	oauthRedirectUrl?: string;
+	/** The GitHub CLI program (CUTIEPI_GH). Absent: `gh` on the PATH. */
+	gh?: string;
+	/** When follow-ups are checked and what a check may spend. Absent: DEFAULT_FOLLOWUP_LIMITS. */
+	followups?: FollowupLimits;
+	/**
+	 * The reviews of finished tasks (M22): how many a day (0 turns them off) and what one may spend.
+	 * Only the daily count comes from the environment (CUTIEPI_REVIEW_DAILY_RUNS). Absent: DEFAULT_REVIEW_LIMITS.
+	 */
+	reviews?: ReviewLimits;
 	limits: {
 		/** Background sessions that may run at the same time. */
 		maxLiveSessions: number;
@@ -139,18 +165,36 @@ function searchModel(env: Record<string, string | undefined>): string {
 
 /** Set CUTIEPI_BACKGROUND_MODEL to run background sessions on another model, by default at the same endpoint. */
 function backgroundModel(env: Record<string, string | undefined>, contextWindow: number): Pick<Config, "backgroundModel"> {
-	const id = text(env, "CUTIEPI_BACKGROUND_MODEL");
-	if (!id) return {};
-	const baseUrl = text(env, "CUTIEPI_BACKGROUND_BASE_URL");
-	const apiKey = text(env, "CUTIEPI_BACKGROUND_API_KEY");
+	const model = followerDraft(env, "CUTIEPI_BACKGROUND", { contextWindow, maxTokens: integer(env, "CUTIEPI_MAX_TOKENS", 8192) });
+	return model ? { backgroundModel: model } : {};
+}
+
+/**
+ * Set CUTIEPI_CHECKER_MODEL to run follow-up checks on another model, by default at the background
+ * model's endpoint. A context window or output limit it is not given follows the background model's.
+ */
+function checkerModel(env: Record<string, string | undefined>): Pick<Config, "checkerModel"> {
+	const model = followerDraft(env, "CUTIEPI_CHECKER");
+	return model ? { checkerModel: model } : {};
+}
+
+/**
+ * `<prefix>_MODEL`, `_BASE_URL`, `_API_KEY`, `_CONTEXT_WINDOW` and `_MAX_TOKENS`. Undefined without a
+ * model name. Without `defaults` a missing context window or output limit stays missing (followed).
+ */
+function followerDraft(env: Record<string, string | undefined>, prefix: string, defaults?: { contextWindow: number; maxTokens: number }): FollowerDraft | undefined {
+	const id = text(env, `${prefix}_MODEL`);
+	if (!id) return undefined;
+	const baseUrl = text(env, `${prefix}_BASE_URL`);
+	const apiKey = text(env, `${prefix}_API_KEY`);
+	const contextWindow = defaults ? integer(env, `${prefix}_CONTEXT_WINDOW`, defaults.contextWindow) : env[`${prefix}_CONTEXT_WINDOW`]?.trim() ? integer(env, `${prefix}_CONTEXT_WINDOW`, 0, 1024) : undefined;
+	const maxTokens = defaults ? integer(env, `${prefix}_MAX_TOKENS`, defaults.maxTokens) : env[`${prefix}_MAX_TOKENS`]?.trim() ? integer(env, `${prefix}_MAX_TOKENS`, 0, 16) : undefined;
 	return {
-		backgroundModel: {
-			id,
-			...(baseUrl ? { baseUrl } : {}),
-			...(apiKey ? { apiKey } : {}),
-			contextWindow: integer(env, "CUTIEPI_BACKGROUND_CONTEXT_WINDOW", contextWindow),
-			maxTokens: integer(env, "CUTIEPI_BACKGROUND_MAX_TOKENS", integer(env, "CUTIEPI_MAX_TOKENS", 8192)),
-		},
+		id,
+		...(baseUrl ? { baseUrl } : {}),
+		...(apiKey ? { apiKey } : {}),
+		...(contextWindow !== undefined ? { contextWindow } : {}),
+		...(maxTokens !== undefined ? { maxTokens } : {}),
 	};
 }
 
@@ -219,6 +263,44 @@ function telegram(env: Record<string, string | undefined>): Pick<Config, "telegr
 	return { telegram: { ...(token ? { token } : {}), ...(chatId !== undefined ? { chatId } : {}), ...(apiRoot ? { apiRoot } : {}) } };
 }
 
+/** Speech to text: CUTIEPI_VOICE_STYLE, _BASE_URL, _API_KEY, _MODEL and _LANGUAGE. */
+function voice(env: Record<string, string | undefined>): Pick<Config, "voice"> {
+	const style = text(env, "CUTIEPI_VOICE_STYLE");
+	if (style && style !== "qwen" && style !== "openai") throw new ConfigError(`CUTIEPI_VOICE_STYLE must be qwen or openai, got "${style}".`);
+	const language = text(env, "CUTIEPI_VOICE_LANGUAGE");
+	if (language && !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(language)) throw new ConfigError(`CUTIEPI_VOICE_LANGUAGE must be a language code such as zh or en, got "${language}".`);
+	const draft: VoiceDraft = {
+		...(style ? { style: style as VoiceStyle } : {}),
+		...optional("baseUrl", text(env, "CUTIEPI_VOICE_BASE_URL")?.replace(/\/+$/, "")),
+		...optional("apiKey", text(env, "CUTIEPI_VOICE_API_KEY")),
+		...optional("id", text(env, "CUTIEPI_VOICE_MODEL")),
+		...optional("language", language),
+	};
+	return Object.keys(draft).length > 0 ? { voice: draft } : {};
+}
+
+/** When follow-ups are checked, and the limits of one check. Like the task limits, from the environment only. */
+function followupLimits(env: Record<string, string | undefined>): FollowupLimits {
+	const d = DEFAULT_FOLLOWUP_LIMITS;
+	return {
+		idleMs: integer(env, "CUTIEPI_FOLLOWUP_IDLE_S", d.idleMs / 1000, 60) * 1000,
+		recentMs: integer(env, "CUTIEPI_FOLLOWUP_RECENT_S", d.recentMs / 1000) * 1000,
+		dailyRuns: integer(env, "CUTIEPI_FOLLOWUP_DAILY_RUNS", d.dailyRuns),
+		unknownLimit: integer(env, "CUTIEPI_FOLLOWUP_UNKNOWN_LIMIT", d.unknownLimit, 1),
+		timeoutMs: integer(env, "CUTIEPI_FOLLOWUP_TIMEOUT_S", d.timeoutMs / 1000, 10) * 1000,
+		tokenBudget: integer(env, "CUTIEPI_FOLLOWUP_TOKEN_BUDGET", d.tokenBudget, 1000),
+		checkIntervalMs: integer(env, "CUTIEPI_FOLLOWUP_CHECK_S", d.checkIntervalMs / 1000) * 1000,
+	};
+}
+
+/** CUTIEPI_ENDPOINT_SEARCH_SHAPE=tool asks with a `web_search` entry in `tools` instead of `web_search_options`. */
+function endpointSearchShape(env: Record<string, string | undefined>): { endpointSearchShape?: SearchShape } {
+	const shape = text(env, "CUTIEPI_ENDPOINT_SEARCH_SHAPE");
+	if (!shape) return {};
+	if (shape !== "options" && shape !== "tool") throw new ConfigError(`CUTIEPI_ENDPOINT_SEARCH_SHAPE must be options or tool, got "${shape}".`);
+	return { endpointSearchShape: shape };
+}
+
 const optional = <K extends string>(key: K, value: string | undefined) => (value ? ({ [key]: value } as Record<K, string>) : {});
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -248,16 +330,23 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 			frontTurnTimeoutMs: integer(env, "CUTIEPI_FRONT_TURN_TIMEOUT_S", 600, 0) * 1000,
 		},
 		...backgroundModel(env, contextWindow),
+		...checkerModel(env),
 		searchModel: searchModel(env),
 		quietHours: quietHours(env),
 		allowedOrigins: allowedOrigins(env),
 		...telegram(env),
+		...voice(env),
 		...browser(env),
 		web: {
 			fetchMaxChars: integer(env, "CUTIEPI_WEB_FETCH_MAX_CHARS", 20_000, 1000),
 			...optional("braveApiKey", text(env, "BRAVE_SEARCH_API_KEY")),
+			...endpointSearchShape(env),
 		},
 		...(appDir ? { appDir: resolve(appDir) } : {}),
+		...optional("oauthRedirectUrl", text(env, "CUTIEPI_OAUTH_REDIRECT_URL")),
+		...optional("gh", text(env, "CUTIEPI_GH")),
+		followups: followupLimits(env),
+		reviews: { ...DEFAULT_REVIEW_LIMITS, dailyRuns: integer(env, "CUTIEPI_REVIEW_DAILY_RUNS", DEFAULT_REVIEW_LIMITS.dailyRuns) },
 		rotation: {
 			atTokens: integer(env, "CUTIEPI_ROTATE_AT_TOKENS", Math.round(contextWindow * 0.6)),
 			hardAtTokens: integer(env, "CUTIEPI_ROTATE_HARD_AT_TOKENS", Math.round(contextWindow * 0.85)),
@@ -299,5 +388,7 @@ export function dataPaths(dataDir: string) {
 		timelineFile: join(dataDir, "timeline.jsonl"),
 		/** Settings saved from the app. Holds secrets: an API key and a bot token. */
 		settingsFile: join(dataDir, "settings.json"),
+		/** The skills cutiepi manages: Pi's user skills directory for the daemon's own Pi agent directory. */
+		skillsDir: join(dataDir, "pi-agent", "skills"),
 	};
 }

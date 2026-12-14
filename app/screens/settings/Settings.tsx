@@ -1,5 +1,5 @@
-// The settings window: 通用 (this device), then the daemon's 模型, 渠道, 通知, 连接 and
-// 关于. It loads what the daemon says about itself when it opens; the daemon's settings
+// The settings window: 通用 (this device), then the daemon's 模型, 语音, 连接器 and 技能 (only
+// where the daemon has them), 渠道, 通知, 连接 and 关于. It loads what the daemon says about itself when it opens; the daemon's settings
 // are the store's, kept fresh by the `settings` event.
 //
 // Composed from the libraries (app/README.md, "Where components come from"): shadcn-nsh's
@@ -24,12 +24,15 @@ import { s } from "../../strings";
 import type { ConnectResult } from "../ConnectForm";
 import { AboutSection } from "./AboutSection";
 import { ChannelsSection } from "./ChannelsSection";
+import { ConnectorsSection } from "./ConnectorsSection";
 import { ConnectionSection } from "./ConnectionSection";
 import { GeneralSection } from "./GeneralSection";
 import { ModelsSection } from "./ModelsSection";
 import { NotificationsSection } from "./NotificationsSection";
+import { SkillsSection } from "./SkillsSection";
+import { VoiceSection } from "./VoiceSection";
 
-export type SettingsKey = "general" | "models" | "channels" | "notifications" | "connection" | "about";
+export type SettingsKey = "general" | "models" | "voice" | "connectors" | "skills" | "channels" | "notifications" | "connection" | "about";
 
 type Section = { key: SettingsKey; label: string; glyph: GlyphName; group: string };
 
@@ -122,11 +125,17 @@ export function Settings(props: {
       else if (props.compact && !props.initialSection) active.set(null);
       void props.store.status().then((value) => status.set(value));
       void props.store.daemonSettings.refresh();
+      void props.store.skills.refresh();
+      void props.store.connectors.refresh();
     });
   });
   const sections = (): Section[] => [
     { key: "general", label: s.sectionGeneral, glyph: "gear", group: s.groupApp },
     { key: "models", label: s.sectionModels, glyph: "model", group: s.groupDaemon },
+    { key: "voice", label: s.sectionVoice, glyph: "mic", group: s.groupDaemon },
+    // Only where the daemon has them: an older daemon answers 404 and gets no section.
+    ...(props.store.connectors.available() === true ? [{ key: "connectors" as const, label: s.sectionConnectors, glyph: "connector" as const, group: s.groupDaemon }] : []),
+    ...(props.store.skills.available() === true ? [{ key: "skills" as const, label: s.sectionSkills, glyph: "skill" as const, group: s.groupDaemon }] : []),
     { key: "channels", label: s.sectionChannels, glyph: "send", group: s.groupDaemon },
     { key: "notifications", label: s.sectionNotifications, glyph: "bell", group: s.groupDaemon },
     { key: "connection", label: s.sectionConnection, glyph: "web", group: s.groupDaemon },
@@ -145,6 +154,15 @@ export function Settings(props: {
         </If>
         <If when={active() === "models"}>
           <ModelsSection settings={props.store.daemonSettings} compact={props.compact} />
+        </If>
+        <If when={active() === "voice"}>
+          <VoiceSection settings={props.store.daemonSettings} compact={props.compact} />
+        </If>
+        <If when={active() === "connectors" && props.store.connectors.available() === true}>
+          <ConnectorsSection connectors={props.store.connectors} compact={props.compact} />
+        </If>
+        <If when={active() === "skills" && props.store.skills.available() === true}>
+          <SkillsSection skills={props.store.skills} />
         </If>
         <If when={active() === "channels"}>
           <ChannelsSection settings={props.store.daemonSettings} compact={props.compact} />

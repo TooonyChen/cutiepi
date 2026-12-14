@@ -2,21 +2,27 @@
 // and progress. Every session gets the same extension. None of the tools takes a
 // target session, so a task can never be sent back to its requester: message takes
 // a task id and only reaches that task's assignee, and only from its requester.
+// The session of a subtask gets only ask, report and progress: it cannot start a
+// task (there is one level), so it has none to write to, list or answer.
 
+import { ARTIFACT_COUNT } from "./task-artifacts.ts";
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { STOP_SUBTASK_DESCRIPTION, subtaskStopped } from "./subtasks.ts";
 
 /** What the tools need from the runtime. The caller is always identified by its own session id. */
 export interface PeerOps {
-	delegate(callerId: string, brief: string): Promise<{ taskId: string }>;
+	delegate(callerId: string, brief: string, options?: { toolCallId?: string }): Promise<{ taskId: string }>;
 	ask(callerId: string, question: string, signal: AbortSignal | undefined, toolCallId?: string): Promise<string>;
 	reply(callerId: string, questionId: string, text: string): void;
-	report(callerId: string, summary: string, status: "done" | "failed"): { taskId: string };
+	report(callerId: string, summary: string, status: "done" | "failed", artifacts?: readonly string[]): { taskId: string };
 	describeTasks(callerId: string): string;
 	/** The requester writes to a task it gave: steers it while it works, or reopens it once it has finished. */
 	message(callerId: string, taskId: string, text: string): Promise<{ outcome: "steered" | "reopened" }>;
 	/** Sets the latest progress note of the caller's running task. Returns the line as stored. */
 	progress(callerId: string, note: string): string;
+	/** Stops a running subtask of the caller's task, which the runtime does only on the person's own words. */
+	stopSubtask(callerId: string, taskId: string, reason: string): Promise<{ taskId: string }>;
 }
 
 /** Explains the envelope to a session. Shared by the front prompt and background sessions. */
@@ -25,17 +31,33 @@ export const PEER_PROTOCOL_NOTE = `Messages wrapped in <peer_message ...>...</pe
 - type="result": the task is closed. status says whether it succeeded.`;
 
 export type SendPeerMessage = (
-	message: { customType: "peer.question" | "peer.result" | "peer.message" | "runtime.notice"; content: string },
+	message: { customType: "peer.question" | "peer.result" | "peer.message" | "runtime.notice"; content: string; details?: object },
 	options: { deliverAs: "steer" | "followUp"; triggerTurn: boolean },
 ) => void;
 
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: {} });
 
-export function createPeerTools(ops: PeerOps): { extension: ExtensionFactory; sendMessage: SendPeerMessage } {
+/** The tools a subtask's session gets: the ones that serve its own task. */
+export const SUBTASK_PEER_TOOLS = ["ask", "report", "progress"] as const;
+
+/**
+ * `subtask`: the session works on a subtask and gets only SUBTASK_PEER_TOOLS. `stopsSubtasks`: the
+ * session works on a task that may start subtasks, and also gets stop_subtask; the front session
+ * and subtasks never do.
+ */
+export function createPeerTools(ops: PeerOps, options: { subtask?: boolean; stopsSubtasks?: boolean } = {}): { extension: ExtensionFactory; sendMessage: SendPeerMessage } {
 	let pi: ExtensionAPI | undefined;
 
-	const extension: ExtensionFactory = (api) => {
-		pi = api;
+	const extension: ExtensionFactory = (pi_) => {
+		pi = pi_;
+		// The session of a subtask is not offered the tools that start, write to, list or answer a task.
+		const api: Pick<ExtensionAPI, "registerTool"> = options.subtask
+			? {
+					registerTool: (tool) => {
+						if ((SUBTASK_PEER_TOOLS as readonly string[]).includes(tool.name)) pi_.registerTool(tool);
+					},
+				}
+			: pi_;
 
 		api.registerTool({
 			name: "delegate",
@@ -46,8 +68,8 @@ export function createPeerTools(ops: PeerOps): { extension: ExtensionFactory; se
 			parameters: Type.Object({
 				brief: Type.String({ description: "Self-contained description of the work." }),
 			}),
-			async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-				const { taskId } = await ops.delegate(ctx.sessionManager.getSessionId(), params.brief);
+			async execute(toolCallId, params, _signal, _onUpdate, ctx) {
+				const { taskId } = await ops.delegate(ctx.sessionManager.getSessionId(), params.brief, { toolCallId });
 				return text(`Task ${taskId} started in a background session. Its result will arrive as a peer message.`);
 			},
 		});
@@ -91,6 +113,7 @@ export function createPeerTools(ops: PeerOps): { extension: ExtensionFactory; se
 			promptSnippet: "Close your current task with a short summary for the requester",
 			parameters: Type.Object({
 				summary: Type.String({ description: "What was done and what was found, in a few sentences." }),
+				artifacts: Type.Optional(Type.Array(Type.String(), { maxItems: ARTIFACT_COUNT, description: "Optional downloadable deliverables. Give filenames, not paths, from your task export directory. 5 MiB per file, 20 MiB per task." })),
 				status: Type.Optional(
 					Type.Union([Type.Literal("done"), Type.Literal("failed")], {
 						description: "Use failed when the task could not be completed. Defaults to done.",
@@ -98,7 +121,7 @@ export function createPeerTools(ops: PeerOps): { extension: ExtensionFactory; se
 				),
 			}),
 			async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-				const { taskId } = ops.report(ctx.sessionManager.getSessionId(), params.summary, params.status ?? "done");
+				const { taskId } = ops.report(ctx.sessionManager.getSessionId(), params.summary, params.status ?? "done", params.artifacts);
 				// The task is closed, so there is nothing left for another model turn to do.
 				return { ...text(`Task ${taskId} closed. Stop here.`), terminate: true };
 			},
@@ -138,6 +161,23 @@ export function createPeerTools(ops: PeerOps): { extension: ExtensionFactory; se
 				return text(`Progress noted: ${line}`);
 			},
 		});
+
+		if (options.stopsSubtasks && !options.subtask) {
+			api.registerTool({
+				name: "stop_subtask",
+				label: "Stop subtask",
+				description: STOP_SUBTASK_DESCRIPTION,
+				promptSnippet: "Stop a subtask you started, when the person has just asked you to drop that part",
+				parameters: Type.Object({
+					taskId: Type.String({ description: "The subtask's id, for example t5." }),
+					reason: Type.String({ description: "One short line: which part the person dropped." }),
+				}),
+				async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+					await ops.stopSubtask(ctx.sessionManager.getSessionId(), params.taskId, params.reason);
+					return text(subtaskStopped(params.taskId));
+				},
+			});
+		}
 
 		api.registerTool({
 			name: "tasks",

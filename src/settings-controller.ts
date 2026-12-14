@@ -5,11 +5,14 @@
 
 import type { Config, ModelConfig } from "./config.ts";
 import type { Effort } from "./effort.ts";
+import { type SearchShape, type SearchTestResult, testEndpointSearch } from "./endpoint-search.ts";
 import { checkModel, type ModelCheckResult } from "./model-check.ts";
 import { listModels, type ModelListResult } from "./model-list.ts";
 import {
 	applySettingsPatch,
 	backgroundModel,
+	checkerModel,
+	modelIn,
 	type EffectiveSettings,
 	mainModel,
 	parseModelFields,
@@ -20,12 +23,13 @@ import {
 	type TelegramStatus,
 } from "./settings.ts";
 import type { SettingsStore, StoredSettings } from "./settings-store.ts";
+import { voiceChangeLine } from "./voice-settings.ts";
 
 export interface SettingsHooks {
-	/** `main` undefined: no model is configured. `background` undefined: the main model. */
-	applyModels(main: ModelConfig | undefined, background: ModelConfig | undefined): void;
+	/** `main` undefined: no model is configured. `background` undefined: the main model. `checker` undefined: the background model. */
+	applyModels(main: ModelConfig | undefined, background: ModelConfig | undefined, checker: ModelConfig | undefined): void;
 	applySearchModel(model: string): void;
-	applyQuietHours(value: string): void;
+	applyQuietHours(value: string, timezone: string | null): void;
 	applyTelegram(token: string | null, chatId: number | null): Promise<void>;
 	telegramStatus(): TelegramStatus;
 	/** What GET shows changed. Clients are told to fetch it again. */
@@ -37,6 +41,7 @@ export type SettingsUpdate = { ok: true; view: SettingsView } | { ok: false; err
 type Invalid = { invalid: true; error: string; field: string };
 export type ModelTestOutcome = ModelCheckResult | Invalid;
 export type ModelListOutcome = ModelListResult | Invalid;
+export type SearchTestOutcome = SearchTestResult | { ok: false; error: string } | Invalid;
 
 /** A model as a check or a list sees it: the saved values with the ones in the request over them. */
 interface CheckedModel {
@@ -59,6 +64,8 @@ export class SettingsController {
 		private readonly searchModels: Promise<string[]>,
 		private readonly checkTimeoutMs = 15_000,
 		private readonly listTimeoutMs = 10_000,
+		/** How the search test asks for the endpoint's search, and how long it waits. */
+		private readonly searchTest: { shape?: SearchShape; timeoutMs?: number } = {},
 	) {
 		this.stored = store.read();
 		this.settings = resolveSettings(config, this.stored);
@@ -72,10 +79,10 @@ export class SettingsController {
 	/** Hands every part its starting value. */
 	async start(): Promise<void> {
 		const s = this.settings;
-		this.hooks.applyModels(mainModel(s), backgroundModel(s));
+		this.hooks.applyModels(mainModel(s), backgroundModel(s), checkerModel(s));
 		if (!mainModel(s)) this.hooks.log("settings: no model is configured yet. Choose one in the app's settings; until then messages get a short answer saying so.");
 		this.hooks.applySearchModel(s.searchModel);
-		this.hooks.applyQuietHours(s.quietHours);
+		this.hooks.applyQuietHours(s.quietHours, s.quietHoursTimezone);
 		await this.hooks.applyTelegram(s.telegram.token, s.telegram.chatId);
 	}
 
@@ -99,21 +106,24 @@ export class SettingsController {
 		this.stored = result.next;
 		this.settings = after;
 
-		if (!sameJson([before.main, before.background], [after.main, after.background])) {
-			this.hooks.applyModels(mainModel(after), backgroundModel(after));
-			const effort = (model: { effort: Effort | null }) => (model.effort ? ` (effort ${model.effort})` : "");
+		if (!sameJson([before.main, before.background, before.checker], [after.main, after.background, after.checker])) {
+			this.hooks.applyModels(mainModel(after), backgroundModel(after), checkerModel(after));
+			const effort = (model: { effort: Effort | null; webSearch: string }) =>
+				[model.effort ? `effort ${model.effort}` : "", model.webSearch === "endpoint" ? "the endpoint's own web search" : ""].filter(Boolean).map((part) => ` (${part})`).join("");
 			this.hooks.log(
-				`settings: the model is now ${mainModel(after) ? `${after.main.id}${effort(after.main)}` : "not configured"}${after.background ? `, background tasks use ${after.background.id}${effort(after.background)}` : ""}`,
+				`settings: the model is now ${mainModel(after) ? `${after.main.id}${effort(after.main)}` : "not configured"}${after.background ? `, background tasks use ${after.background.id}${effort(after.background)}` : ""}${after.checker ? `, follow-up checks use ${after.checker.id}${effort(after.checker)}` : ""}`,
 			);
 		}
 		if (before.searchModel !== after.searchModel) {
 			this.hooks.applySearchModel(after.searchModel);
 			this.hooks.log(`settings: history search now uses ${after.searchModel}; the index is rebuilt on the next search`);
 		}
-		if (before.quietHours !== after.quietHours) {
-			this.hooks.applyQuietHours(after.quietHours);
-			this.hooks.log(`settings: quiet hours are now ${after.quietHours}`);
+		if (before.quietHours !== after.quietHours || before.quietHoursTimezone !== after.quietHoursTimezone) {
+			this.hooks.applyQuietHours(after.quietHours, after.quietHoursTimezone);
+			this.hooks.log(`settings: quiet hours are now ${after.quietHours} (${after.quietHoursTimezone ?? "daemon local time"})`);
 		}
+		// Speech to text reads the settings for every recording; there is nothing to restart.
+		if (!sameJson(before.voice, after.voice)) this.hooks.log(voiceChangeLine(after.voice));
 		if (!sameJson(before.telegram, after.telegram)) await this.hooks.applyTelegram(after.telegram.token, after.telegram.chatId);
 		this.hooks.changed();
 		return { ok: true, view: await this.view() };
@@ -123,7 +133,8 @@ export class SettingsController {
 	 * Reads a model check's or list's body: `which` and the fields it may hold, each replacing
 	 * the saved value for this call only. A background model that is not set up separately is
 	 * the main model, and one that is takes the main model's endpoint, key and effort where it
-	 * has none of its own (as resolveSettings does).
+	 * has none of its own (as resolveSettings does); a checker model the same, after the
+	 * background model.
 	 */
 	private requested(body: unknown, keys: readonly ("baseUrl" | "id" | "apiKey" | "effort")[], what: string): CheckedModel | Invalid {
 		if (typeof body !== "object" || body === null || Array.isArray(body)) return { invalid: true, error: "send a JSON object", field: "" };
@@ -131,10 +142,10 @@ export class SettingsController {
 		for (const key of Object.keys(raw)) {
 			if (key !== "which" && !(keys as readonly string[]).includes(key)) return { invalid: true, error: `${key} is not part of ${what}`, field: key };
 		}
-		if (raw.which !== "main" && raw.which !== "background") return { invalid: true, error: 'which must be "main" or "background"', field: "which" };
+		if (raw.which !== "main" && raw.which !== "background" && raw.which !== "checker") return { invalid: true, error: 'which must be "main", "background" or "checker"', field: "which" };
 		const parsed = parseModelFields(raw, keys);
 		if (!parsed.ok) return { invalid: true, error: parsed.error, field: parsed.field };
-		const saved = raw.which === "background" ? (this.settings.background ?? this.settings.main) : this.settings.main;
+		const saved = modelIn(this.settings, raw.which);
 		const pick = <T>(override: T | null | undefined, fallback: T | null) => (override !== undefined ? override : fallback);
 		return {
 			baseUrl: pick(parsed.fields.baseUrl, saved.baseUrl),
@@ -156,6 +167,22 @@ export class SettingsController {
 		if (!id) return { ok: false, error: "no model name is set" };
 		if (!apiKey) return { ok: false, error: "no API key is set for this model" };
 		return checkModel({ baseUrl, id, apiKey, ...(effort ? { effort } : {}) }, this.checkTimeoutMs);
+	}
+
+	/**
+	 * Asks the endpoint's own web search one question that needs a search, and says whether it
+	 * evidently searched and what it cost. Values in the body replace the saved ones for this test
+	 * only; nothing is saved. The switch itself does not matter: this is how to find out whether to
+	 * turn it on.
+	 */
+	async testSearch(body: unknown): Promise<SearchTestOutcome> {
+		const model = this.requested(body, ["baseUrl", "id", "apiKey"], "a search test");
+		if ("invalid" in model) return model;
+		const { baseUrl, id, apiKey } = model;
+		if (!baseUrl) return { ok: false, error: "no endpoint address is set for this model" };
+		if (!id) return { ok: false, error: "no model name is set" };
+		if (!apiKey) return { ok: false, error: "no API key is set for this model" };
+		return testEndpointSearch({ baseUrl, id, apiKey }, this.searchTest);
 	}
 
 	/** Lists the models an endpoint offers. Values in the body replace the saved ones for this call only. */

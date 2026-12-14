@@ -5,15 +5,18 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { IANA_TIMEZONE_HINT, namedTimezone } from "./timezone.ts";
 
 export interface QuietHours {
 	/** Minutes after local midnight. The period may run past midnight. */
 	start: number;
 	end: number;
+	/** Omitted: the computer running the daemon provides the clock. */
+	timezone?: string;
 }
 
 /** Reads "23:00-08:00". Returns undefined for "off", an empty value, or a period of no length. */
-export function parseQuietHours(value: string): QuietHours | undefined {
+export function parseQuietHours(value: string, timezone?: string | null): QuietHours | undefined {
 	const text = value.trim().toLowerCase();
 	if (!text || text === "off") return undefined;
 	const match = text.match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
@@ -22,15 +25,42 @@ export function parseQuietHours(value: string): QuietHours | undefined {
 	if (startHour > 23 || endHour > 23 || startMinute > 59 || endMinute > 59) throw new Error(`Quiet hours "${value}" are not valid times.`);
 	const start = startHour * 60 + startMinute;
 	const end = endHour * 60 + endMinute;
-	return start === end ? undefined : { start, end };
+	if (start === end) return undefined;
+	if (timezone == null) return { start, end };
+	const zone = namedTimezone(timezone);
+	if (!zone) throw new Error(IANA_TIMEZONE_HINT);
+	return { start, end, timezone: zone };
 }
 
 /** When the quiet period that contains `now` ends, or undefined when `now` is outside it. */
 export function quietUntil(quiet: QuietHours | undefined, now: Date): Date | undefined {
 	if (!quiet) return undefined;
-	const minute = now.getHours() * 60 + now.getMinutes();
-	const inside = quiet.start < quiet.end ? minute >= quiet.start && minute < quiet.end : minute >= quiet.start || minute < quiet.end;
-	if (!inside) return undefined;
+	const inside = (minute: number) => quiet.start < quiet.end ? minute >= quiet.start && minute < quiet.end : minute >= quiet.start || minute < quiet.end;
+	if (quiet.timezone) {
+		const clock = new Intl.DateTimeFormat("en-GB", { timeZone: quiet.timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+		const wallMinute = (at: number) => {
+			let minute = 0;
+			for (const part of clock.formatToParts(at)) {
+				if (part.type === "hour") minute += 60 * Number(part.value);
+				if (part.type === "minute") minute += Number(part.value);
+			}
+			return minute;
+		};
+		const at = now.getTime();
+		if (!inside(wallMinute(at))) return undefined;
+		// Follow real minutes, not fixed cron occurrences. Spring gaps end at the first
+		// outside minute; repeated fall minutes each have their own quiet interval.
+		const step = 60_000;
+		const first = (Math.floor(at / step) + 1) * step;
+		const limit = first + 2 * 24 * 60 * step;
+		for (let next = first; next < limit; next += step) {
+			if (!inside(wallMinute(next))) return new Date(next);
+		}
+		// Even a repeated civil day is covered above; don't send early on an anomalous clock.
+		return new Date(limit);
+	}
+	// Preserve the daemon-local Date behavior, including its DST disambiguation.
+	if (!inside(now.getHours() * 60 + now.getMinutes())) return undefined;
 	const end = new Date(now);
 	end.setHours(Math.floor(quiet.end / 60), quiet.end % 60, 0, 0);
 	if (end.getTime() <= now.getTime()) end.setDate(end.getDate() + 1);
@@ -52,9 +82,13 @@ export interface OutboxMessage {
 
 export type SubmitOutcome = "queued" | "held" | "duplicate";
 
-interface Pending {
-	id: number;
-	text: string;
+/** The same object identifies one pending message on every attempt in this process. */
+export interface OutboxDelivery {
+	readonly id: number;
+	readonly text: string;
+}
+
+interface Pending extends OutboxDelivery {
 	hash: string;
 	key?: string;
 	createdAt: string;
@@ -82,15 +116,15 @@ export interface OutboxDeps {
 	quietHours?: QuietHours | undefined;
 	/**
 	 * Hands one message to the channels. Resolves to false when no channel took it. `attempt`
-	 * starts at 1, and `id` is the same on every attempt for one message.
+	 * starts at 1. `message` is the same object on each attempt for one pending message.
 	 */
-	deliver(text: string, attempt: number, id: number): Promise<boolean>;
+	deliver(message: OutboxDelivery, attempt: number): Promise<boolean>;
 	/**
 	 * Called once for every message when it is free to go: at once, or when its quiet
 	 * hours end. This is the moment the assistant has said it, whether or not a channel
 	 * is there to take it.
 	 */
-	onDue?(text: string, id: number): void;
+	onDue?(message: OutboxDelivery): void;
 	now?: () => Date;
 	log?: (line: string) => void;
 }
@@ -126,7 +160,8 @@ export class Outbox {
 		const now = this.now();
 		const hash = hashOf(text);
 		let outcome: SubmitOutcome = "queued";
-		const entry: Pending = { id: this.data.nextId++, text, hash, createdAt: now.toISOString(), attempts: 0 };
+		const entry: Pending = { id: this.data.nextId, text, hash, createdAt: now.toISOString(), attempts: 0 };
+		let pending = this.data.pending;
 
 		if (!message.urgent) {
 			const since = (iso: string) => now.getTime() - new Date(iso).getTime();
@@ -141,6 +176,8 @@ export class Outbox {
 				(this.data.sent.some((sent) => sent.key === key && since(sent.at) < (message.keyWindowMs ?? 0)) ||
 					this.data.pending.some((other) => other.key === key && !other.notBefore));
 			if (sameText || sameKey) {
+				// Keep numbering of intentional duplicates unchanged.
+				this.data.nextId++;
 				this.deps.log?.(`outbox: dropped a duplicate${key ? ` about ${key}` : ""}`);
 				return "duplicate";
 			}
@@ -149,42 +186,68 @@ export class Outbox {
 				entry.notBefore = until.toISOString();
 				outcome = "held";
 				// Only the newest word on a subject is worth reading in the morning.
-				if (heldForKey) this.data.pending = this.data.pending.filter((other) => other !== heldForKey);
+				if (heldForKey) pending = pending.filter((other) => other !== heldForKey);
 			}
 		}
 
-		this.data.pending.push(entry);
-		this.save();
+		// Publish the new queue only after its write commits; retain existing entry identities.
+		this.save({ ...this.data, nextId: entry.id + 1, pending: [...pending, entry] });
 		void this.flush();
 		return outcome;
 	}
 
 	/** Hands over what is due, oldest first. Safe to call at any time and from anywhere. */
 	flush(): Promise<void> {
-		this.flushing ??= this.run().finally(() => {
+		const active = this.flushing;
+		if (active) {
+			// A blocked transport must not delay saying a newly due message.
+			try {
+				this.announceDue(this.now());
+			} catch (error) {
+				return this.observeFlush(Promise.reject(error));
+			}
+			return active;
+		}
+		const pending = this.run().finally(() => {
 			this.flushing = undefined;
 		});
-		return this.flushing;
+		this.flushing = pending;
+		return this.observeFlush(pending);
+	}
+
+	/** Timer and submit callers can discard this promise; explicit callers still see the rejection. */
+	private observeFlush(pending: Promise<void>): Promise<void> {
+		void pending.catch((error: unknown) => {
+			try {
+				this.deps.log?.(`outbox: flush failed: ${error instanceof Error ? error.message : String(error)}`);
+			} catch {
+				// A failed diagnostic must not reject another discarded promise.
+			}
+		});
+		return pending;
+	}
+
+	private announceDue(now: Date): void {
+		let announced = false;
+		for (const entry of this.data.pending) {
+			if (entry.announced || (entry.notBefore && new Date(entry.notBefore).getTime() > now.getTime())) continue;
+			this.deps.onDue?.(entry);
+			entry.announced = true;
+			announced = true;
+		}
+		if (announced) this.save();
 	}
 
 	private async run(): Promise<void> {
 		for (;;) {
 			const now = this.now();
-			// A message that nobody takes holds up the ones behind it, but they have all been said.
-			let announced = false;
-			for (const entry of this.data.pending) {
-				if (entry.announced || (entry.notBefore && new Date(entry.notBefore).getTime() > now.getTime())) continue;
-				entry.announced = true;
-				announced = true;
-				this.deps.onDue?.(entry.text, entry.id);
-			}
-			if (announced) this.save();
+			this.announceDue(now);
 			const next = this.data.pending.find((entry) => !entry.notBefore || new Date(entry.notBefore).getTime() <= now.getTime());
 			if (!next) return;
 			next.attempts++;
 			let taken = false;
 			try {
-				taken = await this.deps.deliver(next.text, next.attempts, next.id);
+				taken = await this.deps.deliver(next, next.attempts);
 			} catch (error) {
 				this.deps.log?.(`outbox: delivery failed: ${error instanceof Error ? error.message : String(error)}`);
 			}
@@ -201,9 +264,10 @@ export class Outbox {
 		}
 	}
 
-	private save(): void {
+	private save(next = this.data): void {
 		const temporary = `${this.deps.file}.tmp`;
-		writeFileSync(temporary, `${JSON.stringify(this.data, null, 2)}\n`, { mode: 0o600 });
+		writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
 		renameSync(temporary, this.deps.file);
+		this.data = next;
 	}
 }

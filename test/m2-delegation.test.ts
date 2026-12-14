@@ -144,7 +144,7 @@ test("delegate, one clarifying question, report: the user hears only the front s
 	if (!firstWorker) throw new Error("no worker request");
 	expect(systemPromptOf(firstWorker)).toContain("coding assistant running inside pi");
 	expect(toolNamesOf(firstWorker).sort()).toEqual(
-		["ask", "bash", "delegate", "edit", "history_read", "history_search", "message", "progress", "read", "reply", "report", "tasks", "write"].sort(),
+		["ask", "bash", "delegate", "edit", "history_read", "history_search", "message", "progress", "read", "reply", "report", "stop_subtask", "tasks", "write"].sort(),
 	);
 	// report ends the session's run: ask, write, report, and no request after that.
 	expect(worker).toHaveLength(3);
@@ -340,3 +340,111 @@ test("tasks running when the daemon stops are failed on restart, without waking 
 	expect(seen.some((text) => text.includes('<peer_message type="result" task="t1" status="failed"'))).toBe(true);
 	expect(seen[seen.length - 1]).toBe("Any news?");
 });
+
+test("a task reopened after restart keeps the old question as history but not as an outstanding approval", async () => {
+	const question = "What title should the synthetic field guide use?";
+	const held = Promise.withResolvers<void>();
+	const reopen = "Review the already saved notes; do not repeat any steps.";
+	const steer = "Continue only with the current text summary.";
+	let client: Awaited<ReturnType<typeof connect>> | undefined;
+	script({
+		front: (last) => last.text.includes('type="question"') ? { text: "FRONT: awaiting a title." } : simpleFront(last),
+		worker: () => call("ask", { question }),
+	});
+	try {
+		const first = await start();
+		client = first.client;
+		await client.say("Work on the synthetic field guide.");
+		await waitFor(() => first.daemon.ledger.get("t1")?.questions[0]?.text === question, "the task to ask");
+		const oldId = first.daemon.ledger.get("t1")?.questions[0]?.id;
+		expect(oldId).toBeDefined();
+		client.close();
+		client = undefined;
+		await first.daemon.stop();
+		daemon = undefined;
+
+		llm.setResponder((request) => {
+			if (isFront(request)) return { text: "FRONT: the fixture changed." };
+			return { ...call("report", { summary: "Reviewed the synthetic notes." }), waitUntil: held.promise };
+		});
+		const callsBeforeRestart = llm.requests.length;
+		const second = await start();
+		client = second.client;
+		const base = `http://127.0.0.1:${second.daemon.port}/api/v1`;
+		const api = async (route: string, text?: string) => {
+			const response = await fetch(base + route, {
+				method: text === undefined ? "GET" : "POST",
+				headers: { authorization: `Bearer ${channelToken(dataDir)}`, ...(text === undefined ? {} : { "content-type": "application/json" }) },
+				...(text === undefined ? {} : { body: JSON.stringify({ text }) }),
+			});
+			return { status: response.status, body: await response.json() as Record<string, any> };
+		};
+		const failed = await api("/tasks/t1");
+		expect(failed.body.task).toMatchObject({ status: "failed", waiting: false, failure: "the daemon restarted while the task was running" });
+		expect(llm.requests.length).toBe(callsBeforeRestart);
+		expect(await api("/tasks/t1/continue", reopen)).toMatchObject({ status: 202, body: { delivered: true, outcome: "reopened" } });
+		await waitFor(() => llm.requests.some((request) => !isFront(request) && lastMessageOf(request).text.includes(reopen)), "the reopened task to start without a question");
+		const active = await api("/tasks/t1");
+		const list = await api("/tasks");
+		const thread = await api("/tasks/t1/messages");
+		expect(active.body.task.questions).toContainEqual(expect.objectContaining({ id: oldId, text: question }));
+		expect(active.body.task.questions[0].answer).toBeUndefined();
+		expect(await api(`/tasks/t1/questions/${oldId}/answer`, "This is an old draft, not a new instruction.")).toMatchObject({
+			status: 409, body: { delivered: false, code: "question_changed" },
+		});
+		expect(await api("/tasks/t1/continue", steer)).toMatchObject({ status: 202, body: { delivered: true, outcome: "steered" } });
+		expect([active.body.task, list.body.tasks[0], thread.body.task]).toEqual(
+			Array.from({ length: 3 }, () => expect.objectContaining({ waiting: false, pendingQuestionId: null })),
+		);
+	} finally {
+		held.resolve();
+		client?.close();
+	}
+});
+
+test("task activity clears a live question after answer or timeout without changing historical questions", async () => {
+	const hold = Promise.withResolvers<void>();
+	const firstText = "Choose a title for the sample guide.";
+	const secondText = "Choose a color for the sample guide.";
+	script({
+		front: (last) => last.text.includes('type="question"') ? { text: "FRONT: the task asks a question." } : simpleFront(last),
+		worker: (_last, request) => {
+			const answers = conversationOf(request).filter(([role]) => role === "tool").length;
+			if (answers === 0) return call("ask", { question: firstText });
+			if (answers === 1) return call("ask", { question: secondText });
+			return { ...call("report", { summary: "Synthetic guide read." }), waitUntil: hold.promise };
+		},
+	});
+	const running = await start({ askTimeoutMs: 2000 });
+	const { client } = running;
+	const viewsFrom = (index: number) => client.received.slice(index).flatMap((event) =>
+		event.type === "task" && event.task.id === "t1" ? [event.task] : [],
+	);
+	try {
+		await client.say("Work on the synthetic guide.");
+		await waitFor(() => viewsFrom(0).some((view) => view.waiting && view.pendingQuestionId === "q1"), "the actual first pending question");
+		const endpoint = `http://127.0.0.1:${running.daemon.port}/api/v1/tasks/t1`;
+		const headers = { authorization: `Bearer ${channelToken(dataDir)}`, "content-type": "application/json" };
+		const beforeAnswer = client.received.length;
+		const answer = await fetch(`${endpoint}/questions/q1/answer`, { method: "POST", headers, body: JSON.stringify({ text: "Sample guide" }) });
+		expect(answer.status).toBe(202);
+		expect(await answer.json()).toMatchObject({ outcome: "answered", questionId: "q1" });
+		await waitFor(() => viewsFrom(beforeAnswer).some((view) => view.waiting && view.pendingQuestionId === "q2"), "the subsequent pending question");
+		expect(viewsFrom(beforeAnswer).some((view) => view.pendingQuestionId === "q1")).toBe(false);
+		expect(viewsFrom(beforeAnswer).some((view) => !view.waiting && view.pendingQuestionId === null)).toBe(true);
+
+		const secondAt = client.received.findIndex((event) => event.type === "task" && event.task.pendingQuestionId === "q2");
+		await waitFor(() => viewsFrom(secondAt + 1).some((view) => view.status === "running" && !view.waiting && view.pendingQuestionId === null), "the live timeout status update", 6000);
+		const detail = await fetch(endpoint, { headers });
+		expect(await detail.json()).toMatchObject({
+			task: { status: "running", waiting: false, pendingQuestionId: null, questions: [
+				{ id: "q1", text: firstText, answer: "Sample guide", answeredBy: "person" },
+				{ id: "q2", text: secondText },
+			] },
+		});
+		expect(running.daemon.ledger.get("t1")?.questions[1]?.answer).toBeUndefined();
+	} finally {
+		hold.resolve();
+		client.close();
+	}
+}, 12_000);

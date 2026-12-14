@@ -1,14 +1,15 @@
 // The long-running process: one front session bound to one user channel,
 // the background sessions it delegates to, and the memory that outlives both.
 
+import { artifactResponse, readTaskArtifact } from "./task-artifacts.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { type AgentSession, createMcpExtension, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { dirname, join } from "node:path";
+import type { AgentSession, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { API_VERSION, createApi, type NewSessionRefusal } from "./api.ts";
 import { createAppFiles, openAppDir } from "./app-files.ts";
 import { BROWSER_NOTE, type Browser, BrowserLease, FRONT_BROWSER_HOLDER, FRONT_BROWSER_NOTE, frontPageReader, liveViewOrigin, startBrowser } from "./browser.ts";
-import { Bus, renderHandoverNotice, renderTaskTalkRecord, type TaskTalkRecord } from "./bus.ts";
+import { Bus, renderHandoverNotice, renderSkillRecord, renderTaskTalkRecord, type TaskTalkRecord } from "./bus.ts";
 import {
 	type BrowserView,
 	type ClientMessage,
@@ -18,13 +19,11 @@ import {
 	renderServerMessage,
 	type TaskEntryView,
 	type ServerMessage,
-	type TaskDetail,
-	type TaskView,
 	type TriggerView,
 	type UserChannel,
 } from "./channel.ts";
 import { type Config, dataPaths } from "./config.ts";
-import { FRONT_SYSTEM_PROMPT, frontTools } from "./front-prompt.ts";
+import { FRONT_SYSTEM_PROMPT, FRONT_TOOLS, frontTools } from "./front-prompt.ts";
 import { type Handoff, HandoffStore, writeHandoff } from "./handoff.ts";
 import { Ledger, type Task } from "./ledger.ts";
 import { createZgIndex, type HistoryIndex } from "./history-index.ts";
@@ -32,7 +31,7 @@ import { createHistoryTools, createMemoryTools } from "./memory-tools.ts";
 import { listLocalEmbeddingModels } from "./embedding-models.ts";
 import { LiveModels } from "./live-models.ts";
 import { Notes } from "./notes.ts";
-import { Outbox, parseQuietHours } from "./outbox.ts";
+import { Outbox, type OutboxDelivery, parseQuietHours } from "./outbox.ts";
 import { createPeerTools, PEER_PROTOCOL_NOTE } from "./peer-tools.ts";
 import { createModelLog, type ModelLog } from "./model-log.ts";
 import { requestLogExtension } from "./request-log.ts";
@@ -44,17 +43,36 @@ import { Timeline, type TimelineEntry } from "./timeline.ts";
 import { Supervisor } from "./supervisor.ts";
 import { pageConversation, redactor, taskConversation } from "./task-conversation.ts";
 import { TaskFeed } from "./task-feed.ts";
+import { taskDetail, taskView } from "./task-views.ts";
+import { SUBTASKS_NOTE } from "./subtasks.ts";
 import { HISTORY_TOOLS_NOTE, OUTWARD_STEPS_NOTE, TALK_REFUSAL_REASONS, TASK_CONVERSATION_NOTE, type TalkResult } from "./task-talk.ts";
-import { backgroundModel, mainModel } from "./settings.ts";
+import { backgroundModel, checkerModel, mainModel, modelConfigIn, type ModelSlot, searchTarget } from "./settings.ts";
 import { SettingsController } from "./settings-controller.ts";
 import { SettingsStore } from "./settings-store.ts";
 import { TelegramLink } from "./telegram-lifecycle.ts";
+import { VoiceService } from "./voice.ts";
 import { findTranscriptFile, loadTranscript, recentTurns, sessionEntryCount } from "./transcript.ts";
 import { createTriggerTools } from "./trigger-tools.ts";
-import { createWebTools, type WebToolsOptions } from "./web-tools.ts";
+import { createWebSearchTool, createWebTools, searchApiBody, WEB_SEARCH_NOTE, WEB_SEARCH_TOOL, type WebSearchToolOptions, type WebToolsOptions } from "./web-tools.ts";
+import { type EndpointSearchResult, type EndpointSearchTarget, endpointSearch } from "./endpoint-search.ts";
+import { ENDPOINT_SEARCH_CAPS, SearchRouter } from "./search-router.ts";
+import { DEFAULT_FOLLOWUP_LIMITS } from "./followup-runner.ts";
+import { DEFAULT_REVIEW_LIMITS } from "./review-runner.ts";
+import { type Reviews, startReviews } from "./review-service.ts";
+import { type Followups, startFollowups } from "./followup-service.ts";
+import { createFollowupTools } from "./followup-tools.ts";
 import { describeVerdict, type GuardVerdict, RETRY_NOTICE, silenceVerdict, turnVerdict } from "./turn-guard.ts";
 import { type Trigger, TriggerRunner, TriggerStore } from "./triggers.ts";
 import { ensureChannelToken, startWsChannel } from "./ws-channel.ts";
+import { Connectors } from "./connector-service.ts";
+import { CONNECTORS_NOTE } from "./connector-sessions.ts";
+import { createSkillsTool, skillPaths, Skills, skillsNote } from "./skills.ts";
+import { SkillTracker } from "./skill-tracker.ts";
+
+/** The skills that ship with cutiepi, next to src/. */
+const BUNDLED_SKILLS_DIR = join(dirname(import.meta.dir), "skills");
+/** How often the skills directory is looked at, to tell clients when it changed. */
+const SKILLS_WATCH_MS = 30_000;
 
 export interface Daemon {
 	readonly port: number;
@@ -69,6 +87,10 @@ export interface Daemon {
 	readonly handoffs: HandoffStore;
 	readonly index: HistoryIndex;
 	readonly triggers: TriggerRunner;
+	/** What the assistant keeps an eye on, and the runner that checks it. */
+	readonly followups: Followups;
+	/** The reviews of finished tasks, and the runner that decides when one runs (M22). */
+	readonly reviews: Reviews;
 	readonly outbox: Outbox;
 	readonly timeline: Timeline;
 	/** Present when background sessions have a browser. */
@@ -93,6 +115,8 @@ interface Front {
 	startedAt: Date;
 	/** User messages this session has received. */
 	userTurns: number;
+	/** Clock metadata belongs only to this session's immediately starting user turn. */
+	armUserClock(timezone: string | undefined): void;
 	detachFromBus: () => void;
 	unbindFromChannel: () => void;
 }
@@ -109,8 +133,12 @@ interface Run {
 	/** Triggers whose results woke this run, with how long a second message about each counts as a duplicate. */
 	keys: Map<string, number>;
 	collected: string[];
+	/** Only set for one exact finding and one complete output in a pure live cycle. */
+	presentation?: { key: string; text: string };
+	presentationDisqualified?: true;
 }
 const newRun = (): Run => ({ userPending: false, peerUrgent: false, keys: new Map(), collected: [] });
+const sendsImmediately = (run: Run): boolean => run.userPending || run.peerUrgent || run.keys.size === 0;
 
 /** What the front session writes when a trigger's result is not worth a message. */
 const SILENT = /^\s*\[silent\]\s*$/i;
@@ -148,43 +176,11 @@ const CEILING_RETRY_MS = 60 * 1000;
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function taskView(task: Task): TaskView {
-	return {
-		id: task.id,
-		status: task.status,
-		brief: task.brief,
-		...(task.failure ? { failure: task.failure } : {}),
-		tokens: task.tokens.input + task.tokens.output,
-		createdAt: task.createdAt,
-		updatedAt: task.updatedAt,
-		...(task.finishedAt ? { finishedAt: task.finishedAt } : {}),
-		...(task.origin ? { trigger: task.origin } : {}),
-		waiting: task.status === "running" && task.questions.some((question) => question.answer === undefined),
-		...(reopenings(task) > 0 ? { reopened: reopenings(task) } : {}),
-		...(task.status === "running" && task.progress ? { progress: { ...task.progress } } : {}),
-	};
-}
-
-const reopenings = (task: Task) => task.events?.filter((event) => event.kind === "reopened").length ?? 0;
-
 /** What one request for raw history may return. */
 const MEMORY_RANGE_MESSAGES = 40;
 const MEMORY_MESSAGE_CHARS = 4000;
 /** A search asks the index for more than it returns, as hits outside the conversation the person saw are dropped. */
 const MEMORY_SEARCH_OVERFETCH = 3;
-
-/** A result longer than this is cut in the detail view. The file has all of it. */
-const RESULT_VIEW_CHARS = 100_000;
-
-function taskDetail(task: Task): TaskDetail {
-	const result = existsSync(task.resultPath) ? readFileSync(task.resultPath, "utf8") : undefined;
-	return {
-		...taskView(task),
-		...(task.summary ? { summary: task.summary } : {}),
-		questions: task.questions.map((question) => ({ ...question })),
-		...(result !== undefined ? { result: result.slice(0, RESULT_VIEW_CHARS), ...(result.length > RESULT_VIEW_CHARS ? { resultTruncated: true } : {}) } : {}),
-	};
-}
 
 const messageView = (entry: TimelineEntry): MessageView => ({ id: entry.id, at: entry.at, role: entry.role, text: entry.text });
 
@@ -197,6 +193,14 @@ export interface DaemonOptions {
 	web?: Pick<WebToolsOptions, "resolve" | "allow" | "fetch">;
 	/** Pi's compaction budgets for background sessions: a test makes a short task compact. Pi's defaults otherwise. */
 	backgroundCompaction?: CompactionTuning;
+	/** Replaces the call to the endpoint's own search: an eval scripts what the search finds. */
+	endpointSearch?: (target: EndpointSearchTarget, query: string, signal?: AbortSignal) => Promise<EndpointSearchResult>;
+	/** Runs the tasks the front session or a trigger starts on the main model, and only subtasks on the background model: an eval judges a parent task while its subtasks are scripted. */
+	topTasksOnMainModel?: boolean;
+	/** The skills that ship with cutiepi: a test points it at a folder of its own. */
+	bundledSkillsDir?: string;
+	/** Runs the reviews of finished tasks on the main model: an eval judges the reviewer while the task it reviews is scripted. */
+	reviewsOnMainModel?: boolean;
 }
 
 export async function startDaemon(config: Config, log: (line: string) => void = () => {}, options: DaemonOptions = {}): Promise<Daemon> {
@@ -210,24 +214,29 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		config,
 		new SettingsStore(paths.settingsFile, log),
 		{
-			applyModels: (main, background) => {
-				models.set(main, background);
+			applyModels: (main, background, checker) => {
+				models.set(main, background, checker);
 				syncFrontModel();
 			},
 			// The index reads the search model on every update.
 			applySearchModel: () => {},
-			applyQuietHours: (value) => outbox.setQuietHours(parseQuietHours(value)),
+			applyQuietHours: (value, timezone) => outbox.setQuietHours(parseQuietHours(value, timezone)),
 			applyTelegram: (token, chatId) => telegramLink.configure(token, chatId),
 			telegramStatus: () => telegramLink.status(),
 			changed: () => channel?.send({ type: "settings" }),
 			log,
 		},
 		listLocalEmbeddingModels(),
+		undefined,
+		undefined,
+		{ ...(config.web?.endpointSearchShape ? { shape: config.web.endpointSearchShape } : {}) },
 	);
+	// Speech to text reads the settings for every recording, so a change applies to the next one.
+	const voice = new VoiceService({ settings: () => settings.effective.voice, log });
 	const models = new LiveModels(paths.piAgentDir);
-	models.set(mainModel(settings.effective), backgroundModel(settings.effective));
+	models.set(mainModel(settings.effective), backgroundModel(settings.effective), checkerModel(settings.effective));
 	/** Every session gets a model of its own, so a change of model reaches each one separately. */
-	const sessionDeps = async (which: "main" | "background"): Promise<SessionFactoryDeps> => ({
+	const sessionDeps = async (which: ModelSlot): Promise<SessionFactoryDeps> => ({
 		model: await models.create(which),
 		piAgentDir: paths.piAgentDir,
 		sessionsDir: paths.sessionsDir,
@@ -235,6 +244,40 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	const requestLog = (label: string) =>
 		config.logRequests ? [requestLogExtension(join(paths.logsDir, "requests.jsonl"), label)] : [];
 	const modelLog = (label: string) => createModelLog(join(paths.logsDir, "model-calls.jsonl"), label);
+
+	// ---------- web search ----------
+
+	/** The web tools' settings from the environment, with what a test or an eval replaces. */
+	const webBase: WebToolsOptions = { ...(config.web ? { maxChars: config.web.fetchMaxChars, braveApiKey: config.web.braveApiKey } : {}), ...options.web };
+	/** Decides which search answers a web_search call: the endpoint's own, or the search API as its fallback. */
+	const searchRouter = new SearchRouter({
+		searchApiKey: () => webBase.braveApiKey,
+		endpoint:
+			options.endpointSearch ??
+			((target, query, signal) =>
+			endpointSearch(target, query, { ...(config.web?.endpointSearchShape ? { shape: config.web.endpointSearchShape } : {}), ...(signal ? { signal } : {}) })),
+		searchApi: (query, count, apiKey, signal) => searchApiBody(query, count, { ...webBase, braveApiKey: apiKey }, signal),
+		log,
+	});
+	/** The endpoint a session's searches go to first, read at every search: the switch and the model can change while it runs. */
+	const endpointFor = (which: ModelSlot) => () => searchTarget(settings.effective, which);
+	/**
+	 * What a session's web_search searches with, or undefined when it has no search: its model's
+	 * own search switched off and no search API key. Every kind of session gets it the same way.
+	 */
+	const searchToolFor = (which: ModelSlot, use: Pick<WebSearchToolOptions, "per" | "charge" | "withFetch"> & { calls: ModelLog }): WebSearchToolOptions | undefined => {
+		const target = endpointFor(which);
+		if (!searchRouter.available(target())) return undefined;
+		return {
+			router: searchRouter,
+			target,
+			maxEndpointSearches: ENDPOINT_SEARCH_CAPS[use.per],
+			per: use.per,
+			...(use.charge ? { charge: use.charge } : {}),
+			record: (line) => use.calls.write({ event: "search", ...line }),
+			withFetch: use.withFetch,
+		};
+	};
 
 	const ledger = new Ledger(paths.ledgerFile);
 	const notes = new Notes(paths.notesDir);
@@ -277,11 +320,60 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			log("browser: the takeover was ended because it lasted too long");
 			tell({ type: "notice", text: "You had the browser for a long time, so it went back to the assistant. Send /takeover to continue." });
 		});
-	/** Gives a background session the browser tools, declared like built-in tools, one task at a time. */
-	const browserTools = (taskId: string): ExtensionFactory[] =>
-		browser
+	// ---------- connectors and skills ----------
+
+	const oauthRedirectUrl = (() => {
+		if (!config.oauthRedirectUrl) return undefined;
+		try {
+			if (new URL(config.oauthRedirectUrl).pathname === "/oauth/callback") return config.oauthRedirectUrl;
+		} catch {
+			// Reported below.
+		}
+		log("connectors: CUTIEPI_OAUTH_REDIRECT_URL must be a URL whose path is /oauth/callback, so sign-ins use a loopback callback instead");
+		return undefined;
+	})();
+	/** MCP servers the person connected, their sign-ins, and which sessions get their tools. */
+	const connectors = new Connectors({
+		dataDir: config.dataDir,
+		logsDir: paths.logsDir,
+		workspaceDir: config.workspaceDir,
+		...(oauthRedirectUrl ? { redirectUrl: oauthRedirectUrl } : {}),
+		...(config.gh ? { gh: config.gh } : {}),
+		changed: () => channel?.send({ type: "connectors" }),
+		log,
+	});
+	const bundledSkillsDir = options.bundledSkillsDir ?? BUNDLED_SKILLS_DIR;
+	const skills = new Skills({ userDir: paths.skillsDir, bundledDir: bundledSkillsDir });
+	mkdirSync(paths.skillsDir, { recursive: true, mode: 0o700 });
+	/** Who wrote each skill and when: tasks' writes are put down to them, every other change to the person. */
+	const skillTracker = new SkillTracker(join(config.dataDir, "skills-index.json"), () => skills.list().skills);
+	/** The skills as the API and the front session see them: with who wrote them. */
+	const skillViews = () => skillTracker.annotate(skills.list().skills);
+	let skillsSeen = skills.signature();
+	/** Tells clients when the skills on disk changed. */
+	const skillsChanged = (): void => {
+		const now = skills.signature();
+		if (now === skillsSeen) return;
+		skillsSeen = now;
+		channel?.send({ type: "skills" });
+	};
+	skillTracker.onChange((changes) => {
+		skillsChanged();
+		// The front session hears what tasks did to the skills, as a record that starts no turn.
+		const byTasks = changes.flatMap((change) =>
+			change.by === "assistant" && change.task ? [{ kind: change.kind, task: change.task, ...(change.review ? { review: true } : {}), name: change.name, description: change.description }] : [],
+		);
+		if (byTasks.length === 0) return;
+		const record = renderSkillRecord(byTasks);
+		if (rotating) heldRecords.push(record);
+		else front.record(record, "runtime.notice");
+	});
+
+	/** Gives a background session the browser tools, declared like built-in tools, one task at a time, and the connectors' tools. */
+	const browserTools = (taskId: string): ExtensionFactory[] => [
+		...(browser
 			? [
-					(pi) => {
+					((pi) => {
 						pi.on("tool_call", async (event) => {
 							if (!event.toolName.startsWith("mcp__browser__")) return undefined;
 							if (await browserLease.acquire(taskId, browserWaitMs)) return undefined;
@@ -290,22 +382,20 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 								reason: `The browser is in use by task ${browserLease.holder() ?? "another task"} and did not become free within ${Math.round(browserWaitMs / 1000)} seconds. Do what you can without it, or report that the browser was busy.`,
 							};
 						});
-					},
-					createMcpExtension({
-						loadConfig: () => ({
-							servers: [
-								{
-									name: "browser",
-									source: "cutiepi",
-									config: { url: browser.mcpUrl, exposure: "direct", description: "A web browser: open pages, read them, click and type." },
-								},
-							],
-							errors: [],
-							autoEnableCodemode: false,
-						}),
-					}),
+					}) satisfies ExtensionFactory,
 				]
-			: [];
+			: []),
+		// One MCP client per session for the browser and the connectors alike.
+		...connectors.sessions.backgroundExtensions(
+			taskId,
+			browser ? [{ name: "browser", source: "cutiepi", config: { url: browser.mcpUrl, exposure: "direct", description: "A web browser: open pages, read them, click and type." } }] : [],
+		),
+	];
+
+	/** The model a background session runs on: the background model (an eval may put top-level tasks on the main model). */
+	const taskSlot = (subtask: boolean): ModelSlot => (options.topTasksOnMainModel && !subtask ? "main" : "background");
+	/** The model the review of a finished task runs on: the one a background task gets, the background model (an eval may put it on the main model). */
+	const reviewSlot: ModelSlot = options.reviewsOnMainModel ? "main" : "background";
 
 	const bus = new Bus();
 	/** The model call records of background sessions, by task. */
@@ -324,30 +414,56 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		resultsDir: paths.resultsDir,
 		// Background sessions keep Pi's default coding prompt and tools, and get the same peer tools.
 		// A task that is reopened continues its own session file, on the model in the settings now.
-		spawn: async (taskId, resumeFile) => {
+		// A subtask's session gets no tool that starts or writes to a task: there is one level.
+		spawn: async (taskId, resumeFile, place) => {
 			if (!models.ready) throw new Error("no model is configured yet");
-			const peer = createPeerTools(supervisor);
+			const subtask = place?.subtask === true;
+			const peer = createPeerTools(supervisor, { subtask, stopsSubtasks: !subtask });
 			const calls = modelLog(taskId);
 			workerCalls.set(taskId, calls);
-			const session = await createSession(await sessionDeps("background"), {
+			// web_search whenever a search is available to the background model; an endpoint search's tokens count against the task.
+			const search = searchToolFor("background", { per: "task", charge: (usage) => supervisor.chargeTask(taskId, usage), withFetch: false, calls });
+			const session = await createSession(await sessionDeps(taskSlot(subtask)), {
 				cwd: config.workspaceDir,
-				appendSystemPrompt: [PEER_PROTOCOL_NOTE, TASK_CONVERSATION_NOTE, OUTWARD_STEPS_NOTE, HISTORY_TOOLS_NOTE, ...(browser ? [BROWSER_NOTE] : [])].join("\n\n"),
+				appendSystemPrompt: [
+					PEER_PROTOCOL_NOTE,
+					TASK_CONVERSATION_NOTE,
+					OUTWARD_STEPS_NOTE,
+					HISTORY_TOOLS_NOTE,
+					...(subtask ? [] : [SUBTASKS_NOTE]),
+					...(browser ? [BROWSER_NOTE] : []),
+					...(search ? [WEB_SEARCH_NOTE] : []),
+					// Always: a connector added while the task runs reaches it too.
+					CONNECTORS_NOTE,
+					skillsNote(paths.skillsDir),
+				].join("\n\n"),
 				contextFiles: true,
+				// Background sessions alone load skills: the managed directory and the bundled ones.
+				skills: skillPaths({ userDir: paths.skillsDir, bundledDir: bundledSkillsDir }),
 				// Pi compacts a long task. What the task must keep word for word is carried past it.
 				...(options.backgroundCompaction ? { compaction: options.backgroundCompaction } : {}),
 				...(resumeFile ? { resumeFile } : {}),
+				// A local connector's program ends with the task.
+				beforeDispose: () => connectors.sessions.close(taskId),
 				// History can be searched and read, not the notes written: the notes come in the task prompt.
 				extensions: [
 					peer.extension,
 					keepAcrossCompaction,
 					createHistoryTools({ index, sessionsDir: paths.sessionsDir }),
+					...(search ? [createWebSearchTool({ ...webBase, search })] : []),
 					calls.extension,
+					// What the task writes in the skills directory is put down to it.
+					skillTracker.watch(taskId),
 					...browserTools(taskId),
 					...requestLog(taskId),
 				],
 			});
 			calls.attach(session);
 			return { session, sendMessage: peer.sendMessage };
+		},
+		onPendingQuestionChanged: (taskId) => {
+			const task = ledger.get(taskId);
+			if (task) queueTaskAndParentViews(task);
 		},
 		onSessionEvent: (taskId, event) => {
 			if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") feed.delta(taskId, event.assistantMessageEvent.delta);
@@ -378,17 +494,98 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			channelToken,
 			effective.main.apiKey,
 			effective.background?.apiKey,
+			effective.checker?.apiKey,
 			effective.telegram.token,
+			effective.voice.apiKey,
 			viewToken,
 			...triggers.list().map((trigger) => trigger.secret),
+			// Header and environment values, client secrets and tokens of the connectors.
+			...connectors.secrets(),
 		];
 	};
 	const redact = redactor(daemonSecrets);
 
+	// ---------- follow-ups ----------
+
+	/** When the person last wrote in the main conversation. Follow-up checks wait while they talk. */
+	const lastUserEntry = [...timeline.page({ limit: 500 }).entries].reverse().find((entry) => entry.role === "user");
+	let lastPersonAt: Date | undefined = lastUserEntry ? new Date(lastUserEntry.at) : undefined;
+	const followups: Followups = startFollowups({
+		dataDir: config.dataDir,
+		workspaceDir: config.workspaceDir,
+		limits: config.followups ?? DEFAULT_FOLLOWUP_LIMITS,
+		supervisor,
+		bus,
+		// Checks run on the checker model: its own, or the background model's, or the main model's.
+		sessionDeps: () => sessionDeps("checker"),
+		// The checker reads pages plainly, never in the browser with the person's logins.
+		web: webBase,
+		// It searches with the background model's endpoint when that model's search is on; the search counts against the check's budget.
+		search: ({ charge, calls }) => searchToolFor("checker", { per: "check", charge, withFetch: true, calls }),
+		calls: modelLog,
+		requestLog,
+		// A saved model is not usable in the front until its session actually switches.
+		front: () => ({ sessionId: front.session.sessionId, busy: front.session.isStreaming || rotating || models.behind(front.session) }),
+		lastPersonAt: () => lastPersonAt,
+		ready: () => models.ready,
+		// Read-only connector tools of the connectors assigned to the checker, read when a check starts.
+		connectors: () => connectors.sessions.checker(),
+		redact,
+		log,
+	});
+
+	// ---------- reviews of finished tasks ----------
+
+	const reviews: Reviews = startReviews({
+		dataDir: config.dataDir,
+		workspaceDir: config.workspaceDir,
+		skillsDir: paths.skillsDir,
+		limits: config.reviews ?? DEFAULT_REVIEW_LIMITS,
+		// The follow-up runner's rule for when the person is talking.
+		recentMs: (config.followups ?? DEFAULT_FOLLOWUP_LIMITS).recentMs,
+		ledger,
+		supervisor,
+		skills,
+		tracker: skillTracker,
+		skillViews,
+		// Exactly as a background task gets its model: a runtime of its own on the background model, read when the review starts.
+		sessionDeps: () => sessionDeps(reviewSlot),
+		contextWindow: () => modelConfigIn(settings.effective, reviewSlot)?.contextWindow ?? config.model.contextWindow,
+		calls: modelLog,
+		requestLog,
+		front: () => ({ busy: front.session.isStreaming || rotating }),
+		lastPersonAt: () => lastPersonAt,
+		ready: () => models.ready,
+		redact,
+		log,
+	});
+	/** What the review of a task did, for its view. */
+	const reviewOf = (taskId: string) => reviews.store.view(taskId);
+	const pendingQuestionFor = (taskId: string) => supervisor.pendingQuestionId(taskId);
+	const viewOfTask = (task: Task) => taskView(ledger, task, pendingQuestionFor, reviewOf(task.id));
+	const queuedTaskViews = new Set<string>();
+
+	function queueTaskView(taskId: string): void {
+		if (!channel || queuedTaskViews.has(taskId)) return;
+		queuedTaskViews.add(taskId);
+		// A ledger write and a pending-registry change can happen in the same stack.
+		// Publish one snapshot after both, without a transient false waiting state.
+		queueMicrotask(() => {
+			queuedTaskViews.delete(taskId);
+			const task = ledger.get(taskId);
+			if (task) channel?.send({ type: "task", task: viewOfTask(task) });
+		});
+	}
+
+	function queueTaskAndParentViews(task: Task): void {
+		queueTaskView(task.id);
+		if (task.parent) queueTaskView(task.parent);
+	}
+
 	/** A task's whole conversation as the person reads it. Undefined when there is no such task. */
 	function readTaskConversation(taskId: string): TaskEntryView[] | undefined {
 		const task = ledger.get(taskId);
-		return task ? taskConversation(task, { live: supervisor.isLive(taskId), redact }) : undefined;
+		return task ? taskConversation(task, { live: supervisor.isLive(taskId), redact, subtasks: ledger.subtasksOf(taskId) }) : undefined;
 	}
 
 	let lastActivityAt = new Date();
@@ -424,6 +621,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 
 		const peer = createPeerTools(supervisor);
 		const calls = modelLog("front");
+		let browserTimezone: string | undefined;
+		let awaitingClockOwner = false;
 		let sendNotice: ((text: string) => void) | undefined;
 		let sendRecord: ((text: string, customType: string) => void) | undefined;
 		const noticeExtension: ExtensionFactory = (pi) => {
@@ -434,7 +633,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		const session = await createSession(await sessionDeps("main"), {
 			cwd: paths.frontCwd,
 			systemPrompt,
-			tools: frontTools({ search: Boolean(config.web?.braveApiKey) }),
+			// web_search is allowed always, so it can be switched on and off as the settings change (syncFrontTools).
+			tools: [...FRONT_TOOLS, WEB_SEARCH_TOOL],
 			contextFiles: false,
 			// We rotate the front session ourselves, so Pi must not summarise it behind our back.
 			compaction: false,
@@ -442,11 +642,22 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			extensions: [
 				peer.extension,
 				createMemoryTools({ notes, index, sessionsDir: paths.sessionsDir, seededFromSession: latest?.session, log }),
-				createTriggerTools(() => triggers),
+				createTriggerTools(() => triggers, () => new Date(), () => browserTimezone),
+				createFollowupTools(() => followups.store),
+				// Names and descriptions of the skills, read-only: the front session writes none.
+				createSkillsTool(skillViews),
 				createWebTools({
-					...(config.web ? { maxChars: config.web.fetchMaxChars, braveApiKey: config.web.braveApiKey } : {}),
+					...webBase,
 					...(frontBrowserRead ? { browserRead: frontBrowserRead } : {}),
-					...options.web,
+					// Registered always; active only while a search is available. The front session has no token budget: its searches are recorded.
+					search: {
+						router: searchRouter,
+						target: endpointFor("main"),
+						maxEndpointSearches: ENDPOINT_SEARCH_CAPS.turn,
+						per: "turn",
+						record: (line) => calls.write({ event: "search", ...line }),
+						withFetch: true,
+					},
 				}),
 				calls.extension,
 				noticeExtension,
@@ -454,17 +665,28 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			],
 		});
 		calls.attach(session);
+		syncFrontTools(session);
 		personTurn = false;
 		session.subscribe((event) => {
+			if (event.type === "agent_settled") {
+				browserTimezone = undefined;
+				awaitingClockOwner = false;
+			}
 			if (event.type !== "message_end") return;
 			const message = event.message;
 			if (message.role === "user") {
+				// Pi does not expose per-message metadata for streamed/queued prompts.
+				// Never attribute another device's timezone to a later steering message.
+				if (awaitingClockOwner) awaitingClockOwner = false;
+				else browserTimezone = undefined;
 				personTurn = true;
 				lastPersonMessage =
 					typeof message.content === "string"
 						? message.content
 						: message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
 			} else if (message.role === "custom" && (message.customType.startsWith("peer.") || message.customType === "runtime.notice")) {
+				browserTimezone = undefined;
+				awaitingClockOwner = false;
 				personTurn = false;
 			}
 		});
@@ -477,19 +699,24 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			record: (text, customType = "task.talk") => sendRecord?.(text, customType),
 			startedAt: resumed?.startedAt ? new Date(resumed.startedAt) : new Date(),
 			userTurns: resumed?.messages.filter((m) => m.role === "user").length ?? 0,
+			armUserClock: (timezone) => {
+				browserTimezone = timezone;
+				awaitingClockOwner = true;
+			},
 			detachFromBus: supervisor.attach({ session, sendMessage: peer.sendMessage }),
 			unbindFromChannel: () => {},
 		};
 	}
 
 	let run = newRun();
+	let followupDeliveryStarted = false;
 	/** True while the guard is stopping a turn. */
 	let guarding = false;
 	/** Whether the current turn is already the second try after the model went quiet. */
 	let retriedAfterSilence = false;
 
 	/** Ends the current run: what was collected about triggered work goes to the outbox as one message. */
-	function closeRun(): void {
+	function closeRun(clean = false): void {
 		const finished = run;
 		run = newRun();
 		if (finished.collected.length > 0) {
@@ -500,6 +727,18 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				keyWindowMs: Math.max(...finished.keys.values()),
 			});
 		}
+		const owner = finished.presentation;
+		if (
+			clean && owner && !finished.presentationDisqualified && !sendsImmediately(finished) && finished.keys.size === 1 &&
+			(SILENT.test(owner.text) ? finished.collected.length === 0 : finished.collected.length === 1 && finished.collected[0] === owner.text)
+		) {
+			// A durable source bookkeeping failure must not interrupt Pi, regular chat,
+			// or the existing Outbox path. A crash in this gap leaves an honest unknown.
+			setTimeout(() => {
+				try { followups.store.clearFindingUncertainty(owner.key); }
+				catch { log("follow-ups: could not confirm the notification handoff"); }
+			}, 0);
+		}
 	}
 
 	/** Forwards what the front session says to the user. Nothing else speaks to the user. */
@@ -507,8 +746,29 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		run = newRun();
 		target.unbindFromChannel = target.session.subscribe((event) => {
 			if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
-				// Streaming is for a client that is watching. Telegram gets the finished message.
-				to.send({ type: "assistant_delta", text: event.assistantMessageEvent.delta });
+				// Proactive text must reach the outbox before a client sees it, even as a draft:
+				// the finished reply may be silent, a duplicate, or held by quiet hours.
+				if (sendsImmediately(run)) to.send({ type: "assistant_delta", text: event.assistantMessageEvent.delta });
+				return;
+			}
+			if (event.type === "agent_end") {
+				// The public Pi event gives *fresh consumed* messages, unlike a
+				// non-waking transcript append or the bus accepting a queued handoff.
+				const messages = event.messages.filter((message) => message.role !== "system");
+				const [input, output] = messages;
+				if (
+					!event.willRetry && messages.length === 2 &&
+					input?.role === "custom" && input.customType === "peer.result" &&
+					output?.role === "assistant" && output.stopReason === "stop"
+				) {
+					const key = followups.presentationKey(input.details);
+					const text = output.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("");
+					if (key && text.trim() && !run.presentation) {
+						run.presentation = { key, text };
+						return;
+					}
+				}
+				run.presentationDisqualified = true;
 				return;
 			}
 			if (event.type === "agent_settled") {
@@ -517,10 +777,17 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				setTimeout(syncFrontModel, 0);
 				// At the hard ceiling the conversation is replaced as soon as the turn has ended.
 				setTimeout(checkRotation, 0);
+				// A follow-up finding that waited for the turn to end is handed over now.
+				setTimeout(() => followups.runner.flush(), 0);
+				// A review that waited for the person is looked at again; it still waits while they write.
+				setTimeout(() => reviews.runner.tick(), 0);
 				// A turn the guard stopped may be started again. What started it still holds then.
-				if (guarding) return;
+				if (guarding) {
+					run.presentationDisqualified = true;
+					return;
+				}
 				retriedAfterSilence = false;
-				closeRun();
+				closeRun(!event.aborted);
 				return;
 			}
 			if (event.type !== "message_end" || event.message.role !== "assistant") return;
@@ -537,7 +804,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				.map((block) => block.text)
 				.join("");
 			if (!text || SILENT.test(text)) return;
-			if (run.userPending || run.peerUrgent || run.keys.size === 0) outbox.submit({ text, urgent: true });
+			if (sendsImmediately(run)) outbox.submit({ text, urgent: true });
 			else run.collected.push(text);
 		});
 	}
@@ -575,7 +842,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	// ---------- the user channel ----------
 
 	/** User messages that arrived while the front session was being replaced. */
-	const held: string[] = [];
+	const held: Array<{ text: string; timezone: string | undefined }> = [];
 	/** Records of direct exchanges with tasks that arrived meanwhile. */
 	const heldRecords: string[] = [];
 	let rotating = false;
@@ -590,11 +857,11 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	 * with the front session: the front session only keeps a record of them, which starts
 	 * no turn, so that it knows later what the person and the task said to each other.
 	 */
-	async function talkToTask(taskId: string, text: string): Promise<TalkResult> {
+	async function talkToTask(taskId: string, text: string, expectedQuestionId?: string | null): Promise<TalkResult> {
 		const task = ledger.get(taskId);
 		if (!task) return { refused: "unknown_task" };
 		// A task that is not running would need a new session, and there is no model for one.
-		if (task.status !== "running" && !models.ready) return { refused: "no_model" };
+		if (expectedQuestionId == null && task.status !== "running" && !models.ready) return { refused: "no_model" };
 		// A message may reopen the task, which then reports to the front session. The front
 		// session is not replaced while a message is being handled, and a message waits
 		// while it is being replaced, so the result never goes to a session that is gone.
@@ -603,7 +870,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		try {
 			for (let waited = 0; rotating && waited < 600; waited++) await Bun.sleep(100);
 			if (rotating) return { refused: "task_busy" };
-			result = await supervisor.talk(taskId, text);
+			result = await supervisor.talk(taskId, text, expectedQuestionId);
 		} finally {
 			talksInFlight--;
 		}
@@ -613,21 +880,31 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				? { taskId, kind: "answer", text, questionId: result.questionId }
 				: { taskId, kind: result.outcome === "reopened" ? "reopen" : "message", text };
 		const rendered = renderTaskTalkRecord(record);
-		if (rotating) heldRecords.push(rendered);
+		// A subtask's record goes to its parent task, which coordinates it; the front session hears through the parent's result.
+		if (task.parent) supervisor.recordForParent(taskId, rendered);
+		else if (rotating) heldRecords.push(rendered);
 		else front.record(rendered);
 		return result;
 	}
 
-	const sendToFront = (text: string, respond: (message: ServerMessage) => void) => {
+	const sendToFront = (text: string, respond: (message: ServerMessage) => void, timezone?: string) => {
 		lastActivityAt = new Date();
 		front.userTurns++;
 		run.userPending = true;
 		// A message that arrives while the session is replying is queued behind the
 		// current turn. Templates and slash commands are a Pi CLI feature, not ours.
-		const prompt = () =>
-			front.session.prompt(text, { expandPromptTemplates: false, streamingBehavior: "steer" }).catch((error: unknown) => {
+		const prompt = () => {
+			const target = front;
+			return target.session.prompt(text, {
+				expandPromptTemplates: false,
+				streamingBehavior: "steer",
+				// Locked Pi fires "started" before first message admission; "queued"
+				// gives no identity with which to bind a later consumed message.
+				preflightResult: (kind) => { if (kind === "started") target.armUserClock(timezone); },
+			}).catch((error: unknown) => {
 				respond({ type: "error", message: errorText(error) });
 			});
+		};
 		// A model saved since the last turn is put in place first.
 		if (models.behind(front.session) && !front.session.isStreaming) {
 			models.sync(front.session).then(
@@ -640,13 +917,30 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		} else void prompt();
 	};
 
+	/**
+	 * Lists web_search to the front session while a search is available to it (its model's own
+	 * search, or the search API), and not otherwise, so that it is told in its tool list rather
+	 * than by a failing call. Only between turns.
+	 */
+	function syncFrontTools(session: AgentSession): void {
+		if (session.isStreaming) return;
+		const want = frontTools({ search: searchRouter.available(endpointFor("main")()) });
+		const have = session.getActiveToolNames();
+		if (want.length === have.length && want.every((name) => have.includes(name))) return;
+		session.setActiveToolsByName(want);
+	}
+
 	/** Moves the front session to the model in the settings, when it is between turns. */
 	function syncFrontModel(): void {
 		const target = front.session;
+		syncFrontTools(target);
 		if (!models.behind(target) || target.isStreaming) return;
 		models.sync(target).then(
 			(moved) => {
 				if (moved) log(`front session now runs on ${target.model?.id ?? "no model"}`);
+				// Settings can make an old finding eligible without a checker tick or user turn.
+				// The settings API may already be listening before normal follow-up startup.
+				if (followupDeliveryStarted) setTimeout(() => followups.runner.flush(), 0);
 			},
 			(error: unknown) => log(`could not switch the front session's model: ${errorText(error)}`),
 		);
@@ -654,23 +948,24 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 
 	// `rotate` is declared further down. It is only called once a client message arrives.
 	/** Records what the user wrote, shows it to every open client, and hands it to the front session. */
-	const receiveUserMessage = (text: string, respond: (message: ServerMessage) => void): MessageView => {
+	const receiveUserMessage = (text: string, respond: (message: ServerMessage) => void, timezone?: string): MessageView => {
 		const entry = timeline.append({ role: "user", text });
+		lastPersonAt = new Date(entry.at);
 		channel?.send({ type: "user_message", text, id: entry.id, at: entry.at });
 		// Without a model there is nobody to answer. Say so once, plainly, and keep nothing waiting.
 		if (!models.ready) tell({ type: "error", message: NO_MODEL_ANSWER });
-		else if (rotating) held.push(text);
-		else sendToFront(text, respond);
+		else if (rotating) held.push({ text, timezone });
+		else sendToFront(text, respond, timezone);
 		return messageView(entry);
 	};
 
 	const onClientMessage = (message: ClientMessage, respond: (message: ServerMessage) => void) => {
 		switch (message.type) {
 			case "user_message":
-				receiveUserMessage(message.text, respond);
+				receiveUserMessage(message.text, respond, message.timezone);
 				break;
 			case "list_tasks":
-				respond({ type: "tasks", tasks: ledger.list().map(taskView) });
+				respond({ type: "tasks", tasks: ledger.list().map(viewOfTask) });
 				break;
 			case "task_message":
 				talkToTask(message.taskId, message.text).then(
@@ -700,6 +995,9 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 				break;
 			case "list_triggers":
 				respond({ type: "triggers", triggers: triggerViews() });
+				break;
+			case "list_followups":
+				respond({ type: "followups", followups: followups.store.list().map(followups.view) });
 				break;
 			case "browser_view": {
 				const link = browser?.viewLink();
@@ -793,18 +1091,25 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			const page = timeline.page(options);
 			return { entries: page.entries.map(messageView), hasMore: page.hasMore };
 		},
-		sendUserMessage: (text) => receiveUserMessage(text, (message) => channel?.send(message)),
-		tasks: () => ledger.list().map(taskView),
+		sendUserMessage: (text, timezone) => receiveUserMessage(text, (message) => channel?.send(message), timezone),
+		tasks: () => ledger.list().map(viewOfTask),
 		task: (id) => {
 			const task = ledger.get(id);
-			return task ? taskDetail(task) : undefined;
+			return task ? taskDetail(ledger, task, pendingQuestionFor, reviewOf(id)) : undefined;
 		},
+		taskArtifact: (id, artifactId) => {
+			const artifact = ledger.get(id)?.artifacts?.find(({ id: candidate }) => candidate === artifactId);
+			if (!artifact) return undefined;
+			const bytes = readTaskArtifact(paths.resultsDir, id, artifact);
+			return bytes && artifactResponse(artifact.name, bytes);
+		},
+		taskReview: (id) => (ledger.get(id) ? (reviews.store.get(id) ?? null) : undefined),
 		cancelTask: (id) => supervisor.kill(id, "cancelled by the user"),
 		taskConversation: (id, options) => {
 			const task = ledger.get(id);
 			const entries = readTaskConversation(id);
 			if (!task || !entries) return undefined;
-			return { task: taskView(task), live: supervisor.isLive(id), ...pageConversation(entries, options) };
+			return { task: viewOfTask(task), live: supervisor.isLive(id), ...pageConversation(entries, options) };
 		},
 		talkToTask,
 		triggers: triggerViews,
@@ -864,7 +1169,64 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			const outcome = await tryRotate("requested by the user");
 			return "handoff" in outcome ? { title: outcome.handoff.title } : outcome;
 		},
-		settings: { view: () => settings.view(), update: (body) => settings.update(body), testModel: (body) => settings.testModel(body), listModels: (body) => settings.listModels(body) },
+		followups: {
+			list: () => followups.store.list().map(followups.view),
+			get: (id) => {
+				const item = followups.store.get(id);
+				return item ? followups.view(item) : undefined;
+			},
+			end: (id, reason) => {
+				const ended = followups.store.end(id, "cancelled", reason, new Date());
+				return ended ? followups.view(ended) : undefined;
+			},
+			remove: (id) => followups.store.remove(id),
+			check: (id, n) => followups.store.checkOf(id, n),
+			runNow: (id) => followups.runner.runNow(id),
+			snooze: (id) => {
+				const outcome = followups.runner.snooze(id);
+				return "item" in outcome ? { followup: followups.view(outcome.item) } : outcome;
+			},
+		},
+		settings: {
+			view: () => settings.view(),
+			update: (body) => settings.update(body),
+			testModel: (body) => settings.testModel(body),
+			listModels: (body) => settings.listModels(body),
+			testSearch: (body) => settings.testSearch(body),
+		},
+		voice: { transcribe: (audio, contentType) => voice.transcribe(audio, contentType, "app"), test: (body) => voice.test(body) },
+		connectors: {
+			list: () => connectors.list(),
+			get: (name) => connectors.get(name),
+			add: (body) => connectors.add(body),
+			change: (name, body) => connectors.change(name, body),
+			remove: (name) => connectors.remove(name),
+			reconnect: (name) => connectors.reconnect(name),
+			startSignIn: (name) => connectors.startSignIn(name),
+			completeSignIn: (name, url) => connectors.completeSignIn(name, url),
+			cancelSignIn: (name) => connectors.signIn.cancel(name),
+			signOut: (name) => connectors.signOut(name),
+			oauthCallback: (query) => connectors.signIn.callback(query),
+			github: () => connectors.github(),
+		},
+		skills: {
+			list: () => ({ ...skills.list(), skills: skillViews(), directory: paths.skillsDir }),
+			read: (id) => {
+				const found = skills.read(id);
+				if (!found) return undefined;
+				const [skill] = skillTracker.annotate([found.skill]);
+				return { ...found, skill: skill ?? found.skill, history: skillTracker.history(id) };
+			},
+			delete: (id) => {
+				const outcome = skills.delete(id);
+				// The person deleted it: the index forgets it and clients hear of it.
+				if ("removed" in outcome) {
+					skillTracker.scan();
+					skillsChanged();
+				}
+				return outcome;
+			},
+		},
 	});
 
 	const userChannel = startWsChannel(
@@ -880,9 +1242,17 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	channel = userChannel;
 	// A client with a task list keeps it current without asking again.
 	ledger.onChange((task) => {
-		userChannel.send({ type: "task", task: taskView(task) });
+		queueTaskAndParentViews(task);
 		feed.changed(task.id);
+		// A parent task shows its subtasks, their status and their tokens, and its conversation shows them start and end.
+		if (task.parent) feed.changed(task.parent);
 	});
+	// A review queued, started or ended changes what the task's view shows, though the ledger did not change.
+	reviews.store.onChange(queueTaskView);
+	const followupsChanged = () => userChannel.send({ type: "followups_changed", followups: followups.store.list().map(followups.view) });
+	followups.store.onChange(followupsChanged);
+	// A check starting or ending changes what the list shows, though nothing in the store changed.
+	followups.runner.onCheckingChange(followupsChanged);
 	browserLease.onChange(() => {
 		const view = browserView(false);
 		userChannel.send({ type: "browser", control: view.control, ...(view.task ? { task: view.task } : {}) });
@@ -894,6 +1264,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		log,
 		onClientMessage,
 		onChange: () => userChannel.send({ type: "settings" }),
+		voice: { precheck: (facts) => voice.precheck(facts), transcribe: (audio, contentType) => voice.transcribe(audio, contentType, "telegram"), limits: () => voice.limits() },
 	});
 
 	/** Errors and notices that no single client asked for. */
@@ -909,28 +1280,29 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		if (telegramLink.delivers() && rendered) telegramLink.sendText(rendered).catch((error: unknown) => log(`telegram: could not send: ${errorText(error)}`));
 	}
 
-	/** Hands one finished message to the user. Telegram, when set up, decides whether it arrived. */
-	/**
-	 * A message enters the history once, when it is free to go, however many attempts it
-	 * takes to hand it over. A client that connects later finds it there.
-	 */
-	const recordSaid = (text: string, id: number) =>
-		timeline.append({ role: "assistant", text, key: `outbox-${id}-${createHash("sha256").update(text).digest("hex").slice(0, 12)}` });
+	/** Presentation is independent of Telegram delivery and tied only to a live pending object. */
+	const offeredToWs = new WeakSet<OutboxDelivery>();
 
-	async function deliver(text: string, attempt: number, id: number): Promise<boolean> {
-		const entry = recordSaid(text, id);
-		const message: ServerMessage = { type: "assistant_message", text, id: entry.id, at: entry.at };
+	function announce(message: OutboxDelivery): void {
+		const { id, text } = message;
+		const entry = timeline.append({ role: "assistant", text, key: `outbox-${id}-${createHash("sha256").update(text).digest("hex").slice(0, 12)}` });
+		if (userChannel.clients() === 0 || offeredToWs.has(message)) return;
+		userChannel.send({ type: "assistant_message", text: entry.text, id: entry.id, at: entry.at });
+		offeredToWs.add(message);
+	}
+
+	async function deliver(message: OutboxDelivery): Promise<boolean> {
 		if (telegramLink.delivers()) {
-			if (attempt === 1) userChannel.send(message);
-			await telegramLink.sendText(text);
+			await telegramLink.sendText(message.text);
 			return true;
 		}
 		if (userChannel.clients() === 0) return false;
-		userChannel.send(message);
+		// A terminal client joining after the due time still gets the queued live message.
+		announce(message);
 		return true;
 	}
 
-	const outbox = new Outbox({ file: paths.outboxFile, quietHours: parseQuietHours(settings.effective.quietHours), deliver, onDue: recordSaid, log });
+	const outbox = new Outbox({ file: paths.outboxFile, quietHours: parseQuietHours(settings.effective.quietHours, settings.effective.quietHoursTimezone), deliver, onDue: announce, log });
 	const outboxTimer = setInterval(() => void outbox.flush(), OUTBOX_RETRY_MS);
 	outboxTimer.unref();
 	await settings.start();
@@ -950,7 +1322,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			startingTriggerTasks++;
 			try {
 				for (let waited = 0; rotating && waited < 600; waited++) await Bun.sleep(100);
-				await supervisor.delegate(front.session.sessionId, triggerBrief(trigger, payload), trigger.name);
+				await supervisor.delegate(front.session.sessionId, triggerBrief(trigger, payload), { origin: trigger.name });
 			} finally {
 				startingTriggerTasks--;
 			}
@@ -960,9 +1332,12 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 	// What reaches the front session decides how its next words are sent.
 	bus.observe((message) => {
 		// A task that has ended no longer needs the browser.
-		if (message.type === "result") browserLease.release(message.taskId);
+		if (message.type === "result" && "taskId" in message) browserLease.release(message.taskId);
 		if (message.to !== front.session.sessionId || message.type === "task") return;
-		if (message.type === "result" && message.trigger) {
+		if (message.type === "result" && "followup" in message) {
+			// A follow-up finding nobody asked for in this moment: the rules for proactive messages apply.
+			run.keys.set(`followup-${message.followup.id}`, followups.duplicateWindowMs(message.followup.id));
+		} else if (message.type === "result" && message.trigger) {
 			const minIntervalS = triggers.list().find((trigger) => trigger.name === message.trigger)?.minIntervalS ?? 0;
 			// Half the trigger's own spacing: enough to catch a second message about one
 			// firing, never enough to swallow the message about the next one.
@@ -1075,7 +1450,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			rotating = false;
 			// Whichever session is the front now gets what the user said in the meantime.
 			for (const text of heldRecords.splice(0)) front.record(text);
-			for (const text of held.splice(0)) sendToFront(text, (message) => channel?.send(message));
+			for (const { text, timezone } of held.splice(0)) sendToFront(text, (message) => channel?.send(message), timezone);
 		}
 	}
 
@@ -1171,6 +1546,19 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		});
 	}
 	const rotationTimer = config.rotation.checkIntervalMs > 0 ? setInterval(checkRotation, config.rotation.checkIntervalMs) : undefined;
+	// Everything a check asks about exists from here on.
+	followupDeliveryStarted = true;
+	followups.runner.start();
+	// Reviews that waited when the daemon stopped are looked at again.
+	reviews.runner.start();
+	connectors.start();
+	// A task that writes or removes a skill changes the list; clients hear of it within a while.
+	const skillsTimer = setInterval(() => {
+		// A change no task made (installed or edited by hand) is the person's.
+		skillTracker.scanForPerson();
+		skillsChanged();
+	}, SKILLS_WATCH_MS);
+	skillsTimer.unref();
 
 	return {
 		port: userChannel.port,
@@ -1189,6 +1577,8 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		handoffs,
 		index,
 		triggers,
+		followups,
+		reviews,
 		outbox,
 		timeline,
 		browser,
@@ -1197,8 +1587,12 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			if (rotationTimer) clearInterval(rotationTimer);
 			clearInterval(outboxTimer);
 			clearInterval(guardTimer);
+			clearInterval(skillsTimer);
+			connectors.stop();
 			feed.stop();
 			triggers.stop();
+			followups.runner.stop();
+			reviews.runner.stop();
 			await telegramLink.stop();
 			await index.idle();
 			front.unbindFromChannel();

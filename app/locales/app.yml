@@ -218,22 +218,6 @@ app.discardDraft:
   en: Discard draft
   zh: 丢弃草稿
 
-app.taskRunning:
-  en: "Working on %{title}"
-  zh: "正在%{title}"
-
-app.taskWaitingLine:
-  en: "%{title}: waiting for your answer"
-  zh: "%{title}：等你回答"
-
-app.taskDone:
-  en: "Done: %{title}"
-  zh: "做完了：%{title}"
-
-app.taskFailed:
-  en: "Did not work out: %{title}"
-  zh: "没做成：%{title}"
-
 app.brief:
   en: Brief
   zh: 任务说明
@@ -361,14 +345,6 @@ app.completed:
 app.failed:
   en: Failed
   zh: 没做成
-
-app.waitingAnswer:
-  en: Waiting for you
-  zh: 等你回答
-
-app.running:
-  en: Running
-  zh: 进行中
 
 app.lastRun:
   en: "Last: %{when}"
@@ -866,7 +842,6 @@ app.modelMain:
   en: "Main model"
   zh: "主模型"
 
-
 app.modelBackground:
   en: "Background model"
   zh: "后台模型"
@@ -1075,6 +1050,10 @@ app.errQuietHours:
   en: "Write two times such as 23:00 and 08:00."
   zh: "要写成 23:00、08:00 这样的时间。"
 
+app.errQuietTimezone:
+  en: "Use an IANA time zone such as Pacific/Auckland or UTC."
+  zh: "请输入 Pacific/Auckland 或 UTC 这样的 IANA 时区名称。"
+
 app.errSearchModel:
   en: "Choose one of the local models listed."
   zh: "只能选列表里的本地模型。"
@@ -1179,6 +1158,18 @@ app.quietHoursHint:
   en: "Messages nobody asked for wait until the quiet hours end. In the time of the computer cutiepi runs on."
   zh: "这段时间里，没人问起的消息先留着，结束后再发。按 cutiepi 所在电脑的时间。"
 
+app.quietHoursZonedHint:
+  en: "Proactive messages wait until quiet hours end."
+  zh: "主动跟进的消息会等免打扰时段结束后再发。"
+
+app.quietTimezone:
+  en: "Time zone"
+  zh: "时区"
+
+app.quietTimezoneHint:
+  en: "Use an IANA name, or leave blank to use the daemon’s local time."
+  zh: "填写 IANA 时区名称；留空则使用守护进程所在电脑的时间。"
+
 app.quietFrom:
   en: "From"
   zh: "开始"
@@ -1202,3 +1193,1722 @@ app.open:
 app.fieldOf:
   en: "%{group}, %{field}"
   zh: "%{group}：%{field}"
+
+app.taskBack:
+  en: Back
+  zh: 返回
+
+app.taskFiles:
+  en: Files
+  zh: 文件
+
+app.downloadTaskFile:
+  en: Download %{name}
+  zh: 下载 %{name}
+
+app.taskFileUnavailable:
+  en: Could not download this file.
+  zh: 无法下载此文件。
+
+app.taskStatusRunning:
+  en: Running
+  zh: 正在做
+
+app.taskStatusWaiting:
+  en: Waiting for you
+  zh: 等你回答
+
+app.taskStatusDone:
+  en: Done
+  zh: 做完了
+
+app.taskStatusFailed:
+  en: Did not work out
+  zh: 没做成
+
+app.taskReopenedOnce:
+  en: Reopened once
+  zh: 重新打开过 1 次
+
+app.taskReopenedTimes:
+  en: "Reopened %{n} times"
+  zh: "重新打开过 %{n} 次"
+
+app.taskStopTitle:
+  en: Stop this task?
+  zh: 停止这个任务？
+
+app.taskStopBody:
+  en: It stops where it is now. What it has already done stays done.
+  zh: 它会停在现在这一步，已经做了的不会撤回。
+
+app.taskComposerRunning:
+  en: Reply to task
+  zh: 回复任务
+
+app.taskComposerWaiting:
+  en: Answer its question
+  zh: 回答它的问题
+
+app.taskComposerFinished:
+  en: Writing here reopens the task
+  zh: 在这里写点什么，会重新打开这个任务
+
+app.taskAsks:
+  en: It asks
+  zh: 它问
+
+app.taskAnsweredForYou:
+  en: cutiepi answered for you
+  zh: cutiepi 替你回答
+
+app.taskRequesterWrote:
+  en: cutiepi wrote
+  zh: cutiepi 发来消息
+
+app.taskRequesterWroteWithMessage:
+  en: cutiepi wrote (your message attached)
+  zh: cutiepi 发来消息（附有你的原话）
+
+app.taskRequesterAnsweredWithMessage:
+  en: cutiepi answered (your message attached)
+  zh: cutiepi 回答（附有你的原话）
+
+app.taskParentWrote:
+  en: The parent task wrote
+  zh: 父任务发来消息
+
+app.taskParentAnswered:
+  en: The parent task answered
+  zh: 父任务回答
+
+app.taskYouAnswered:
+  en: You answered
+  zh: 你回答了
+
+app.taskNoAnswer:
+  en: "No answer: %{text}"
+  zh: "没有得到回答：%{text}"
+
+app.taskPeer:
+  en: From a task it started
+  zh: 它交出去的任务说
+
+app.taskReopenedMarker:
+  en: "You reopened the task, %{time}"
+  zh: "你重新打开了这个任务，%{time}"
+
+app.taskRequesterReopenedMarker:
+  en: "cutiepi reopened the task, %{time}"
+  zh: "cutiepi 重新打开了这个任务，%{time}"
+
+app.taskParentReopenedMarker:
+  en: "The parent task reopened this task, %{time}"
+  zh: "父任务重新打开了这个任务，%{time}"
+
+app.taskResultDone:
+  en: Done
+  zh: 做完了
+
+app.taskResultFailed:
+  en: Did not work out
+  zh: 没做成
+
+app.taskStepsFailed:
+  en: "%{steps}, %{n} failed"
+  zh: "%{steps}，%{n} 条出错"
+
+app.taskStepStillRunning:
+  en: Still running
+  zh: 还在运行
+
+app.taskStepNoOutput:
+  en: No output
+  zh: 没有输出
+
+app.taskStepCut:
+  en: "%{n} characters in all; this is the start"
+  zh: "一共 %{n} 个字，这里只有开头"
+
+app.taskNowThinking:
+  en: Working out the next step
+  zh: 正在想下一步
+
+app.taskLoading:
+  en: Opening the task…
+  zh: 正在打开任务…
+
+app.taskLoadingOlder:
+  en: Loading earlier steps…
+  zh: 正在加载更早的内容…
+
+app.taskBeginning:
+  en: This is where the task began
+  zh: 任务从这里开始
+
+app.taskTooOldTitle:
+  en: This cutiepi is too old for task pages
+  zh: 这个 cutiepi 版本太旧，打不开任务
+
+app.taskTooOldBody:
+  en: Update cutiepi to open a task, read what it does and talk to it.
+  zh: 更新 cutiepi 之后，才能打开任务、看它在做什么、直接和它说话。
+
+app.taskNotFoundTitle:
+  en: There is no such task
+  zh: 没有这个任务
+
+app.taskNotFoundBody:
+  en: It may belong to another cutiepi.
+  zh: 它可能属于另一个 cutiepi。
+
+app.taskLoadFailed:
+  en: "Could not open the task: %{error}"
+  zh: "没打开这个任务：%{error}"
+
+app.taskRetry:
+  en: Try again
+  zh: 再试一次
+
+app.taskAnsweredToast:
+  en: Answered its question
+  zh: 已经回答了它的问题
+
+app.taskSteeredToast:
+  en: Sent. The task reads it once its current step is done.
+  zh: 已转告任务，它做完手上这一步就会看到。
+
+app.taskReopenedToast:
+  en: The task is open again
+  zh: 任务重新打开了
+
+app.taskRefusedQuestionChanged:
+  en: "Answer not sent. The question changed or was already answered. Review the current question and start a new draft."
+  zh: "答案未发送。问题已改变或已有人回答。请查看当前问题后重新输入。"
+
+app.taskRefusedQuestionUnavailable:
+  en: "Answer not sent. Wait for the question to finish loading, then start a new draft."
+  zh: "答案未发送。请等问题加载完成后重新输入。"
+
+app.taskRefusedDraftUnsupported:
+  en: "Message not sent. Update the daemon to send messages safely from the task page."
+  zh: "消息未发送。请升级守护进程后再在任务页安全发送。"
+
+app.taskRefusedUnknown:
+  en: There is no such task.
+  zh: 没有这个任务。
+
+app.taskRefusedNotLive:
+  en: The task is marked as running, but cutiepi is not running it, so it cannot be reached.
+  zh: 这个任务标着在做，但 cutiepi 里没有在跑它，联系不上。
+
+app.taskRefusedBusy:
+  en: The task is just wrapping up. Send it again in a moment.
+  zh: 任务正在收尾，过一会儿再发。
+
+app.taskRefusedShuttingDown:
+  en: cutiepi is shutting down, so the message was not sent.
+  zh: cutiepi 正在关闭，消息没发出去。
+
+app.taskRefusedNoModel:
+  en: No model is set up, so the task cannot be reopened.
+  zh: 还没有设置模型，没法重新打开任务。
+
+app.taskRefusedFull:
+  en: As many tasks are running as allowed. Wait for one to finish, or stop one, then send again.
+  zh: 同时在做的任务已经到上限了。等一个做完，或者停掉一个，再发。
+
+app.taskRefusedTranscript:
+  en: The task's record is gone, so it cannot be reopened.
+  zh: 这个任务的记录文件没有了，没法重新打开。
+
+app.taskRefusedReopen:
+  en: The task could not be started again. Try again later.
+  zh: 任务没能重新开始，稍后再试。
+
+app.taskRefusedOther:
+  en: "Not sent: %{reason}"
+  zh: "没发出去：%{reason}"
+
+app.taskRefusedTooOld:
+  en: This cutiepi is too old to talk to a task directly.
+  zh: 这个 cutiepi 版本太旧，还不能直接和任务说话。
+
+app.taskOpenChip:
+  en: "Open the task %{title}"
+  zh: "打开任务：%{title}"
+
+app.statusRunningOne:
+  en: 1 task running
+  zh: 1 个任务在进行
+
+app.statusRunning:
+  en: "%{n} tasks running"
+  zh: "%{n} 个任务在进行"
+
+app.stepCommand:
+  en: Command
+  zh: 命令
+
+app.stepPath:
+  en: Path
+  zh: 路径
+
+app.stepUrl:
+  en: URL
+  zh: 网址
+
+app.stepInput:
+  en: Input
+  zh: 输入
+
+app.stepOutput:
+  en: Output
+  zh: 输出
+
+app.taskRanOne:
+  en: Ran 1 command
+  zh: 运行了 1 条命令
+
+app.taskRan:
+  en: "Ran %{n} commands"
+  zh: "运行了 %{n} 条命令"
+
+app.taskRunningCmdsOne:
+  en: Running 1 command
+  zh: 正在运行 1 条命令
+
+app.taskRunningCmds:
+  en: "Running %{n} commands"
+  zh: "正在运行 %{n} 条命令"
+
+app.sectionVoice:
+  en: Voice
+  zh: 语音
+
+app.voiceDictate:
+  en: Dictate
+  zh: 说话输入
+
+app.voiceSetUp:
+  en: Set up voice input
+  zh: 设置语音输入
+
+app.voiceStop:
+  en: Stop recording
+  zh: 停止录音
+
+app.voiceListening:
+  en: Listening…
+  zh: 正在听…
+
+app.voiceRecording:
+  en: Recording
+  zh: 正在录音
+
+app.voiceTranscribing:
+  en: Turning it into text
+  zh: 正在转成文字
+
+app.voiceLimit:
+  en: The recording reached its limit, so it stopped and is being turned into text.
+  zh: 录音到了上限，已经停下来转成文字。
+
+app.taskDictationDraftChanged:
+  en: "Dictation was not added because the draft changed. Your edits were kept."
+  zh: "草稿已改变，没有加入语音转写。你的编辑已保留。"
+
+app.taskDictationQuestionChanged:
+  en: "Dictation was not added because the task or its question changed."
+  zh: "任务或问题已改变，没有加入语音转写。"
+
+app.taskDictationEarlierQuestion:
+  en: "Dictation kept as a draft for the earlier question. It was not sent."
+  zh: "语音转写已保留在上一题的草稿里，没有发送。"
+
+app.voiceNothingHeard:
+  en: No speech was heard.
+  zh: 没听到说话。
+
+app.voiceDenied:
+  en: The microphone is not allowed. Allow cutiepi to use it in the browser and try again.
+  zh: 没有麦克风权限。在浏览器里允许 cutiepi 使用麦克风，再试一次。
+
+app.voiceNoDevice:
+  en: No microphone was found.
+  zh: 没找到麦克风。
+
+app.voiceUnsupported:
+  en: This browser cannot record in a format cutiepi can use.
+  zh: 这个浏览器录不出 cutiepi 能用的格式。
+
+app.voiceRefusedNotConfigured:
+  en: Voice input is not set up yet. Set it up in Settings, Voice.
+  zh: 语音输入还没设置好，到 设置 > 语音 里设置。
+
+app.voiceRefusedTooLarge:
+  en: The recording is too long or too large. Try a shorter one.
+  zh: 录音太长或太大了，短一点再试。
+
+app.voiceRefusedFormat:
+  en: This recording's format cannot be turned into text.
+  zh: 这种录音格式转不了文字。
+
+app.voiceRefusedProvider:
+  en: The speech service refused the request. Check the address, key and model in Settings, Voice.
+  zh: 语音服务拒绝了请求，检查一下 设置 > 语音 里的地址、密钥和模型。
+
+app.voiceRefusedUnreachable:
+  en: The speech service could not be reached. Try again later.
+  zh: 连不上语音服务，稍后再试。
+
+app.voiceRefusedOther:
+  en: "Not turned into text: %{reason}"
+  zh: "没转成文字：%{reason}"
+
+app.voiceStyle:
+  en: Service
+  zh: 服务方式
+
+app.voiceStyleHint:
+  en: "How the speech service is asked: Qwen's hosted model, or a server with the OpenAI transcription API."
+  zh: 怎样请求语音服务：阿里云的 Qwen 模型，或者兼容 OpenAI 转写接口的服务。
+
+app.voiceStyleQwen:
+  en: Qwen
+  zh: Qwen
+
+app.voiceStyleOpenai:
+  en: OpenAI-compatible
+  zh: OpenAI 兼容
+
+app.voiceEndpointHintQwen:
+  en: "The address holds the workspace id and the region, such as https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1. Keys differ between regions."
+  zh: "地址里有工作空间 ID 和地域，例如 https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1。不同地域的密钥不通用。"
+
+app.voiceEndpointHintOpenai:
+  en: The server that takes /audio/transcriptions.
+  zh: 接收 /audio/transcriptions 的服务地址。
+
+app.voiceModelHint:
+  en: qwen3-asr-flash for Qwen unless set.
+  zh: Qwen 不填时用 qwen3-asr-flash。
+
+app.voiceKeyHintOpenai:
+  en: Sent to cutiepi only and never shown again. A server of your own may need none.
+  zh: 只发给 cutiepi，以后不会再显示。自己的服务可能不需要。
+
+app.voiceLanguage:
+  en: Language
+  zh: 语言
+
+app.voiceLanguageHint:
+  en: The language spoken, as a code such as zh or en. Leave it empty to let the model tell.
+  zh: 说的语言，填代码，例如 zh 或 en。留空让模型自己判断。
+
+app.voiceLanguageAuto:
+  en: Auto
+  zh: 自动
+
+app.voiceSentTo:
+  en: Recordings are sent to this address to be turned into text. They are not kept on this device.
+  zh: 录音会发到这个地址转成文字，不会留在这台设备上。
+
+app.voiceTest:
+  en: Test
+  zh: 测试
+
+app.voiceUnsupportedTitle:
+  en: This cutiepi has no voice input yet
+  zh: 这个 cutiepi 版本还没有语音输入
+
+app.voiceUnsupportedBody:
+  en: Update cutiepi to turn speech into text.
+  zh: 更新 cutiepi 之后才能用语音输入。
+
+app.errVoiceLanguage:
+  en: A language code such as zh or en, or nothing.
+  zh: 要填语言代码，例如 zh 或 en，或者留空。
+
+app.errVoiceStyle:
+  en: Choose Qwen or OpenAI-compatible.
+  zh: 选 Qwen 或 OpenAI 兼容。
+
+# Follow-ups: what the assistant keeps an eye on (the activity page, the sidebar, a follow-up's page).
+
+app.justNow:
+  en: "just now"
+  zh: "刚刚"
+
+app.minutesAgo:
+  en: "%{n} minutes ago"
+  zh: "%{n} 分钟前"
+
+app.minutesAgoOne:
+  en: "1 minute ago"
+  zh: "1 分钟前"
+
+app.hoursAgo:
+  en: "%{n} hours ago"
+  zh: "%{n} 小时前"
+
+app.hoursAgoOne:
+  en: "1 hour ago"
+  zh: "1 小时前"
+
+app.daysAgo:
+  en: "%{n} days ago"
+  zh: "%{n} 天前"
+
+app.daysAgoOne:
+  en: "1 day ago"
+  zh: "1 天前"
+
+app.todayWord:
+  en: "today"
+  zh: "今天"
+
+app.tomorrowWord:
+  en: "tomorrow"
+  zh: "明天"
+
+app.yesterdayWord:
+  en: "yesterday"
+  zh: "昨天"
+
+app.dayAtTime:
+  en: "%{day} at %{time}"
+  zh: "%{day} %{time}"
+
+app.everyDay:
+  en: "Every day"
+  zh: "每天"
+
+app.everyDays:
+  en: "Every %{n} days"
+  zh: "每 %{n} 天"
+
+app.everyHours:
+  en: "Every %{n} hours"
+  zh: "每 %{n} 小时"
+
+app.endedOn:
+  en: "Ended %{day}"
+  zh: "%{day}结束"
+
+app.joinClauses:
+  en: "%{a}, %{b}"
+  zh: "%{a}，%{b}"
+
+app.lookedAgo:
+  en: "Checked %{ago}"
+  zh: "%{ago}看过"
+
+app.lastLookedAgo:
+  en: "last checked %{ago}"
+  zh: "%{ago}看过"
+
+app.notLookedYet:
+  en: "Not checked yet"
+  zh: "还没看过"
+
+app.firstLookAt:
+  en: "first look %{when}"
+  zh: "%{when} 第一次看"
+
+app.firstLookSoon:
+  en: "first look shortly"
+  zh: "马上就看"
+
+app.nextLookAt:
+  en: "again %{when}"
+  zh: "%{when} 再看"
+
+app.nextLookSoon:
+  en: "again shortly"
+  zh: "马上再看"
+
+app.scheduledGroup:
+  en: "On a schedule"
+  zh: "按时做的事"
+
+app.watchedGroup:
+  en: "Keeping an eye on"
+  zh: "盯着的事"
+
+app.nothingScheduled:
+  en: "Nothing on a schedule."
+  zh: "没有按时做的事。"
+
+app.followupsEmpty:
+  en: "Ask cutiepi, for example: keep an eye on Osaka flights and tell me when they drop below 2000"
+  zh: "跟 cutiepi 说一声，比如：盯着大阪机票，降到 2000 以下告诉我"
+
+app.endedGroup:
+  en: "%{n} ended"
+  zh: "已结束的 %{n} 件"
+
+app.endedGroupOne:
+  en: "1 ended"
+  zh: "已结束的 1 件"
+
+app.followupNothingSeen:
+  en: "Nothing seen yet"
+  zh: "还没看到什么"
+
+app.stateWatching:
+  en: "Watching"
+  zh: "正在盯着"
+
+app.stateChanged:
+  en: "Changed recently"
+  zh: "最近有变化"
+
+app.stateCannot:
+  en: "Cannot be checked"
+  zh: "没法检查"
+
+app.stateDone:
+  en: "Ended, condition met"
+  zh: "已结束，条件达成"
+
+app.stateCancelled:
+  en: "Ended"
+  zh: "已结束"
+
+app.stateChecking:
+  en: "Checking now"
+  zh: "正在检查"
+
+app.verdictUnchanged:
+  en: "No change"
+  zh: "没有变化"
+
+app.verdictChanged:
+  en: "Changed"
+  zh: "有变化"
+
+app.verdictDone:
+  en: "Condition met"
+  zh: "条件达成"
+
+app.verdictUnknown:
+  en: "Could not tell"
+  zh: "没看出来"
+
+app.reasonDue:
+  en: "When due"
+  zh: "到时间了"
+
+app.reasonIdle:
+  en: "While you were away"
+  zh: "你不在时"
+
+app.reasonNow:
+  en: "Asked for now"
+  zh: "有人让现在看"
+
+app.checkAtReason:
+  en: "%{time} · %{reason}"
+  zh: "%{time} · %{reason}"
+
+app.labelWithState:
+  en: "%{label}, %{state}"
+  zh: "%{label}，%{state}"
+
+app.followupCheckNow:
+  en: "Check now"
+  zh: "现在检查"
+
+app.followupSnooze:
+  en: "Snooze for 1 hour"
+  zh: "暂停自动检查 1 小时"
+
+app.followupSnoozedUntil:
+  en: "Automatic checks paused until %{time}."
+  zh: "自动检查暂停至%{time}。"
+
+app.followupSnoozedToast:
+  en: "Automatic checks paused. You can still check now."
+  zh: "已暂停自动检查，仍可手动检查。"
+
+app.followupSnoozeRefused:
+  en: "Could not snooze automatic checks. %{reason}"
+  zh: "无法暂停自动检查。%{reason}"
+
+app.followupSnoozeUnavailable:
+  en: "This version of the daemon does not support snoozing."
+  zh: "当前版本的守护进程不支持暂停自动检查。"
+
+app.followupEnd:
+  en: "Stop following"
+  zh: "结束跟进"
+
+app.followupAbout:
+  en: "About it"
+  zh: "这件事"
+
+app.followupGoal:
+  en: "What is watched"
+  zh: "在看什么"
+
+app.followupHow:
+  en: "How it is checked"
+  zh: "怎么看"
+
+app.followupEndWhen:
+  en: "When it ends"
+  zh: "什么时候结束"
+
+app.followupEvery:
+  en: "How often"
+  zh: "多久看一次"
+
+app.followupEndReason:
+  en: "How it ended"
+  zh: "怎么结束的"
+
+app.followupLastSeen:
+  en: "Last seen"
+  zh: "最近看到的"
+
+app.followupSeenAgo:
+  en: "Seen %{ago}"
+  zh: "%{ago}看到的"
+
+app.followupHistory:
+  en: "Recent checks"
+  zh: "最近几次检查"
+
+app.followupNotificationUnconfirmed:
+  en: Couldn’t confirm that a notification was sent.
+  zh: 无法确认是否已发送通知。
+app.followupNoChecks:
+  en: "Not checked yet."
+  zh: "还没检查过。"
+
+app.followupOpenLink:
+  en: "Open %{url}"
+  zh: "打开 %{url}"
+
+app.followupCheckStarted:
+  en: "Checking now. This updates when it is done."
+  zh: "开始检查了，看完会更新在这里。"
+
+app.followupRefusedChecking:
+  en: "A check is already running. Try again when it has finished."
+  zh: "已经在检查了，等这次看完再试。"
+
+app.followupRefusedNotActive:
+  en: "This has ended, so it is not checked any more."
+  zh: "这件事已经结束了，不再检查。"
+
+app.followupRefusedNoModel:
+  en: "No model is set up, so nothing can be checked."
+  zh: "还没有设置模型，没法检查。"
+
+app.followupRefusedUnknown:
+  en: "This is gone. It may have been deleted."
+  zh: "找不到这件事了，可能已经删除。"
+
+app.followupRefusedOther:
+  en: "Did not start: %{reason}"
+  zh: "没有开始检查：%{reason}"
+
+app.followupEndTitle:
+  en: "Stop following \"%{name}\"?"
+  zh: "结束跟进「%{name}」？"
+
+app.followupEndBody:
+  en: "cutiepi stops checking it. Its record stays until you delete it."
+  zh: "cutiepi 不会再检查它。记录会留着，之后可以删除。"
+
+app.followupDeleteBody:
+  en: "It is removed with its checks."
+  zh: "它和它的检查记录都会删除。"
+
+app.followupEndedToast:
+  en: "Stopped following"
+  zh: "已结束跟进"
+
+app.followupDeletedToast:
+  en: "Deleted"
+  zh: "已删除"
+
+app.followupEndRefusedNotActive:
+  en: "This has ended already."
+  zh: "这件事已经结束了。"
+
+app.followupEndRefusedOther:
+  en: "Not ended: %{reason}"
+  zh: "没有结束：%{reason}"
+
+app.followupDeleteRefusedOther:
+  en: "Not deleted: %{reason}"
+  zh: "没有删除：%{reason}"
+
+app.followupNotFoundTitle:
+  en: "Not found"
+  zh: "找不到这件事"
+
+app.followupNotFoundBody:
+  en: "It may have been deleted."
+  zh: "它可能已经删除了。"
+
+app.followupTooOldTitle:
+  en: "This cutiepi is too old to have follow-ups"
+  zh: "这个 cutiepi 版本太旧，没有跟进"
+
+app.backoffEvery:
+  en: "Cannot be checked, now looked at only %{every}"
+  zh: "查不到，改为%{every}看一次"
+
+app.traceMeta:
+  en: "Took %{time} · %{tokens} tokens"
+  zh: "用了 %{time} · %{tokens} tokens"
+
+app.traceEndedTimedOut:
+  en: "Stopped at its time limit"
+  zh: "到时间停了"
+
+app.traceEndedOverBudget:
+  en: "Stopped at its token budget"
+  zh: "用量到上限停了"
+
+app.traceEndedFailed:
+  en: "Failed"
+  zh: "出错停了"
+
+app.traceShared:
+  en: "Checked together with %{n} others"
+  zh: "这次一起查了另外 %{n} 件"
+
+app.traceSharedOne:
+  en: "Checked together with 1 other"
+  zh: "这次一起查了另外 1 件"
+
+app.traceLeftOut:
+  en: "%{n} more steps were not kept"
+  zh: "另有 %{n} 步没有记下"
+
+app.traceNoSteps:
+  en: "No tools were called"
+  zh: "没有调用工具"
+
+# Settings > Models: the endpoint's own web search.
+app.webSearch:
+  en: "Use the endpoint's own web search"
+  zh: "使用接口自带的联网搜索"
+
+app.webSearchHint:
+  en: "When the assistant searches the web, ask this model's endpoint to search on its side, if it can. Your search queries are sent to the endpoint's provider, which runs the search. Each search adds tokens to what the model costs, often thousands. Use Test search to see whether this endpoint really searches."
+  zh: "助手搜索网络时，请这个模型的接口在它那边搜索（如果它能）。你的搜索词会发给接口的提供方，由它来搜索。每次搜索都会增加模型的用量，常常是几千 tokens。用「测试搜索」看看这个接口是不是真的会搜索。"
+
+app.webSearchFallback:
+  en: "When the endpoint's search is not available, the search API is used if one is configured."
+  zh: "接口的搜索用不了时，如果设置了搜索 API，就改用它。"
+
+app.webSearchFollows:
+  en: "Without a choice of its own, the background model follows the main model's (now: %{state})."
+  zh: "后台模型没有单独设置时，跟主模型的选择一样（主模型现在：%{state}）。"
+
+app.webSearchOn:
+  en: "on"
+  zh: "开"
+
+app.webSearchOff:
+  en: "off"
+  zh: "关"
+
+app.webSearchFollowMain:
+  en: "Follow the main model"
+  zh: "改为跟主模型"
+
+app.webSearchWillFollow:
+  en: "Once saved, it follows the main model's choice."
+  zh: "保存后跟主模型的选择。"
+
+app.searchTest:
+  en: "Test search"
+  zh: "测试搜索"
+
+app.searchTestPending:
+  en: "Testing, this can take half a minute…"
+  zh: "正在测试，可能要半分钟…"
+
+app.searchTestSearched:
+  en: "Searched (%{details})"
+  zh: "搜索了（%{details}）"
+
+app.searchCount:
+  en: "%{n} searches"
+  zh: "%{n} 次搜索"
+
+app.searchCountOne:
+  en: "1 search"
+  zh: "1 次搜索"
+
+app.searchTokens:
+  en: "%{n} tokens"
+  zh: "%{n} tokens"
+
+app.searchListSep:
+  en: ", "
+  zh: "，"
+
+app.searchTestNoSearch:
+  en: "The endpoint did not search."
+  zh: "接口没有搜索。"
+
+app.searchTestUnconfirmed:
+  en: "Could not confirm a search. The answer began:"
+  zh: "没法确认它搜索了。回答的开头："
+
+app.searchTestUnconfirmedEmpty:
+  en: "Could not confirm a search, and the answer was empty."
+  zh: "没法确认它搜索了，回答是空的。"
+
+app.searchTestFailed:
+  en: "The test failed: %{why}"
+  zh: "测试没成功：%{why}"
+
+app.errWebSearch:
+  en: "It can only be on or off."
+  zh: "只能是开或关。"
+
+# Settings > Models: three purposes, each with its model and thinking effort.
+app.purposeMain:
+  en: "Conversation"
+  zh: "前台对话"
+
+app.purposeMainHint:
+  en: "The assistant you talk to runs on it."
+  zh: "和你说话的助手用它。"
+
+app.purposeBackground:
+  en: "Background tasks"
+  zh: "后台任务"
+
+app.purposeBackgroundHint:
+  en: "Work handed to the background runs on it; a stronger model fits here."
+  zh: "交给后台去做的事用它，可以选强一点的模型。"
+
+app.purposeChecker:
+  en: "Follow-up checks"
+  zh: "跟进检查"
+
+app.purposeCheckerHint:
+  en: "Checks of what is being watched run on it. They run often, so a cheaper model fits."
+  zh: "查看在留意的事用它。查得勤，可以选便宜的模型。"
+
+app.sameAsMain:
+  en: "Same as Conversation"
+  zh: "跟前台对话一样"
+
+app.sameAsBackground:
+  en: "Same as Background tasks"
+  zh: "跟后台任务一样"
+
+app.inheritedValue:
+  en: "%{value} · %{same}"
+  zh: "%{value} · %{same}"
+
+app.modelPick:
+  en: "%{purpose}: model"
+  zh: "%{purpose}：模型"
+
+app.effortPick:
+  en: "%{purpose}: thinking effort"
+  zh: "%{purpose}：思考强度"
+
+app.manualModel:
+  en: "Type a name…"
+  zh: "手动填写…"
+
+app.manualModelLabel:
+  en: "Model name"
+  zh: "模型名"
+
+app.manualModelHint:
+  en: "A name the endpoint does not list works too."
+  zh: "接口没有列出的名字也能用。"
+
+app.listingModels:
+  en: "Fetching models…"
+  zh: "正在获取模型…"
+
+app.noModelsListed:
+  en: "No models listed. You can type a name."
+  zh: "没有列出模型，可以手动填写。"
+
+app.noEffortLevels:
+  en: "No thinking levels"
+  zh: "没有思考强度"
+
+app.noModelYet:
+  en: "No model yet"
+  zh: "还没有模型"
+
+app.endpointGroup:
+  en: "Endpoint"
+  zh: "接口"
+
+app.endpointGroupHint:
+  en: "Conversation uses this endpoint; background tasks and follow-up checks do too unless set otherwise."
+  zh: "前台对话用这个接口；后台任务和跟进检查没有单独设置时也用它。"
+
+app.otherEndpoint:
+  en: "Use a different endpoint"
+  zh: "用另一个接口"
+
+app.sameEndpoint:
+  en: "Use the same endpoint"
+  zh: "改回同一个接口"
+
+app.advanced:
+  en: "Advanced"
+  zh: "高级"
+
+app.limitsGroup:
+  en: "Context and output limits"
+  zh: "上下文和输出上限"
+
+app.followAgain:
+  en: "Back to: %{same}"
+  zh: "改回%{same}"
+
+app.followTitle:
+  en: "%{same} for %{purpose}?"
+  zh: "让「%{purpose}」%{same}？"
+
+app.followBody:
+  en: "Its own settings (endpoint, key, thinking effort, context window and output limit) are removed too."
+  zh: "它自己的设置（接口、密钥、思考强度、上下文和输出上限）会一起去掉。"
+
+app.followConfirm:
+  en: "Follow"
+  zh: "改为跟随"
+
+app.inheritedNote:
+  en: "Now %{same}."
+  zh: "现在%{same}。"
+
+app.subtasksOne:
+  en: "1 subtask"
+  zh: "1 个子任务"
+
+app.subtasksMany:
+  en: "%{n} subtasks"
+  zh: "%{n} 个子任务"
+
+app.subtasksHeading:
+  en: "Subtasks"
+  zh: "子任务"
+
+app.subtasksFold:
+  en: "Fold"
+  zh: "收起"
+
+app.subtasksUnfold:
+  en: "Show"
+  zh: "展开"
+
+app.subtaskStopFor:
+  en: "Stop the subtask: %{label}"
+  zh: "停止子任务：%{label}"
+
+app.subtaskStopTitle:
+  en: "Stop the subtask “%{label}”?"
+  zh: "停止子任务「%{label}」？"
+
+app.subtaskStopBody:
+  en: "It stops where it is now. Its parent task gets the result that it stopped, and carries on."
+  zh: "它会停在现在这一步。父任务会收到它停下的结果，然后接着做。"
+
+app.taskStopBodyWithSubtasks:
+  en: "It stops where it is now, and so do its %{n} running subtasks. What has already been done stays done."
+  zh: "它会停在现在这一步，还在做的 %{n} 个子任务也会一起停下。已经做了的不会撤回。"
+
+app.tokensWithSubtasks:
+  en: "%{n} tokens in all, with subtasks"
+  zh: "共 %{n} tokens（含子任务）"
+
+app.tokensOwn:
+  en: "%{n} tokens"
+  zh: "%{n} tokens"
+
+app.subtaskStarted:
+  en: "Started a subtask: %{label}"
+  zh: "开了子任务：%{label}"
+
+app.subtaskAsks:
+  en: "Subtask “%{label}” asks:"
+  zh: "子任务「%{label}」在问："
+
+app.subtaskDone:
+  en: "Subtask “%{label}” is done"
+  zh: "子任务「%{label}」做完了"
+
+app.subtaskFailed:
+  en: "Subtask “%{label}” failed"
+  zh: "子任务「%{label}」没做成"
+
+app.subtaskWasStopped:
+  en: "Subtask “%{label}” was stopped"
+  zh: "子任务「%{label}」停下了"
+
+app.subtaskStoppedLine:
+  en: "Stopped the subtask “%{label}” at your request: %{reason}"
+  zh: "按你的话停下了子任务「%{label}」：%{reason}"
+
+app.taskStatusStopped:
+  en: "Stopped"
+  zh: "停下了"
+
+app.waitingForSubtasksOne:
+  en: "Waiting for the subtask's result"
+  zh: "等子任务的结果"
+
+app.waitingForSubtasks:
+  en: "Waiting for %{n} subtasks' results"
+  zh: "等 %{n} 个子任务的结果"
+
+app.subtaskWaitingAnswer:
+  en: "Waiting for an answer"
+  zh: "在等回答"
+
+app.parentEndedTitle:
+  en: "Its parent task has finished"
+  zh: "父任务已经结束"
+
+app.parentEndedBody:
+  en: "This subtask cannot go on by itself any more. Write to the parent task instead: it can continue the subtask."
+  zh: "这个子任务不能再单独继续了。要接着做，请写给父任务，它可以让子任务继续。"
+
+app.openParent:
+  en: "Open the parent task"
+  zh: "打开父任务"
+
+app.openParentFor:
+  en: "Open the parent task: %{label}"
+  zh: "打开父任务：%{label}"
+
+app.openTaskAction:
+  en: "Open"
+  zh: "打开"
+
+app.taskResultStopped:
+  en: "Stopped by its parent task, at your request"
+  zh: "按你的话被父任务停下了"
+
+app.taskRefusedParentNotRunning:
+  en: "Its parent task has finished, so this subtask cannot go on by itself. Write to the parent task."
+  zh: "父任务已经结束，这个子任务不能单独继续。请写给父任务。"
+
+app.labelWithCount:
+  en: "%{label} · %{count}"
+  zh: "%{label} · %{count}"
+
+app.sectionSkills:
+  en: "Skills"
+  zh: "技能"
+
+app.skillsIntroTitle:
+  en: "Skills are instructions the assistant follows in its background tasks."
+  zh: "技能是助手在后台任务里遵循的说明。"
+
+app.skillsIntroBody:
+  en: "The assistant writes and improves them itself when it finds a way of working worth keeping, and you can ask it to (“remember to always write meeting notes this way, as a skill”). Each shows who wrote it and when, and what it said before a change. Delete any you do not want: a skill written because a page or an email told the assistant to would be a mistake worth deleting. Anyone who can write to the skills folder on the assistant's machine can change what the assistant does."
+  zh: "助手发现值得保留的做法时，会自己写技能、改进技能；你也可以让它写（比如“以后会议纪要都这样写，记成一个技能”）。每个技能都写明是谁、什么时候写的，改过的还留着以前的内容。不想要的就删掉：如果哪个技能是因为网页或邮件让助手写才写的，那是个错，应该删。能写入助手那台电脑上技能文件夹的人，都能改变助手的做法。"
+
+app.skillsHowToAdd:
+  en: "To add one, ask cutiepi in the conversation."
+  zh: "要加一个技能，在对话里跟 cutiepi 说就行。"
+
+app.skillsFolder:
+  en: "Folder"
+  zh: "文件夹"
+
+app.skillsEmptyTitle:
+  en: "No skills yet"
+  zh: "还没有技能"
+
+app.skillOriginBundled:
+  en: "Ships with cutiepi"
+  zh: "cutiepi 自带"
+
+app.skillOriginPerson:
+  en: "Added by you"
+  zh: "你让加的"
+
+app.skillOriginAssistant:
+  en: "Written by cutiepi"
+  zh: "cutiepi 自己写的"
+
+app.skillOriginAdded:
+  en: "Added"
+  zh: "已添加"
+
+app.skillHasScripts:
+  en: "Has scripts"
+  zh: "带脚本"
+
+app.skillChanged:
+  en: "Changed %{when}"
+  zh: "%{when}改过"
+
+app.skillNoSessions:
+  en: "Tasks are not told about it"
+  zh: "不会告诉任务有它"
+
+app.skillProblemsTitle:
+  en: "Some skills could not be loaded"
+  zh: "有的技能没能载入"
+
+app.skillAll:
+  en: "All skills"
+  zh: "所有技能"
+
+app.skillFileBinary:
+  en: "%{path}: a binary file or a link, not shown"
+  zh: "%{path}：二进制文件或链接，不显示"
+
+app.skillTextCut:
+  en: "Cut here: the file is longer."
+  zh: "到这里截断了，文件更长。"
+
+app.skillDelete:
+  en: "Delete skill"
+  zh: "删除技能"
+
+app.skillDeleteTitle:
+  en: "Delete the skill “%{name}”?"
+  zh: "删除技能「%{name}」？"
+
+app.skillDeleteBody:
+  en: "Its folder is removed from the assistant's machine. Tasks started after this no longer follow it."
+  zh: "它的文件夹会从助手的电脑上删掉。之后开始的任务不再遵循它。"
+
+app.skillDeleted:
+  en: "Deleted “%{name}”"
+  zh: "删掉了「%{name}」"
+
+app.skillRefusedUnknown:
+  en: "This skill is gone already."
+  zh: "这个技能已经没有了。"
+
+app.skillRefusedBundled:
+  en: "This skill ships with cutiepi and cannot be deleted."
+  zh: "这是 cutiepi 自带的技能，不能删。"
+
+app.skillRefusedOutside:
+  en: "That is not a skill in the skills folder, so nothing was deleted."
+  zh: "这不是技能文件夹里的技能，什么也没删。"
+
+app.skillRefusedOther:
+  en: "Not deleted: %{reason}"
+  zh: "没删掉：%{reason}"
+
+app.skillGone:
+  en: "This skill is gone: it was deleted or moved."
+  zh: "这个技能已经没有了：被删掉或者挪走了。"
+
+app.skillReadFailed:
+  en: "Could not read it: %{reason}"
+  zh: "没能读出来：%{reason}"
+
+app.skillLoading:
+  en: "Reading the skill…"
+  zh: "正在读取技能…"
+
+app.skillOpenFor:
+  en: "Read the skill: %{name}"
+  zh: "查看技能：%{name}"
+
+app.sectionConnectors:
+  en: "Connectors"
+  zh: "连接器"
+
+app.skillChangedByAssistant:
+  en: "cutiepi changed it %{when}"
+  zh: "cutiepi %{when}改过"
+
+app.skillChangedByPerson:
+  en: "Changed %{when}, outside cutiepi"
+  zh: "%{when}在 cutiepi 之外改过"
+
+app.skillWrittenByTask:
+  en: "Written by task %{task} %{when}"
+  zh: "任务 %{task} %{when}写的"
+
+app.skillFirstSeen:
+  en: "First seen %{when}"
+  zh: "%{when}第一次出现"
+
+app.skillHistory:
+  en: "Earlier versions of SKILL.md"
+  zh: "SKILL.md 以前的版本"
+
+app.skillHistoryEntry:
+  en: "Replaced %{when} · written by %{by}"
+  zh: "%{when}被替换 · 写的人：%{by}"
+
+app.skillByAssistant:
+  en: "cutiepi"
+  zh: "cutiepi"
+
+app.skillByPerson:
+  en: "you, or someone outside cutiepi"
+  zh: "你，或 cutiepi 之外的人"
+
+app.skillByAssistantTask:
+  en: "cutiepi (task %{task})"
+  zh: "cutiepi（任务 %{task}）"
+
+app.connectorsIntro:
+  en: "A connector is a service or a program whose tools cutiepi's background tasks can use: a mail account, a calendar, a tool server on your machine."
+  zh: "连接器是一个服务或一个程序，cutiepi 的后台任务可以用它的工具：一个邮箱、一份日历、你电脑上的工具服务。"
+
+app.connectorsFrontNote:
+  en: "The assistant you talk to never uses a connector itself: it hands the work to a background task."
+  zh: "和你说话的助手自己从不用连接器，它会把事情交给后台任务。"
+
+app.connectorsAdd:
+  en: "Add a connector"
+  zh: "添加连接器"
+
+app.connectorsEmpty:
+  en: "No connectors yet"
+  zh: "还没有连接器"
+
+app.connectorStateOff:
+  en: "Off"
+  zh: "已关闭"
+
+app.connectorStateConnecting:
+  en: "Connecting"
+  zh: "正在连接"
+
+app.connectorStateConnected:
+  en: "Connected"
+  zh: "已连接"
+
+app.connectorStateNeedsSignIn:
+  en: "Needs signing in"
+  zh: "需要登录"
+
+app.connectorStateError:
+  en: "Error: %{reason}"
+  zh: "出错了：%{reason}"
+
+app.connectorStateErrorPlain:
+  en: "Error"
+  zh: "出错了"
+
+app.connectorToolsOne:
+  en: "1 tool"
+  zh: "1 个工具"
+
+app.connectorToolsMany:
+  en: "%{n} tools"
+  zh: "%{n} 个工具"
+
+app.connectorAll:
+  en: "All connectors"
+  zh: "所有连接器"
+
+app.connectorOpenFor:
+  en: "Open the connector: %{title}"
+  zh: "打开连接器：%{title}"
+
+app.connectorEnabled:
+  en: "On"
+  zh: "启用"
+
+app.connectorEnabledHint:
+  en: "Off keeps it without connecting it anywhere."
+  zh: "关掉后保留设置，但哪里都不连。"
+
+app.connectorBackground:
+  en: "Background tasks"
+  zh: "后台任务"
+
+app.connectorBackgroundHint:
+  en: "Background tasks can use all of this connector's tools. A tool that the service does not mark as read-only (sending, deleting, changing) is used only after you said so yourself, in the task or in the conversation."
+  zh: "后台任务可以用这个连接器的所有工具。服务没标成只读的工具（发送、删除、修改），要你自己在任务里或对话里说过才会用。"
+
+app.connectorChecker:
+  en: "Follow-up checks"
+  zh: "跟进检查"
+
+app.connectorCheckerHint:
+  en: "Follow-up checks can use only the tools the service marks as read-only. The service decides what it marks; cutiepi believes it. A service that marks nothing gives the checks nothing."
+  zh: "跟进检查只能用服务标成只读的工具。标不标由服务决定，cutiepi 相信它的标注。什么都不标的服务，跟进检查就什么都用不了。"
+
+app.connectorAskAll:
+  en: "Ask before every action"
+  zh: "每个动作都先问"
+
+app.connectorAskAllHint:
+  en: "Also tools marked as read-only wait for your words."
+  zh: "标成只读的工具也要等你同意。"
+
+app.connectorReconnect:
+  en: "Reconnect"
+  zh: "重新连接"
+
+app.connectorDelete:
+  en: "Delete connector"
+  zh: "删除连接器"
+
+app.connectorDeleteTitle:
+  en: "Delete the connector “%{title}”?"
+  zh: "删除连接器「%{title}」？"
+
+app.connectorDeleteBody:
+  en: "Its settings and its sign-in are removed. Running tasks lose its tools."
+  zh: "它的设置和登录都会删掉，正在做的任务也不能再用它的工具。"
+
+app.connectorDeleted:
+  en: "Deleted “%{title}”"
+  zh: "删掉了「%{title}」"
+
+app.connectorReconnected:
+  en: "Checked again"
+  zh: "重新检查过了"
+
+app.connectorTools:
+  en: "Tools"
+  zh: "工具"
+
+app.connectorNoTools:
+  en: "No tools found yet. They show once a check connects."
+  zh: "还没找到工具，连上之后会显示。"
+
+app.connectorMarkReadOnly:
+  en: "Read-only"
+  zh: "只读"
+
+app.connectorMarkOutward:
+  en: "Needs your words"
+  zh: "要你同意"
+
+app.connectorMarkChecker:
+  en: "For follow-up checks"
+  zh: "跟进检查可用"
+
+app.connectorRemote:
+  en: "Address"
+  zh: "地址"
+
+app.connectorLocal:
+  en: "Program"
+  zh: "程序"
+
+app.connectorSignInTitle:
+  en: "Sign in to %{title}"
+  zh: "登录 %{title}"
+
+app.connectorSignInBody:
+  en: "A page of the service opens. After you approve, it sends your browser back to an address on the assistant's machine. If you are on that machine, the sign-in completes by itself. If not, the page will fail to load: copy the whole address from the address bar (it starts with http://127.0.0.1) and paste it here."
+  zh: "会打开服务的页面。你同意后，它会把浏览器送回助手那台电脑上的一个地址。如果你就在那台电脑上，登录会自己完成；如果不在，那个页面会打不开：把地址栏里的完整地址复制下来（以 http://127.0.0.1 开头），粘贴到这里。"
+
+app.connectorSignIn:
+  en: "Sign in"
+  zh: "登录"
+
+app.connectorSignOut:
+  en: "Sign out"
+  zh: "退出登录"
+
+app.connectorSignedIn:
+  en: "Signed in"
+  zh: "已登录"
+
+app.connectorOpenAuth:
+  en: "Open the sign-in page"
+  zh: "打开登录页面"
+
+app.connectorPasteLabel:
+  en: "The address the browser ended on"
+  zh: "浏览器最后停在的地址"
+
+app.connectorPastePlaceholder:
+  en: "http://127.0.0.1:…/callback?code=…"
+  zh: "http://127.0.0.1:…/callback?code=…"
+
+app.connectorComplete:
+  en: "Finish signing in"
+  zh: "完成登录"
+
+app.connectorCancelSignIn:
+  en: "Cancel"
+  zh: "取消"
+
+app.connectorSignInExpires:
+  en: "This sign-in ends at %{time} if not finished."
+  zh: "没完成的话，这次登录 %{time} 失效。"
+
+app.connectorSignInDone:
+  en: "Signed in"
+  zh: "登录好了"
+
+app.connectorSignInRefreshed:
+  en: "Signed in again, without the browser"
+  zh: "不用浏览器就重新登录好了"
+
+app.connectorSignedOut:
+  en: "Signed out"
+  zh: "已退出登录"
+
+app.connectorCodeWrongAddress:
+  en: "That is not the address the sign-in returns to. Copy the whole address from the address bar again."
+  zh: "这不是登录要回到的地址。请重新从地址栏复制完整地址。"
+
+app.connectorCodeWrongState:
+  en: "That address belongs to an earlier sign-in. Use the address from the sign-in you just did."
+  zh: "这个地址属于之前的一次登录。请用刚才这次登录的地址。"
+
+app.connectorCodeNoFlow:
+  en: "No sign-in is waiting: it ended after 10 minutes or finished already. Start it again."
+  zh: "没有等着完成的登录：已经过了 10 分钟，或者已经完成了。请重新开始。"
+
+app.connectorCodeProviderRefused:
+  en: "The service did not approve the sign-in (%{detail})."
+  zh: "服务没有同意这次登录（%{detail}）。"
+
+app.connectorCodeFailed:
+  en: "The sign-in failed: %{detail}"
+  zh: "登录没成功：%{detail}"
+
+app.connectorCodeNoOauth:
+  en: "This connector does not sign in this way."
+  zh: "这个连接器不用这种方式登录。"
+
+app.connectorCodeUnknown:
+  en: "This connector is gone."
+  zh: "这个连接器已经没有了。"
+
+app.connectorCodeOther:
+  en: "Not done: %{reason}"
+  zh: "没办成：%{reason}"
+
+app.connectorAddTitle:
+  en: "Add a connector"
+  zh: "添加连接器"
+
+app.connectorPresets:
+  en: "Ready to fill in"
+  zh: "现成的"
+
+app.connectorRecommended:
+  en: "Recommended"
+  zh: "推荐"
+
+app.connectorCanSend:
+  en: "Can send for you"
+  zh: "能替你发送"
+
+app.connectorOwn:
+  en: "Any other server"
+  zh: "其他服务"
+
+app.connectorOwnHint:
+  en: "A remote server at an address, or a program on the assistant's machine."
+  zh: "一个在某个地址上的远程服务，或者助手电脑上的一个程序。"
+
+app.connectorKindRemote:
+  en: "Remote"
+  zh: "远程"
+
+app.connectorKindLocal:
+  en: "Local program"
+  zh: "本地程序"
+
+app.connectorName:
+  en: "Name"
+  zh: "名字"
+
+app.connectorNameHint:
+  en: "Lowercase letters and digits, words joined by hyphens. It cannot be changed later."
+  zh: "小写字母和数字，用连字符连接，以后不能改。"
+
+app.connectorTitle:
+  en: "Title"
+  zh: "标题"
+
+app.connectorUrl:
+  en: "Address"
+  zh: "地址"
+
+app.connectorUrlHint:
+  en: "https, or http for localhost only."
+  zh: "要 https；http 只能用于 localhost。"
+
+app.connectorHeaders:
+  en: "Headers"
+  zh: "请求头"
+
+app.connectorHeadersHint:
+  en: "Values are sent once and never shown again."
+  zh: "值只发送一次，之后不会再显示。"
+
+app.connectorHeaderName:
+  en: "Header name"
+  zh: "请求头名字"
+
+app.connectorHeaderValue:
+  en: "Value"
+  zh: "值"
+
+app.connectorAddHeader:
+  en: "Add a header"
+  zh: "添加请求头"
+
+app.connectorClientId:
+  en: "OAuth client ID"
+  zh: "OAuth 客户端 ID"
+
+app.connectorClientSecret:
+  en: "OAuth client secret"
+  zh: "OAuth 客户端密钥"
+
+app.connectorOauthHint:
+  en: "For a service that wants a client registered with it beforehand. Without one, signing in registers a client by itself."
+  zh: "有的服务要求先注册客户端。不填的话，登录时会自己注册一个。"
+
+app.connectorScope:
+  en: "Scope"
+  zh: "权限范围"
+
+app.connectorCommand:
+  en: "Command"
+  zh: "命令"
+
+app.connectorCommandHint:
+  en: "One program, not a shell line."
+  zh: "一个程序，不是一行 shell 命令。"
+
+app.connectorArgs:
+  en: "Arguments"
+  zh: "参数"
+
+app.connectorArgsHint:
+  en: "One per line. They are shown here later: put secrets in the variables."
+  zh: "每行一个。以后会显示在这里，密钥请放进环境变量。"
+
+app.connectorEnv:
+  en: "Environment variables"
+  zh: "环境变量"
+
+app.connectorEnvName:
+  en: "Variable"
+  zh: "变量名"
+
+app.connectorAddEnv:
+  en: "Add a variable"
+  zh: "添加环境变量"
+
+app.connectorRemoveRow:
+  en: "Remove"
+  zh: "移除"
+
+app.connectorLocalWarningTitle:
+  en: "A local connector runs a program on the assistant's machine."
+  zh: "本地连接器会在助手的电脑上运行一个程序。"
+
+app.connectorLocalWarning:
+  en: "It runs as the same user as the assistant, with access to that user's files, and starts whenever a background task starts. Add only a program you trust, from a source you trust. Put secrets in the variables, not in the arguments: the arguments are shown here."
+  zh: "它以助手的同一个用户身份运行，能访问这个用户的文件，每次后台任务开始时都会启动。只添加你信任的、来源可靠的程序。密钥放进环境变量，不要放进参数：参数会显示在这里。"
+
+app.connectorDocs:
+  en: "Where to get these"
+  zh: "去哪里拿这些"
+
+app.connectorNeeds:
+  en: "Fill in: %{fields}"
+  zh: "需要填写：%{fields}"
+
+app.connectorBack:
+  en: "Back"
+  zh: "返回"
+
+app.connectorCreate:
+  en: "Add"
+  zh: "添加"
+
+app.connectorAdded:
+  en: "Added “%{title}”"
+  zh: "添加好了「%{title}」"
+
+app.connectorRequired:
+  en: "Required."
+  zh: "必填。"
+
+app.connectorSaved:
+  en: "Saved"
+  zh: "已保存"
+
+app.githubTitle:
+  en: "GitHub"
+  zh: "GitHub"
+
+app.githubNote:
+  en: "Background tasks use the GitHub CLI (gh) on the assistant's machine. Follow-up checks cannot watch GitHub."
+  zh: "后台任务用助手电脑上的 GitHub 命令行（gh）。跟进检查没法盯 GitHub。"
+
+app.githubNotInstalled:
+  en: "gh is not installed on the assistant's machine."
+  zh: "助手的电脑上没有装 gh。"
+
+app.githubVersion:
+  en: "gh %{version}"
+  zh: "gh %{version}"
+
+app.githubNotLoggedIn:
+  en: "Nobody is logged in."
+  zh: "还没有登录任何账号。"
+
+app.githubActive:
+  en: "%{host} · %{login} (active)"
+  zh: "%{host} · %{login}（当前）"
+
+app.githubAccount:
+  en: "%{host} · %{login}"
+  zh: "%{host} · %{login}"
+
+app.githubProblem:
+  en: "gh did not answer: %{problem}"
+  zh: "gh 没有回应：%{problem}"
+
+app.connectorErrName:
+  en: "Use lowercase letters and digits, words joined by single hyphens, starting with a letter, at most 32 characters; not “browser”, and not a name already in use."
+  zh: "要用小写字母和数字，词之间用一个连字符，以字母开头，最多 32 个字符；不能叫 browser，也不能和已有的重名。"
+
+app.connectorErrTitle:
+  en: "One line, at most 60 characters."
+  zh: "一行，最多 60 个字符。"
+
+app.connectorErrUrl:
+  en: "Use an https address (http only for localhost), without a user name, a password or a # part."
+  zh: "要填 https 地址（http 只能用于 localhost），不能带用户名、密码或 # 后面的部分。"
+
+app.connectorErrHeader:
+  en: "A header's value is one line of at most 8192 characters, and there are at most 20 headers."
+  zh: "请求头的值要是一行，最多 8192 个字符；最多 20 个请求头。"
+
+app.connectorErrClientSecret:
+  en: "A client secret needs a client ID."
+  zh: "填了客户端密钥，就要填客户端 ID。"
+
+app.connectorErrCommand:
+  en: "One program, not a shell line."
+  zh: "要填一个程序，不是一行 shell 命令。"
+
+app.connectorErrArgs:
+  en: "At most 64 arguments."
+  zh: "最多 64 个参数。"
+
+app.connectorErrEnv:
+  en: "A variable's name has only letters, digits and _, and there are at most 50."
+  zh: "变量名只能有字母、数字和下划线；最多 50 个。"

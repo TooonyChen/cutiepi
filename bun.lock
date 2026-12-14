@@ -6,6 +6,7 @@
       "name": "cutiepi",
       "dependencies": {
         "@earendil-works/pi-coding-agent": "1.10.0",
+        "@earendil-works/pi-mcp": "1.10.0",
         "@playwright/mcp": "0.0.78",
         "@zvec/zvec-grep": "0.3.1",
         "camoufox": "0.5.9",

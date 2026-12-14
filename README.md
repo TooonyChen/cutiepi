@@ -9,7 +9,7 @@ Built on the [Pi](https://pi.dev) agent harness. Runs on your own machine.
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Runtime: Bun](https://img.shields.io/badge/runtime-Bun-f9f1e1?logo=bun&logoColor=black)](https://bun.sh)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)](tsconfig.json)
-[![Status: M15](https://img.shields.io/badge/status-M15%20done-brightgreen.svg)](PLAN.md)
+[![Milestones](https://img.shields.io/badge/progress-milestones-brightgreen.svg)](PLAN.md)
 
 English · [简体中文](README.zh-CN.md)
 
@@ -34,7 +34,9 @@ It also acts without being asked. Schedules and webhooks start background work o
 
 - One conversation with no chat list and no "new chat". Context is rotated automatically, and running tasks carry over to the new session.
 - Background tasks you can open: see each command, page and file a task touched, answer its questions, steer it while it works, or reopen it after it finished.
-- Proactive work from cron schedules, one-off reminders and webhooks, with quiet hours, duplicate checks and a `[silent]` answer when there is nothing to say.
+- Proactive work from cron schedules with optional time zones, one-off reminders and webhooks, with quiet hours and duplicate checks. A separate read-only checker follows items and reports meaningful changes.
+- Tasks can work in parallel on subtasks, publish named files for download in the web app, and reuse skills. Optional MCP connectors can give tasks access to external services.
+- Speech-to-text in the app and Telegram, with a configured transcription provider.
 - A real browser for background sessions ([Camoufox](https://github.com/daijro/camoufox)), with a live view you can watch and take over to log in.
 - Memory on disk in three layers: raw transcripts kept forever, handoffs with pointers back to the raw messages, and durable notes. History search runs locally with [zg](https://github.com/zvec-ai/zvec-grep), so your history never leaves the machine.
 - Steps that reach the outside world (merging to a shared branch, messaging someone, spending money, deleting what cannot be restored, accepting terms) need your own words. The runtime carries them; the assistant cannot forge an approval.
@@ -161,9 +163,9 @@ Every session is created by the same factory; the front session is just the one 
 
 ## Project status
 
-Milestones M0 to M15 of [PLAN.md](PLAN.md) are done. Only the web build of the app has been run; the desktop and phone builds are not made yet. The browser runs on Linux only for now, since its display is Xvfb.
+See [PLAN.md](PLAN.md) for milestone status. Only the web build of the app has been run; the desktop and phone builds are not made yet. The browser runs on Linux only for now, since its display is Xvfb.
 
-The last full eval run scored 186 of 186 checks:
+The M15-era baseline scored 186 of 186 checks:
 
 ```
 delegation quality       100%   60/60
@@ -174,7 +176,7 @@ question triage          100%   48/48
 overall                  100%  186/186
 ```
 
-That run predates the two merge cases added in M15. See [docs/evals.md](docs/evals.md) for what each category checks.
+That run predates the two merge cases added in M15 and the wider task and follow-up changes. See [docs/evals.md](docs/evals.md) for what each category checks.
 
 ## Development
 

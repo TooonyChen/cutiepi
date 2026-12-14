@@ -46,6 +46,7 @@ export const s = {
     return t("app.statusAssistantBrowser");
   },
   statusWaiting: (n: number) => t("app.statusWaiting", { n }),
+  statusRunningFor: (n: number) => (n === 1 ? t("app.statusRunningOne") : t("app.statusRunning", { n })),
   get statusReplying() {
     return t("app.statusReplying");
   },
@@ -125,10 +126,6 @@ export const s = {
   get discardDraft() {
     return t("app.discardDraft");
   },
-  taskRunning: (title: string) => t("app.taskRunning", { title }),
-  taskWaitingLine: (title: string) => t("app.taskWaitingLine", { title }),
-  taskDone: (title: string) => t("app.taskDone", { title }),
-  taskFailed: (title: string) => t("app.taskFailed", { title }),
   get brief() {
     return t("app.brief");
   },
@@ -220,12 +217,6 @@ export const s = {
   },
   get failed() {
     return t("app.failed");
-  },
-  get waitingAnswer() {
-    return t("app.waitingAnswer");
-  },
-  get running() {
-    return t("app.running");
   },
   lastRun: (when: string) => t("app.lastRun", { when }),
   scheduleTimezone: (zone: string) => t("app.scheduleTimezone", { zone }),
@@ -751,6 +742,15 @@ export const s = {
   get quietHoursHint() {
     return t("app.quietHoursHint");
   },
+  get quietHoursZonedHint() {
+    return t("app.quietHoursZonedHint");
+  },
+  get quietTimezone() {
+    return t("app.quietTimezone");
+  },
+  get quietTimezoneHint() {
+    return t("app.quietTimezoneHint");
+  },
   get quietFrom() {
     return t("app.quietFrom");
   },
@@ -768,6 +768,663 @@ export const s = {
   },
 
   fieldOf: (group: string, field: string) => t("app.fieldOf", { group, field }),
+
+  // The task page.
+  get stepCommand() {
+    return t("app.stepCommand");
+  },
+  get stepPath() {
+    return t("app.stepPath");
+  },
+  get stepUrl() {
+    return t("app.stepUrl");
+  },
+  get stepInput() {
+    return t("app.stepInput");
+  },
+  get stepOutput() {
+    return t("app.stepOutput");
+  },
+  get taskFiles() {
+    return t("app.taskFiles");
+  },
+  downloadTaskFile(name: string) {
+    return t("app.downloadTaskFile", { name });
+  },
+  get taskFileUnavailable() {
+    return t("app.taskFileUnavailable");
+  },
+  get taskBack() {
+    return t("app.taskBack");
+  },
+  get taskStatusRunning() {
+    return t("app.taskStatusRunning");
+  },
+  get taskStatusWaiting() {
+    return t("app.taskStatusWaiting");
+  },
+  get taskStatusDone() {
+    return t("app.taskStatusDone");
+  },
+  get taskStatusFailed() {
+    return t("app.taskStatusFailed");
+  },
+  get taskReopenedOnce() {
+    return t("app.taskReopenedOnce");
+  },
+  taskReopenedTimes: (n: number) => t("app.taskReopenedTimes", { n }),
+  get taskStopTitle() {
+    return t("app.taskStopTitle");
+  },
+  get taskStopBody() {
+    return t("app.taskStopBody");
+  },
+  get taskComposerRunning() {
+    return t("app.taskComposerRunning");
+  },
+  get taskComposerWaiting() {
+    return t("app.taskComposerWaiting");
+  },
+  get taskComposerFinished() {
+    return t("app.taskComposerFinished");
+  },
+  get taskAsks() {
+    return t("app.taskAsks");
+  },
+  taskRequesterWrote: (parent: boolean, attached: boolean) => {
+    if (parent) return t("app.taskParentWrote");
+    return attached ? t("app.taskRequesterWroteWithMessage") : t("app.taskRequesterWrote");
+  },
+  taskRequesterAnswered: (parent: boolean, attached: boolean) => {
+    if (parent) return t("app.taskParentAnswered");
+    return attached ? t("app.taskRequesterAnsweredWithMessage") : t("app.taskAnsweredForYou");
+  },
+  get taskYouAnswered() {
+    return t("app.taskYouAnswered");
+  },
+  taskNoAnswer: (text: string) => t("app.taskNoAnswer", { text }),
+  get taskPeer() {
+    return t("app.taskPeer");
+  },
+  taskReopenedMarker: (time: string, by: "person" | "requester", parent: boolean) => {
+    if (by === "person") return t("app.taskReopenedMarker", { time });
+    return parent ? t("app.taskParentReopenedMarker", { time }) : t("app.taskRequesterReopenedMarker", { time });
+  },
+  get taskResultDone() {
+    return t("app.taskResultDone");
+  },
+  get taskResultFailed() {
+    return t("app.taskResultFailed");
+  },
+  taskStepsFailed: (steps: string, n: number) => t("app.taskStepsFailed", { steps, n }),
+  get taskStepStillRunning() {
+    return t("app.taskStepStillRunning");
+  },
+  get taskStepNoOutput() {
+    return t("app.taskStepNoOutput");
+  },
+  taskStepCut: (n: number) => t("app.taskStepCut", { n }),
+  get taskNowThinking() {
+    return t("app.taskNowThinking");
+  },
+  get taskLoading() {
+    return t("app.taskLoading");
+  },
+  get taskLoadingOlder() {
+    return t("app.taskLoadingOlder");
+  },
+  get taskBeginning() {
+    return t("app.taskBeginning");
+  },
+  get taskTooOldTitle() {
+    return t("app.taskTooOldTitle");
+  },
+  get taskTooOldBody() {
+    return t("app.taskTooOldBody");
+  },
+  get taskNotFoundTitle() {
+    return t("app.taskNotFoundTitle");
+  },
+  get taskNotFoundBody() {
+    return t("app.taskNotFoundBody");
+  },
+  taskLoadFailed: (error: string) => t("app.taskLoadFailed", { error }),
+  get taskRetry() {
+    return t("app.taskRetry");
+  },
+  get taskAnsweredToast() {
+    return t("app.taskAnsweredToast");
+  },
+  get taskSteeredToast() {
+    return t("app.taskSteeredToast");
+  },
+  get taskReopenedToast() {
+    return t("app.taskReopenedToast");
+  },
+  get taskRefusedUnknown() {
+    return t("app.taskRefusedUnknown");
+  },
+  get taskRefusedNotLive() {
+    return t("app.taskRefusedNotLive");
+  },
+  get taskRefusedBusy() {
+    return t("app.taskRefusedBusy");
+  },
+  get taskRefusedShuttingDown() {
+    return t("app.taskRefusedShuttingDown");
+  },
+  get taskRefusedNoModel() {
+    return t("app.taskRefusedNoModel");
+  },
+  get taskRefusedFull() {
+    return t("app.taskRefusedFull");
+  },
+  get taskRefusedTranscript() {
+    return t("app.taskRefusedTranscript");
+  },
+  get taskRefusedReopen() {
+    return t("app.taskRefusedReopen");
+  },
+  taskRefusedOther: (reason: string) => t("app.taskRefusedOther", { reason }),
+  get taskRefusedTooOld() {
+    return t("app.taskRefusedTooOld");
+  },
+  taskOpenChip: (title: string) => t("app.taskOpenChip", { title }),
+  taskReopenedFor: (n: number) => (n === 1 ? t("app.taskReopenedOnce") : t("app.taskReopenedTimes", { n })),
+  taskRunningCmdsFor: (n: number) => (n === 1 ? t("app.taskRunningCmdsOne") : t("app.taskRunningCmds", { n })),
+  taskRanFor: (n: number) => (n === 1 ? t("app.taskRanOne") : t("app.taskRan", { n })),
+  /** What a message to a task came to when it was not delivered, by the daemon's `code`; an unknown code keeps the daemon's reason. */
+  taskRefusedFor: (code: string | undefined, reason: string): string => {
+    switch (code) {
+      case "unknown_task":
+        return t("app.taskRefusedUnknown");
+      case "question_changed":
+        return t("app.taskRefusedQuestionChanged");
+      case "question_unavailable":
+        return t("app.taskRefusedQuestionUnavailable");
+      case "task_draft_unsupported":
+        return t("app.taskRefusedDraftUnsupported");
+      case "parent_not_running":
+        return t("app.taskRefusedParentNotRunning");
+      case "task_not_live":
+        return t("app.taskRefusedNotLive");
+      case "task_busy":
+        return t("app.taskRefusedBusy");
+      case "shutting_down":
+        return t("app.taskRefusedShuttingDown");
+      case "no_model":
+        return t("app.taskRefusedNoModel");
+      case "live_sessions_full":
+        return t("app.taskRefusedFull");
+      case "transcript_missing":
+        return t("app.taskRefusedTranscript");
+      case "reopen_failed":
+        return t("app.taskRefusedReopen");
+      default:
+        return t("app.taskRefusedOther", { reason });
+    }
+  },
+
+  // Voice.
+  get sectionVoice() {
+    return t("app.sectionVoice");
+  },
+  get voiceDictate() {
+    return t("app.voiceDictate");
+  },
+  get voiceSetUp() {
+    return t("app.voiceSetUp");
+  },
+  get voiceStop() {
+    return t("app.voiceStop");
+  },
+  get voiceListening() {
+    return t("app.voiceListening");
+  },
+  get voiceRecording() {
+    return t("app.voiceRecording");
+  },
+  get voiceTranscribing() {
+    return t("app.voiceTranscribing");
+  },
+  get voiceLimit() {
+    return t("app.voiceLimit");
+  },
+  get taskDictationDraftChanged() {
+    return t("app.taskDictationDraftChanged");
+  },
+  get taskDictationQuestionChanged() {
+    return t("app.taskDictationQuestionChanged");
+  },
+  get taskDictationEarlierQuestion() {
+    return t("app.taskDictationEarlierQuestion");
+  },
+  get voiceNothingHeard() {
+    return t("app.voiceNothingHeard");
+  },
+  get voiceDenied() {
+    return t("app.voiceDenied");
+  },
+  get voiceNoDevice() {
+    return t("app.voiceNoDevice");
+  },
+  get voiceUnsupported() {
+    return t("app.voiceUnsupported");
+  },
+  get voiceRefusedNotConfigured() {
+    return t("app.voiceRefusedNotConfigured");
+  },
+  get voiceRefusedTooLarge() {
+    return t("app.voiceRefusedTooLarge");
+  },
+  get voiceRefusedFormat() {
+    return t("app.voiceRefusedFormat");
+  },
+  get voiceRefusedProvider() {
+    return t("app.voiceRefusedProvider");
+  },
+  get voiceRefusedUnreachable() {
+    return t("app.voiceRefusedUnreachable");
+  },
+  voiceRefusedOther: (reason: string) => t("app.voiceRefusedOther", { reason }),
+  get voiceStyle() {
+    return t("app.voiceStyle");
+  },
+  get voiceStyleHint() {
+    return t("app.voiceStyleHint");
+  },
+  get voiceStyleQwen() {
+    return t("app.voiceStyleQwen");
+  },
+  get voiceStyleOpenai() {
+    return t("app.voiceStyleOpenai");
+  },
+  get voiceEndpointHintQwen() {
+    return t("app.voiceEndpointHintQwen");
+  },
+  get voiceEndpointHintOpenai() {
+    return t("app.voiceEndpointHintOpenai");
+  },
+  get voiceModelHint() {
+    return t("app.voiceModelHint");
+  },
+  get voiceKeyHintOpenai() {
+    return t("app.voiceKeyHintOpenai");
+  },
+  get voiceLanguage() {
+    return t("app.voiceLanguage");
+  },
+  get voiceLanguageHint() {
+    return t("app.voiceLanguageHint");
+  },
+  get voiceLanguageAuto() {
+    return t("app.voiceLanguageAuto");
+  },
+  get voiceSentTo() {
+    return t("app.voiceSentTo");
+  },
+  get voiceTest() {
+    return t("app.voiceTest");
+  },
+  get voiceUnsupportedTitle() {
+    return t("app.voiceUnsupportedTitle");
+  },
+  get voiceUnsupportedBody() {
+    return t("app.voiceUnsupportedBody");
+  },
+  /** Why a recording did not become text, by the daemon's `code`; an unknown code keeps its reason. */
+  voiceRefusedFor: (code: string | undefined, reason: string): string => {
+    switch (code) {
+      case "not_configured":
+        return t("app.voiceRefusedNotConfigured");
+      case "too_large":
+        return t("app.voiceRefusedTooLarge");
+      case "unsupported_format":
+        return t("app.voiceRefusedFormat");
+      case "empty":
+        return t("app.voiceNothingHeard");
+      case "provider_refused":
+        return t("app.voiceRefusedProvider");
+      case "provider_unreachable":
+        return t("app.voiceRefusedUnreachable");
+      default:
+        return t("app.voiceRefusedOther", { reason });
+    }
+  },
+
+  // Follow-ups.
+  get justNow() {
+    return t("app.justNow");
+  },
+  get todayWord() {
+    return t("app.todayWord");
+  },
+  get tomorrowWord() {
+    return t("app.tomorrowWord");
+  },
+  get yesterdayWord() {
+    return t("app.yesterdayWord");
+  },
+  get everyDay() {
+    return t("app.everyDay");
+  },
+  get notLookedYet() {
+    return t("app.notLookedYet");
+  },
+  get firstLookSoon() {
+    return t("app.firstLookSoon");
+  },
+  get nextLookSoon() {
+    return t("app.nextLookSoon");
+  },
+  get scheduledGroup() {
+    return t("app.scheduledGroup");
+  },
+  get watchedGroup() {
+    return t("app.watchedGroup");
+  },
+  get nothingScheduled() {
+    return t("app.nothingScheduled");
+  },
+  get followupsEmpty() {
+    return t("app.followupsEmpty");
+  },
+  get followupNothingSeen() {
+    return t("app.followupNothingSeen");
+  },
+  get stateWatching() {
+    return t("app.stateWatching");
+  },
+  get stateChanged() {
+    return t("app.stateChanged");
+  },
+  get stateCannot() {
+    return t("app.stateCannot");
+  },
+  get stateDone() {
+    return t("app.stateDone");
+  },
+  get stateCancelled() {
+    return t("app.stateCancelled");
+  },
+  get stateChecking() {
+    return t("app.stateChecking");
+  },
+  get verdictUnchanged() {
+    return t("app.verdictUnchanged");
+  },
+  get verdictChanged() {
+    return t("app.verdictChanged");
+  },
+  get verdictDone() {
+    return t("app.verdictDone");
+  },
+  get verdictUnknown() {
+    return t("app.verdictUnknown");
+  },
+  get reasonDue() {
+    return t("app.reasonDue");
+  },
+  get reasonIdle() {
+    return t("app.reasonIdle");
+  },
+  get reasonNow() {
+    return t("app.reasonNow");
+  },
+  get followupCheckNow() {
+    return t("app.followupCheckNow");
+  },
+  get followupSnooze() {
+    return t("app.followupSnooze");
+  },
+  followupSnoozedUntil: (time: string) => t("app.followupSnoozedUntil", { time }),
+  get followupSnoozedToast() {
+    return t("app.followupSnoozedToast");
+  },
+  get followupEnd() {
+    return t("app.followupEnd");
+  },
+  get followupAbout() {
+    return t("app.followupAbout");
+  },
+  get followupGoal() {
+    return t("app.followupGoal");
+  },
+  get followupHow() {
+    return t("app.followupHow");
+  },
+  get followupEndWhen() {
+    return t("app.followupEndWhen");
+  },
+  get followupEvery() {
+    return t("app.followupEvery");
+  },
+  get followupEndReason() {
+    return t("app.followupEndReason");
+  },
+  get followupLastSeen() {
+    return t("app.followupLastSeen");
+  },
+  get followupHistory() {
+    return t("app.followupHistory");
+  },
+  get followupNoChecks() {
+    return t("app.followupNoChecks");
+  },
+  get followupNotificationUnconfirmed() {
+    return t("app.followupNotificationUnconfirmed");
+  },
+  get followupCheckStarted() {
+    return t("app.followupCheckStarted");
+  },
+  get followupEndBody() {
+    return t("app.followupEndBody");
+  },
+  get followupDeleteBody() {
+    return t("app.followupDeleteBody");
+  },
+  get followupEndedToast() {
+    return t("app.followupEndedToast");
+  },
+  get followupDeletedToast() {
+    return t("app.followupDeletedToast");
+  },
+  get followupNotFoundTitle() {
+    return t("app.followupNotFoundTitle");
+  },
+  get followupNotFoundBody() {
+    return t("app.followupNotFoundBody");
+  },
+  get followupTooOldTitle() {
+    return t("app.followupTooOldTitle");
+  },
+  minutesAgo: (n: number) => (n === 1 ? t("app.minutesAgoOne") : t("app.minutesAgo", { n })),
+  hoursAgo: (n: number) => (n === 1 ? t("app.hoursAgoOne") : t("app.hoursAgo", { n })),
+  daysAgo: (n: number) => (n === 1 ? t("app.daysAgoOne") : t("app.daysAgo", { n })),
+  dayAtTime: (day: string, time: string) => t("app.dayAtTime", { day, time }),
+  everyDays: (n: number) => t("app.everyDays", { n }),
+  everyHours: (n: number) => t("app.everyHours", { n }),
+  endedOn: (day: string) => t("app.endedOn", { day }),
+  joinClauses: (a: string, b: string) => t("app.joinClauses", { a, b }),
+  lookedAgo: (ago: string) => t("app.lookedAgo", { ago }),
+  lastLookedAgo: (ago: string) => t("app.lastLookedAgo", { ago }),
+  firstLookAt: (when: string) => t("app.firstLookAt", { when }),
+  nextLookAt: (when: string) => t("app.nextLookAt", { when }),
+  endedGroupFor: (n: number) => (n === 1 ? t("app.endedGroupOne") : t("app.endedGroup", { n })),
+  checkAtReason: (time: string, reason: string) => t("app.checkAtReason", { time, reason }),
+  labelWithState: (label: string, state: string) => t("app.labelWithState", { label, state }),
+  backoffEvery: (every: string) => t("app.backoffEvery", { every }),
+  traceMeta: (time: string, tokens: string) => t("app.traceMeta", { time, tokens }),
+  /** How a check session ended, when it did not simply finish; an unknown way keeps the daemon's word. */
+  traceEndedFor: (ended: string): string | null => {
+    if (ended === "finished") return null;
+    if (ended === "timed_out") return t("app.traceEndedTimedOut");
+    if (ended === "over_budget") return t("app.traceEndedOverBudget");
+    if (ended === "failed") return t("app.traceEndedFailed");
+    return ended;
+  },
+  traceSharedFor: (n: number) => (n === 1 ? t("app.traceSharedOne") : t("app.traceShared", { n })),
+  traceLeftOut: (n: number) => t("app.traceLeftOut", { n }),
+  get traceNoSteps() {
+    return t("app.traceNoSteps");
+  },
+  followupSeenAgo: (ago: string) => t("app.followupSeenAgo", { ago }),
+  followupOpenLink: (url: string) => t("app.followupOpenLink", { url }),
+  followupEndTitle: (name: string) => t("app.followupEndTitle", { name }),
+  /** Why 现在检查 did not start, by the daemon's `code`; an unknown code keeps the daemon's reason. */
+  followupCheckRefusedFor: (code: string | undefined, reason: string): string => {
+    switch (code) {
+      case "checking":
+        return t("app.followupRefusedChecking");
+      case "not_active":
+        return t("app.followupRefusedNotActive");
+      case "no_model":
+        return t("app.followupRefusedNoModel");
+      case "unknown_followup":
+        return t("app.followupRefusedUnknown");
+      default:
+        return t("app.followupRefusedOther", { reason });
+    }
+  },
+  followupSnoozeRefusedFor: (code: string | undefined, reason: string): string => {
+    if (code === "snooze_unsupported") return t("app.followupSnoozeUnavailable");
+    if (code === "checking" || code === "not_active" || code === "unknown_followup") return s.followupCheckRefusedFor(code, reason);
+    return t("app.followupSnoozeRefused", { reason });
+  },
+  /** Why 结束跟进 did not go through. */
+  followupEndRefusedFor: (code: string | undefined, reason: string): string => {
+    if (code === "not_active") return t("app.followupEndRefusedNotActive");
+    if (code === "unknown_followup") return t("app.followupRefusedUnknown");
+    return t("app.followupEndRefusedOther", { reason });
+  },
+  /** Why 删除 did not go through. */
+  followupDeleteRefusedFor: (code: string | undefined, reason: string): string =>
+    code === "unknown_followup" ? t("app.followupRefusedUnknown") : t("app.followupDeleteRefusedOther", { reason }),
+
+  // Settings > Models: the endpoint's own web search.
+  get webSearch() {
+    return t("app.webSearch");
+  },
+  get webSearchHint() {
+    return t("app.webSearchHint");
+  },
+  get webSearchFallback() {
+    return t("app.webSearchFallback");
+  },
+  get webSearchOn() {
+    return t("app.webSearchOn");
+  },
+  get webSearchOff() {
+    return t("app.webSearchOff");
+  },
+  get webSearchFollowMain() {
+    return t("app.webSearchFollowMain");
+  },
+  get webSearchWillFollow() {
+    return t("app.webSearchWillFollow");
+  },
+  get searchTest() {
+    return t("app.searchTest");
+  },
+  get searchTestPending() {
+    return t("app.searchTestPending");
+  },
+  get searchTestNoSearch() {
+    return t("app.searchTestNoSearch");
+  },
+  get searchTestUnconfirmed() {
+    return t("app.searchTestUnconfirmed");
+  },
+  get searchTestUnconfirmedEmpty() {
+    return t("app.searchTestUnconfirmedEmpty");
+  },
+  webSearchFollows: (state: string) => t("app.webSearchFollows", { state }),
+  searchTestFailed: (why: string) => t("app.searchTestFailed", { why }),
+  /** "搜索了（1 次搜索，7,172 tokens，6.4 秒）": what is known of a search, in that order. */
+  searchTestSearchedFor: (searches: number | null, tokens: number | null, seconds: number): string => {
+    const parts: string[] = [];
+    if (searches !== null) parts.push(searches === 1 ? t("app.searchCountOne") : t("app.searchCount", { n: searches }));
+    if (tokens !== null) parts.push(t("app.searchTokens", { n: tokens.toLocaleString("en-US") }));
+    parts.push(t("app.seconds", { n: seconds }));
+    return t("app.searchTestSearched", { details: parts.join(t("app.searchListSep")) });
+  },
+
+  // Settings > Models: three purposes.
+  get purposeMain() {
+    return t("app.purposeMain");
+  },
+  get purposeMainHint() {
+    return t("app.purposeMainHint");
+  },
+  get purposeBackground() {
+    return t("app.purposeBackground");
+  },
+  get purposeBackgroundHint() {
+    return t("app.purposeBackgroundHint");
+  },
+  get purposeChecker() {
+    return t("app.purposeChecker");
+  },
+  get purposeCheckerHint() {
+    return t("app.purposeCheckerHint");
+  },
+  get sameAsMain() {
+    return t("app.sameAsMain");
+  },
+  get sameAsBackground() {
+    return t("app.sameAsBackground");
+  },
+  get manualModel() {
+    return t("app.manualModel");
+  },
+  get manualModelLabel() {
+    return t("app.manualModelLabel");
+  },
+  get manualModelHint() {
+    return t("app.manualModelHint");
+  },
+  get listingModels() {
+    return t("app.listingModels");
+  },
+  get noModelsListed() {
+    return t("app.noModelsListed");
+  },
+  get noEffortLevels() {
+    return t("app.noEffortLevels");
+  },
+  get noModelYet() {
+    return t("app.noModelYet");
+  },
+  get endpointGroup() {
+    return t("app.endpointGroup");
+  },
+  get endpointGroupHint() {
+    return t("app.endpointGroupHint");
+  },
+  get otherEndpoint() {
+    return t("app.otherEndpoint");
+  },
+  get sameEndpoint() {
+    return t("app.sameEndpoint");
+  },
+  get advanced() {
+    return t("app.advanced");
+  },
+  get limitsGroup() {
+    return t("app.limitsGroup");
+  },
+  get followBody() {
+    return t("app.followBody");
+  },
+  get followConfirm() {
+    return t("app.followConfirm");
+  },
+  inheritedValue: (value: string, same: string) => t("app.inheritedValue", { value, same }),
+  modelPick: (purpose: string) => t("app.modelPick", { purpose }),
+  effortPick: (purpose: string) => t("app.effortPick", { purpose }),
+  followAgain: (same: string) => t("app.followAgain", { same }),
+  followTitle: (purpose: string, same: string) => t("app.followTitle", { purpose, same }),
+  inheritedNote: (same: string) => t("app.inheritedNote", { same }),
 
   // Built from more than one entry.
   monthDay: (m: number, d: number) => t("app.monthDay", { d, month: monthName(m) }),
@@ -802,8 +1459,16 @@ export const s = {
         return t("app.errChatId");
       case "quietHours":
         return t("app.errQuietHours");
+      case "quietHoursTimezone":
+        return t("app.errQuietTimezone");
       case "model":
         return t("app.errSearchModel");
+      case "language":
+        return t("app.errVoiceLanguage");
+      case "style":
+        return t("app.errVoiceStyle");
+      case "webSearch":
+        return t("app.errWebSearch");
       default:
         return fallback;
     }
@@ -822,5 +1487,496 @@ export const s = {
       default:
         return t("app.tidyRefusedOther");
     }
+  },
+  get subtasksOne() {
+    return t("app.subtasksOne");
+  },
+  subtasksMany: (n: string | number) => t("app.subtasksMany", { n }),
+  get subtasksHeading() {
+    return t("app.subtasksHeading");
+  },
+  get subtasksFold() {
+    return t("app.subtasksFold");
+  },
+  get subtasksUnfold() {
+    return t("app.subtasksUnfold");
+  },
+  subtaskStopFor: (label: string | number) => t("app.subtaskStopFor", { label }),
+  subtaskStopTitle: (label: string | number) => t("app.subtaskStopTitle", { label }),
+  get subtaskStopBody() {
+    return t("app.subtaskStopBody");
+  },
+  taskStopBodyWithSubtasks: (n: string | number) => t("app.taskStopBodyWithSubtasks", { n }),
+  tokensWithSubtasks: (n: string | number) => t("app.tokensWithSubtasks", { n }),
+  tokensOwn: (n: string | number) => t("app.tokensOwn", { n }),
+  subtaskStarted: (label: string | number) => t("app.subtaskStarted", { label }),
+  subtaskAsks: (label: string | number) => t("app.subtaskAsks", { label }),
+  subtaskDone: (label: string | number) => t("app.subtaskDone", { label }),
+  subtaskFailed: (label: string | number) => t("app.subtaskFailed", { label }),
+  subtaskWasStopped: (label: string | number) => t("app.subtaskWasStopped", { label }),
+  subtaskStoppedLine: (label: string | number, reason: string | number) => t("app.subtaskStoppedLine", { label, reason }),
+  get taskStatusStopped() {
+    return t("app.taskStatusStopped");
+  },
+  get waitingForSubtasksOne() {
+    return t("app.waitingForSubtasksOne");
+  },
+  waitingForSubtasks: (n: string | number) => t("app.waitingForSubtasks", { n }),
+  get subtaskWaitingAnswer() {
+    return t("app.subtaskWaitingAnswer");
+  },
+  get parentEndedTitle() {
+    return t("app.parentEndedTitle");
+  },
+  get parentEndedBody() {
+    return t("app.parentEndedBody");
+  },
+  get openParent() {
+    return t("app.openParent");
+  },
+  openParentFor: (label: string | number) => t("app.openParentFor", { label }),
+  get openTaskAction() {
+    return t("app.openTaskAction");
+  },
+  get taskResultStopped() {
+    return t("app.taskResultStopped");
+  },
+  get taskRefusedParentNotRunning() {
+    return t("app.taskRefusedParentNotRunning");
+  },
+  labelWithCount: (label: string | number, count: string | number) => t("app.labelWithCount", { label, count }),
+  subtasksFor: (n: number): string => (n === 1 ? t("app.subtasksOne") : t("app.subtasksMany", { n })),
+  waitingForSubtasksFor: (n: number): string => (n === 1 ? t("app.waitingForSubtasksOne") : t("app.waitingForSubtasks", { n })),
+  /** A token count with thousands marked: 48,200. */
+  tokenCount: (n: number): string => n.toLocaleString("en-US"),
+  get sectionSkills() {
+    return t("app.sectionSkills");
+  },
+  get skillsIntroTitle() {
+    return t("app.skillsIntroTitle");
+  },
+  get skillsIntroBody() {
+    return t("app.skillsIntroBody");
+  },
+  get skillsHowToAdd() {
+    return t("app.skillsHowToAdd");
+  },
+  get skillsFolder() {
+    return t("app.skillsFolder");
+  },
+  get skillsEmptyTitle() {
+    return t("app.skillsEmptyTitle");
+  },
+  get skillOriginBundled() {
+    return t("app.skillOriginBundled");
+  },
+  get skillOriginPerson() {
+    return t("app.skillOriginPerson");
+  },
+  get skillOriginAssistant() {
+    return t("app.skillOriginAssistant");
+  },
+  get skillOriginAdded() {
+    return t("app.skillOriginAdded");
+  },
+  get skillHasScripts() {
+    return t("app.skillHasScripts");
+  },
+  skillChanged: (when: string | number) => t("app.skillChanged", { when }),
+  get skillNoSessions() {
+    return t("app.skillNoSessions");
+  },
+  get skillProblemsTitle() {
+    return t("app.skillProblemsTitle");
+  },
+  get skillAll() {
+    return t("app.skillAll");
+  },
+  skillFileBinary: (path: string | number) => t("app.skillFileBinary", { path }),
+  get skillTextCut() {
+    return t("app.skillTextCut");
+  },
+  get skillDelete() {
+    return t("app.skillDelete");
+  },
+  skillDeleteTitle: (name: string | number) => t("app.skillDeleteTitle", { name }),
+  get skillDeleteBody() {
+    return t("app.skillDeleteBody");
+  },
+  skillDeleted: (name: string | number) => t("app.skillDeleted", { name }),
+  get skillRefusedUnknown() {
+    return t("app.skillRefusedUnknown");
+  },
+  get skillRefusedBundled() {
+    return t("app.skillRefusedBundled");
+  },
+  get skillRefusedOutside() {
+    return t("app.skillRefusedOutside");
+  },
+  skillRefusedOther: (reason: string | number) => t("app.skillRefusedOther", { reason }),
+  get skillGone() {
+    return t("app.skillGone");
+  },
+  skillReadFailed: (reason: string | number) => t("app.skillReadFailed", { reason }),
+  get skillLoading() {
+    return t("app.skillLoading");
+  },
+  skillOpenFor: (name: string | number) => t("app.skillOpenFor", { name }),
+  get sectionConnectors() {
+    return t("app.sectionConnectors");
+  },
+  skillChangedByAssistant: (when: string | number) => t("app.skillChangedByAssistant", { when }),
+  skillChangedByPerson: (when: string | number) => t("app.skillChangedByPerson", { when }),
+  skillWrittenByTask: (task: string | number, when: string | number) => t("app.skillWrittenByTask", { task, when }),
+  skillFirstSeen: (when: string | number) => t("app.skillFirstSeen", { when }),
+  get skillHistory() {
+    return t("app.skillHistory");
+  },
+  skillHistoryEntry: (when: string | number, by: string | number) => t("app.skillHistoryEntry", { when, by }),
+  get skillByAssistant() {
+    return t("app.skillByAssistant");
+  },
+  get skillByPerson() {
+    return t("app.skillByPerson");
+  },
+  skillByAssistantTask: (task: string | number) => t("app.skillByAssistantTask", { task }),
+  get connectorsIntro() {
+    return t("app.connectorsIntro");
+  },
+  get connectorsFrontNote() {
+    return t("app.connectorsFrontNote");
+  },
+  get connectorsAdd() {
+    return t("app.connectorsAdd");
+  },
+  get connectorsEmpty() {
+    return t("app.connectorsEmpty");
+  },
+  get connectorStateOff() {
+    return t("app.connectorStateOff");
+  },
+  get connectorStateConnecting() {
+    return t("app.connectorStateConnecting");
+  },
+  get connectorStateConnected() {
+    return t("app.connectorStateConnected");
+  },
+  get connectorStateNeedsSignIn() {
+    return t("app.connectorStateNeedsSignIn");
+  },
+  connectorStateError: (reason: string | number) => t("app.connectorStateError", { reason }),
+  get connectorStateErrorPlain() {
+    return t("app.connectorStateErrorPlain");
+  },
+  get connectorToolsOne() {
+    return t("app.connectorToolsOne");
+  },
+  connectorToolsMany: (n: string | number) => t("app.connectorToolsMany", { n }),
+  get connectorAll() {
+    return t("app.connectorAll");
+  },
+  connectorOpenFor: (title: string | number) => t("app.connectorOpenFor", { title }),
+  get connectorEnabled() {
+    return t("app.connectorEnabled");
+  },
+  get connectorEnabledHint() {
+    return t("app.connectorEnabledHint");
+  },
+  get connectorBackground() {
+    return t("app.connectorBackground");
+  },
+  get connectorBackgroundHint() {
+    return t("app.connectorBackgroundHint");
+  },
+  get connectorChecker() {
+    return t("app.connectorChecker");
+  },
+  get connectorCheckerHint() {
+    return t("app.connectorCheckerHint");
+  },
+  get connectorAskAll() {
+    return t("app.connectorAskAll");
+  },
+  get connectorAskAllHint() {
+    return t("app.connectorAskAllHint");
+  },
+  get connectorReconnect() {
+    return t("app.connectorReconnect");
+  },
+  get connectorDelete() {
+    return t("app.connectorDelete");
+  },
+  connectorDeleteTitle: (title: string | number) => t("app.connectorDeleteTitle", { title }),
+  get connectorDeleteBody() {
+    return t("app.connectorDeleteBody");
+  },
+  connectorDeleted: (title: string | number) => t("app.connectorDeleted", { title }),
+  get connectorReconnected() {
+    return t("app.connectorReconnected");
+  },
+  get connectorTools() {
+    return t("app.connectorTools");
+  },
+  get connectorNoTools() {
+    return t("app.connectorNoTools");
+  },
+  get connectorMarkReadOnly() {
+    return t("app.connectorMarkReadOnly");
+  },
+  get connectorMarkOutward() {
+    return t("app.connectorMarkOutward");
+  },
+  get connectorMarkChecker() {
+    return t("app.connectorMarkChecker");
+  },
+  get connectorRemote() {
+    return t("app.connectorRemote");
+  },
+  get connectorLocal() {
+    return t("app.connectorLocal");
+  },
+  connectorSignInTitle: (title: string | number) => t("app.connectorSignInTitle", { title }),
+  get connectorSignInBody() {
+    return t("app.connectorSignInBody");
+  },
+  get connectorSignIn() {
+    return t("app.connectorSignIn");
+  },
+  get connectorSignOut() {
+    return t("app.connectorSignOut");
+  },
+  get connectorSignedIn() {
+    return t("app.connectorSignedIn");
+  },
+  get connectorOpenAuth() {
+    return t("app.connectorOpenAuth");
+  },
+  get connectorPasteLabel() {
+    return t("app.connectorPasteLabel");
+  },
+  get connectorPastePlaceholder() {
+    return t("app.connectorPastePlaceholder");
+  },
+  get connectorComplete() {
+    return t("app.connectorComplete");
+  },
+  get connectorCancelSignIn() {
+    return t("app.connectorCancelSignIn");
+  },
+  connectorSignInExpires: (time: string | number) => t("app.connectorSignInExpires", { time }),
+  get connectorSignInDone() {
+    return t("app.connectorSignInDone");
+  },
+  get connectorSignInRefreshed() {
+    return t("app.connectorSignInRefreshed");
+  },
+  get connectorSignedOut() {
+    return t("app.connectorSignedOut");
+  },
+  get connectorCodeWrongAddress() {
+    return t("app.connectorCodeWrongAddress");
+  },
+  get connectorCodeWrongState() {
+    return t("app.connectorCodeWrongState");
+  },
+  get connectorCodeNoFlow() {
+    return t("app.connectorCodeNoFlow");
+  },
+  connectorCodeProviderRefused: (detail: string | number) => t("app.connectorCodeProviderRefused", { detail }),
+  connectorCodeFailed: (detail: string | number) => t("app.connectorCodeFailed", { detail }),
+  get connectorCodeNoOauth() {
+    return t("app.connectorCodeNoOauth");
+  },
+  get connectorCodeUnknown() {
+    return t("app.connectorCodeUnknown");
+  },
+  connectorCodeOther: (reason: string | number) => t("app.connectorCodeOther", { reason }),
+  get connectorAddTitle() {
+    return t("app.connectorAddTitle");
+  },
+  get connectorPresets() {
+    return t("app.connectorPresets");
+  },
+  get connectorRecommended() {
+    return t("app.connectorRecommended");
+  },
+  get connectorCanSend() {
+    return t("app.connectorCanSend");
+  },
+  get connectorOwn() {
+    return t("app.connectorOwn");
+  },
+  get connectorOwnHint() {
+    return t("app.connectorOwnHint");
+  },
+  get connectorKindRemote() {
+    return t("app.connectorKindRemote");
+  },
+  get connectorKindLocal() {
+    return t("app.connectorKindLocal");
+  },
+  get connectorName() {
+    return t("app.connectorName");
+  },
+  get connectorNameHint() {
+    return t("app.connectorNameHint");
+  },
+  get connectorTitle() {
+    return t("app.connectorTitle");
+  },
+  get connectorUrl() {
+    return t("app.connectorUrl");
+  },
+  get connectorUrlHint() {
+    return t("app.connectorUrlHint");
+  },
+  get connectorHeaders() {
+    return t("app.connectorHeaders");
+  },
+  get connectorHeadersHint() {
+    return t("app.connectorHeadersHint");
+  },
+  get connectorHeaderName() {
+    return t("app.connectorHeaderName");
+  },
+  get connectorHeaderValue() {
+    return t("app.connectorHeaderValue");
+  },
+  get connectorAddHeader() {
+    return t("app.connectorAddHeader");
+  },
+  get connectorClientId() {
+    return t("app.connectorClientId");
+  },
+  get connectorClientSecret() {
+    return t("app.connectorClientSecret");
+  },
+  get connectorOauthHint() {
+    return t("app.connectorOauthHint");
+  },
+  get connectorScope() {
+    return t("app.connectorScope");
+  },
+  get connectorCommand() {
+    return t("app.connectorCommand");
+  },
+  get connectorCommandHint() {
+    return t("app.connectorCommandHint");
+  },
+  get connectorArgs() {
+    return t("app.connectorArgs");
+  },
+  get connectorArgsHint() {
+    return t("app.connectorArgsHint");
+  },
+  get connectorEnv() {
+    return t("app.connectorEnv");
+  },
+  get connectorEnvName() {
+    return t("app.connectorEnvName");
+  },
+  get connectorAddEnv() {
+    return t("app.connectorAddEnv");
+  },
+  get connectorRemoveRow() {
+    return t("app.connectorRemoveRow");
+  },
+  get connectorLocalWarningTitle() {
+    return t("app.connectorLocalWarningTitle");
+  },
+  get connectorLocalWarning() {
+    return t("app.connectorLocalWarning");
+  },
+  get connectorDocs() {
+    return t("app.connectorDocs");
+  },
+  connectorNeeds: (fields: string | number) => t("app.connectorNeeds", { fields }),
+  get connectorBack() {
+    return t("app.connectorBack");
+  },
+  get connectorCreate() {
+    return t("app.connectorCreate");
+  },
+  connectorAdded: (title: string | number) => t("app.connectorAdded", { title }),
+  get connectorRequired() {
+    return t("app.connectorRequired");
+  },
+  get connectorSaved() {
+    return t("app.connectorSaved");
+  },
+  get githubTitle() {
+    return t("app.githubTitle");
+  },
+  get githubNote() {
+    return t("app.githubNote");
+  },
+  get githubNotInstalled() {
+    return t("app.githubNotInstalled");
+  },
+  githubVersion: (version: string | number) => t("app.githubVersion", { version }),
+  get githubNotLoggedIn() {
+    return t("app.githubNotLoggedIn");
+  },
+  githubActive: (host: string | number, login: string | number) => t("app.githubActive", { host, login }),
+  githubAccount: (host: string | number, login: string | number) => t("app.githubAccount", { host, login }),
+  githubProblem: (problem: string | number) => t("app.githubProblem", { problem }),
+  connectorToolsFor: (n: number): string => (n === 1 ? t("app.connectorToolsOne") : t("app.connectorToolsMany", { n })),
+  /** Why the daemon refused a connector request, by its `code`, in the app's words. */
+  connectorRefusedFor: (code: string | undefined, reason: string, detail?: string): string => {
+    switch (code) {
+      case "wrong_address":
+        return t("app.connectorCodeWrongAddress");
+      case "wrong_state":
+        return t("app.connectorCodeWrongState");
+      case "no_flow":
+        return t("app.connectorCodeNoFlow");
+      case "provider_refused":
+        return t("app.connectorCodeProviderRefused", { detail: detail ?? reason });
+      case "failed":
+        return t("app.connectorCodeFailed", { detail: detail ?? reason });
+      case "no_oauth":
+        return t("app.connectorCodeNoOauth");
+      case "unknown_connector":
+        return t("app.connectorCodeUnknown");
+      default:
+        return t("app.connectorCodeOther", { reason });
+    }
+  },
+  get connectorErrName() {
+    return t("app.connectorErrName");
+  },
+  get connectorErrTitle() {
+    return t("app.connectorErrTitle");
+  },
+  get connectorErrUrl() {
+    return t("app.connectorErrUrl");
+  },
+  get connectorErrHeader() {
+    return t("app.connectorErrHeader");
+  },
+  get connectorErrClientSecret() {
+    return t("app.connectorErrClientSecret");
+  },
+  get connectorErrCommand() {
+    return t("app.connectorErrCommand");
+  },
+  get connectorErrArgs() {
+    return t("app.connectorErrArgs");
+  },
+  get connectorErrEnv() {
+    return t("app.connectorErrEnv");
+  },
+  /** A connector field the daemon refused (a dotted path), in the app's words; another keeps its reason. */
+  connectorFieldError: (field: string, reason: string): string => {
+    const head = field.split(".")[0];
+    if (field === "name") return t("app.connectorErrName");
+    if (field === "title") return t("app.connectorErrTitle");
+    if (field === "url") return t("app.connectorErrUrl");
+    if (head === "headers") return t("app.connectorErrHeader");
+    if (field === "oauth.clientSecret") return t("app.connectorErrClientSecret");
+    if (field === "command") return t("app.connectorErrCommand");
+    if (head === "args") return t("app.connectorErrArgs");
+    if (head === "env") return t("app.connectorErrEnv");
+    return t("app.connectorCodeOther", { reason });
   },
 };

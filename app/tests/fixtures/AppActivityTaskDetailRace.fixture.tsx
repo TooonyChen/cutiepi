@@ -4,6 +4,7 @@ let release = () => {};
 mountApp({
   page: "activity",
   setup: (daemon) => {
+    daemon.state.noTaskPages = true;
     const task = daemon.tasks.find((item) => item.id === "t2");
     if (task) {
       task.waiting = false;

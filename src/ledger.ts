@@ -4,6 +4,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+import type { TaskArtifact } from "./task-artifacts.ts";
+
 export type TaskStatus = "running" | "done" | "failed";
 
 export interface Question {
@@ -30,7 +32,16 @@ export interface Question {
  * the task's conversation can put the event at its place among them.
  */
 export type TaskEvent =
-	| { kind: "closed"; at: string; status: "done" | "failed"; summary?: string; failure?: string; anchor?: number }
+	| {
+			kind: "closed";
+			at: string;
+			status: "done" | "failed";
+			summary?: string;
+			failure?: string;
+			anchor?: number;
+			/** Set when the task was a subtask that its parent stopped at the person's request (M20). */
+			stoppedByParent?: true;
+	  }
 	| {
 			kind: "reopened";
 			at: string;
@@ -62,13 +73,24 @@ export interface Task {
 	brief: string;
 	/** File that holds the full result. Only a summary travels over the bus. */
 	resultPath: string;
+	/** Immutable snapshots the task explicitly published, including earlier reports. */
+	artifacts?: TaskArtifact[];
 	/** Raw transcript of the assignee. */
 	transcript?: string;
 	summary?: string;
 	/** Why the task failed. */
 	failure?: string;
+	/** Set while the task's latest closing was a stop by its parent task, at the person's request. Cleared when it is reopened. */
+	stoppedByParent?: true;
 	/** Name of the trigger that started the task. Absent when a session delegated it. */
 	origin?: string;
+	/**
+	 * The task whose session started this one with its delegate tool: this task is a subtask of it.
+	 * Absent for a task the front session or a trigger started. There is one level: a subtask has no subtasks.
+	 */
+	parent?: string;
+	/** For a subtask: the delegate tool call in the parent's session that started it, so the parent's conversation can show it there. */
+	callId?: string;
 	createdAt: string;
 	updatedAt: string;
 	finishedAt?: string;
@@ -86,7 +108,7 @@ interface LedgerFile {
 	tasks: Task[];
 }
 
-export type TaskOutcome = { status: "done"; summary: string } | { status: "failed"; failure: string; summary?: string };
+export type TaskOutcome = ({ status: "done"; summary: string } | { status: "failed"; failure: string; summary?: string; stoppedByParent?: true }) & { artifacts?: TaskArtifact[] };
 
 export class Ledger {
 	private data: LedgerFile = { nextTask: 1, nextQuestion: 1, tasks: [] };
@@ -107,7 +129,7 @@ export class Ledger {
 		return id;
 	}
 
-	createTask(input: Pick<Task, "id" | "requester" | "assignee" | "brief" | "resultPath"> & { transcript?: string; origin?: string }): Task {
+	createTask(input: Pick<Task, "id" | "requester" | "assignee" | "brief" | "resultPath"> & { transcript?: string; origin?: string; parent?: string; callId?: string }): Task {
 		if (this.get(input.id)) throw new Error(`task ${input.id} already exists`);
 		const time = this.now().toISOString();
 		const task: Task = {
@@ -149,6 +171,24 @@ export class Ledger {
 
 	requestedBy(requester: string): Task[] {
 		return this.data.tasks.filter((task) => task.requester === requester);
+	}
+
+	/**
+	 * The subtasks a task started, oldest first: in the order their delegate calls were made, which
+	 * is the order of their ids. Delegate calls run at once, so they may be recorded in another order.
+	 */
+	subtasksOf(taskId: string): Task[] {
+		const n = (task: Task) => Number(task.id.slice(1));
+		return this.data.tasks.filter((task) => task.parent === taskId).sort((a, b) => n(a) - n(b));
+	}
+
+	/**
+	 * Tokens a task and all its subtasks have spent, over all openings: what its token budget is
+	 * measured against, since a subtask's spending counts against its parent's budget.
+	 */
+	treeTokens(taskId: string): number {
+		const own = (task: Task) => task.tokens.input + task.tokens.output;
+		return own(this.mustGet(taskId)) + this.subtasksOf(taskId).reduce((sum, task) => sum + own(task), 0);
 	}
 
 	addQuestion(taskId: string, text: string, toolCallId?: string): Question {
@@ -203,20 +243,32 @@ export class Ledger {
 		const task = this.mustGet(taskId);
 		if (task.status !== "running") return false;
 		const time = this.now().toISOString();
-		task.status = outcome.status;
-		if (outcome.summary !== undefined) task.summary = outcome.summary;
-		if (outcome.status === "failed") task.failure = outcome.failure;
-		task.finishedAt = time;
-		delete task.progress;
-		(task.events ??= []).push({
-			kind: "closed",
-			at: time,
+		const next: Task = {
+			...task,
 			status: outcome.status,
+			finishedAt: time,
+			updatedAt: time,
 			...(outcome.summary !== undefined ? { summary: outcome.summary } : {}),
+			...(outcome.artifacts?.length ? { artifacts: [...(task.artifacts ?? []), ...outcome.artifacts] } : {}),
 			...(outcome.status === "failed" ? { failure: outcome.failure } : {}),
-			...(anchor !== undefined ? { anchor } : {}),
-		});
-		this.touch(task);
+			...(outcome.status === "failed" && outcome.stoppedByParent ? { stoppedByParent: true as const } : {}),
+			events: [...(task.events ?? []), {
+				kind: "closed",
+				at: time,
+				status: outcome.status,
+				...(outcome.summary !== undefined ? { summary: outcome.summary } : {}),
+				...(outcome.status === "failed" ? { failure: outcome.failure } : {}),
+				...(anchor !== undefined ? { anchor } : {}),
+				...(outcome.status === "failed" && outcome.stoppedByParent ? { stoppedByParent: true as const } : {}),
+			}],
+		};
+		delete next.progress;
+		// Commit the task and its artifact IDs before changing either the live object or
+		// the task feed. A failed disk write leaves the running task available to retry.
+		this.save({ ...this.data, tasks: this.data.tasks.map((other) => other === task ? next : other) });
+		Object.assign(task, next);
+		delete task.progress;
+		this.changed(task);
 		return true;
 	}
 
@@ -247,6 +299,7 @@ export class Ledger {
 		task.status = "running";
 		delete task.summary;
 		delete task.failure;
+		delete task.stoppedByParent;
 		delete task.finishedAt;
 		delete task.progress;
 		this.touch(task);
@@ -280,9 +333,9 @@ export class Ledger {
 	}
 
 	/** Writes through a temporary file so a crash cannot leave a half-written ledger. */
-	private save(): void {
+	private save(data: LedgerFile = this.data): void {
 		const tmp = `${this.file}.tmp`;
-		writeFileSync(tmp, `${JSON.stringify(this.data, null, 2)}\n`);
+		writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
 		renameSync(tmp, this.file);
 	}
 }

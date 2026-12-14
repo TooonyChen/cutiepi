@@ -90,20 +90,33 @@ coloured badge with letters), the loader grid and the task spinner (animations),
 | send | Send |
 | bell | Bell |
 | model | Cpu |
+| (new) loader, stepFailed, stepStopped, reopened | LoaderCircle, CircleX, CircleSlash2, RotateCcw (the task page: something at work, a step that failed or never finished, a reopened task) |
 | records table: multi, date, single, url, external, filter, table | ListChecks, Calendar, CircleCheck, Link, ArrowUpRight, ListFilter, PanelsTopLeft (names `multiSelect`, `date`, `singleSelect`, `url`, `external`, `filter`, `table`) |
 | records table: the checkbox's check | Check |
 | context cards: lines, arrow | TextAlignStart (`lines`), ArrowUpRight (`external`) |
+| (new) subtasks | Split (a parent task's subtasks: the strip, the marker) |
+| (new) connectors: connector, connectorOff, signInNeeded, tools, readOnly, outward, signIn, warning | Plug, Unplug, KeyRound, Wrench, ShieldCheck, Hand, LogIn, TriangleAlert (a connector, one turned off, one that needs signing in, its tools, a tool marked read-only, one that waits for the person's words, signing in, a local program's warning) |
+| (new) skills: skill, folder, script | ScrollText, FolderOpen, FileCode (a skill, its folder, a skill with scripts) |
+| (new) follow-ups: watch, changed, cannotCheck, ended, unchanged, unknown, trash | Eye, BellRing, CircleAlert, CircleStop, Equal, CircleQuestionMark, Trash2 (a follow-up being watched, one that changed, one that cannot be checked, one ended by hand; a check that found no change or could not tell; deleting one) |
 
 ## Kit changes for the app
 
 | Component | Change | Why |
 |---|---|---|
-| prompt-bar | `hideAttach`, `hideDictation` (their grid cells stay), `focusKey`. With both hidden and no models the bar is bare: one row with the field and the send button, no empty cells, and a one-line field in `tall`. The rainbow shader only mounts when a model can celebrate. The app uses the bare bar: the daemon has no attachments, dictation or model choice. | The API has nothing behind them. The idle shader logged WebGL warnings on the web. |
+| prompt-bar | `hideAttach`, `hideDictation` (their grid cells stay), `focusKey`. With both hidden and no models the bar is bare: one row with the field and the send button, no empty cells, and a one-line field in `tall`. The rainbow shader only mounts when a model can celebrate. The app uses the bare bar: the daemon has no attachments or model choice. | The API has nothing behind them. The idle shader logged WebGL warnings on the web. |
+| prompt-bar (2) | The bare bar (plus hidden, no models) keeps the dictation button unless `hideDictation`: field, microphone and send in one row. `labels.dictate` and `labels.stopDictating` name the button for screen readers (they were English text in the port); the button has the test id `prompt-mic`. | Speech to text: the app's microphone is the port's own dictation button, in the one-row composer, named in the app's language. |
 | recommendation-card | `keepAction`: the primary action keeps its label ("回复" focuses the composer instead of accepting). | The question card. |
 | task-rows | A `scheduled` status (a clock), `detailText`, buttons in an open row (`actions`, `onAction`), `pillLabel`, `noRetry`. | The activity page. |
 | context-cards | `wide`, and keys that let two chunks share a title. | The memory page. |
-| icons | Names for the sidebar, the browser block, the settings sections and the menus (menu, list, book, expand, shrink, stop, send, bell, model, signOut), all lucide icons now. | The sidebar, the browser block and the settings sections. |
+| icons | Names for the sidebar, the browser block, the settings sections and the menus (menu, list, book, expand, shrink, stop, send, bell, model, signOut), and for the task page (loader, stepFailed, stepStopped, reopened), all lucide icons now. | The sidebar, the browser block and the settings sections. |
 | sidebar-nav | `renderFooter(collapsed)` draws the footer in place of the button, and stays visible when collapsed. | The account row. |
+| sidebar-nav (2) | `SidebarRow.glyph`, `glyphClass` and `accessibilityLabel`, all optional: an icon before a group row's label (in its tone, turning with `animate-spin`) and the row's name for screen readers. Rows without them are drawn as before. | 在留意 holds triggers (a clock) and follow-ups (their state: watched, changed, cannot be checked, a check running); without an icon the two kinds and a follow-up's state could not be told apart in the sidebar, and no other component offers a labelled, searchable group there. A daemon without follow-ups gets rows without icons. |
+| entity-chip | `onPress` (with `accessibilityLabel`, `testID`): the chip is an `nsh/base` Button with the same look and a hover fill; without it, the plain view as before. `RecommendationCard` passes its `{ entity }` parts through unchanged, so the question card's chip takes it. | The question card's task chip opens the task's page; nothing else makes the chip itself pressable. |
+| tool-chips | `ToolStep.key` (rows and their open state are kept by it, else by the label as before) and `ToolStep.status` (`running`: a turning LoaderCircle; `failed`: a red CircleX; `stopped`: an orange CircleSlash2, in place of the kind's icon). | The task page's steps: the same tool often runs several times in one run (rows keyed by label would collide), and the owner asked for a step's state as an icon rather than a word, which a string label cannot carry. |
+| tool-chips (2) | `wide` (620pt instead of 320pt) and `renderDetail(step)`: an open row shows what it returns in place of its detail lines, made only while the row is open. | The task page's opened steps hold two shadcn-nsh CodeBlocks (command and output), which the one-line detail rows cannot, and a run of 70 steps must not build 140 blocks it does not show. |
+| tool-chips (3) | An empty `chip` draws no chip: the row is its icon, its label (taking the room) and a chevron at the end, and hovering no longer swaps the icon for a chevron. `working` draws a turning loader beside the header. A step with a `key` gives its row the test id `step-row-<key>`. | The owner's three levels for steps: a folded line ("正在运行 N 条命令" with the turning icon, then "运行了 N 条命令"), the tool names with nothing of their input, and only an opened row's code blocks. |
+| task-rows (2) | `renderMarker(row)`: a small element in a row's header before its amount; `renderContent(row)`: what an open row shows under its detail text, made only while it is open. Rows without them are drawn as before. | The activity page's parent task: its marker (the subtask count and their state icons) and, unfolded, its subtasks indented, each opening its page. TaskRows' rows carry only strings and its open row only detail lines and pill actions, so neither could hold icons or pressable rows; the activity page keeps one list for parents and other tasks. |
+| thinking-state | `chevron`: `go` draws a right chevron that does not turn, for a header that goes somewhere (`onExpandedChange` reports the press) instead of opening the trace. | The conversation's task status line opens the task's page; a down chevron promised it would unfold. A daemon without task pages keeps the down one. |
 
 ## shadcn-nsh
 
@@ -113,7 +126,7 @@ notice in `third-party/shadcn-nsh/`). It was copied in with its own CLI, `npx sh
 `add dialog menu avatar switch select tabs input field label separator tooltip toast kbd theme-shadcn`, reading the
 registry of the `v0.19.0` tag (served from a local checkout of that tag, as this machine cannot fetch GitHub raw
 files; `nsh-ui.json` names the tag's URL for later `diff`s). Later, `add alert-dialog card item pressable empty alert`
-and then `add input-group badge` at the same version, the same way: the tag's built registry (`public/r/`) served on a local port and passed with
+and then `add input-group badge` and later `add code-block` at the same version, the same way: the tag's built registry (`public/r/`) served on a local port and passed with
 `--registry http://127.0.0.1:<port>/{name}.json`. Each `add` writes its own `theme.json` and `DESIGN.md` and points
 `nsh-ui.json` at the local registry again; all three were undone each time. `kbd`, `label`, `tooltip` and `badge` were removed
 once nothing used them (Beautiful UI's `ValuePill` is the activity page's count) (the menu's shortcut is `MenuShortcut`; a field's label is `FieldLabel`). Copied files belong to
@@ -142,6 +155,7 @@ How it sits on our look, without changing the existing screens:
 | `components/ui/avatar.tsx` | `packages/ui/avatar.tsx` |
 | `components/ui/button.tsx` | `packages/ui/button.tsx` |
 | `components/ui/card.tsx` | `packages/ui/card.tsx` |
+| `components/ui/code-block.tsx` | `packages/ui/code-block.tsx` |
 | `components/ui/dialog.tsx` | `packages/ui/dialog.tsx` |
 | `components/ui/empty.tsx` | `packages/ui/empty.tsx` |
 | `components/ui/field.tsx` | `packages/ui/field.tsx` |
@@ -206,6 +220,26 @@ How it sits on our look, without changing the existing screens:
 - A `Popover` trigger must not be a `Button`: the button takes the press and the popover never opens.
 - In a component, `{cond ? x : props.children}` rebuilds the children whenever anything the condition reads changes;
   `<If>` keeps them (this closed open rows of the activity page on every refresh until it was fixed).
+- On the web, `UrlScheme.url()` gives the page's own address (not the frame's `about:blank`); `setUrl(..., { history:
+  "push" })` adds a history entry, and the browser's back then reaches the app as `UrlScheme.on("change")`. The task
+  page keeps `#task=<id>` there, so a reload comes back to it (checked in Chromium with Playwright).
+- In headless tests, `open(..., { modules: { nsh: { "UrlScheme.url": "<address>" } } })` stands in for that address.
+- `app.shows("text:...")` also matches an input's placeholder and its value; `app.texts()` lists neither.
+- A Toast stays while the pointer rests on it (sonner's pause): on a phone the toast sits over the composer, so in
+  Playwright the pointer is moved away before a screenshot.
+- NSH 0.9.0 has no microphone API: nothing in its core, `nsh/base`, `nsh/web` or its type declarations records audio
+  (only `Sound` and `AudioPlayer` play it). On the web target the app runs in a same-origin `about:blank` frame of the
+  page (the runtime's `browser/runtime.js`), where the browser's `getUserMedia`, `MediaRecorder` and `AudioContext`
+  are reachable as globals, untyped; `data/webRecorder.ts` declares the few members it uses. A same-origin frame
+  without an `allow` attribute keeps the microphone, whose default allowlist is `self`. Native targets have no capture
+  the app can reach, so there the microphone is not shown.
+- In Chromium the recording is `audio/webm;codecs=opus` (seen at the daemon as `audio/webm`, about 8 KB for 2.5 s).
+- The daemon's page headers do not block the microphone: its Content-Security-Policy has no directive for it and it
+  sends no Permissions-Policy. Its `script-src 'self'` would refuse an AudioWorklet module made from a blob, so the
+  WAV fallback records with a ScriptProcessorNode instead.
+- shadcn-nsh 0.19.0's `Toaster` takes no props: it always sits at the bottom (right on a window 700pt or wider,
+  centre below), in an `Overlay` fixed to the root view. Moving it would mean editing the copied file, so a bottom
+  composer moves up while a toast shows instead (`screens/toastRoom.ts`, from `onToastEvent`).
 - One very tall browser viewport (over about 7000 CSS pixels at 2x) left parts of the page unpainted in Chromium, so
   the full gallery screenshots are taken in parts by scrolling.
 

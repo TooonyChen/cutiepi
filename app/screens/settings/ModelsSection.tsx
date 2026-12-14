@@ -1,377 +1,385 @@
-// 模型: the main and the background model (endpoint, API key, model name, thinking effort,
-// context window, output limit), each with 测试连接 and 保存, and the model of history search.
-// The key is typed masked, never shown and never kept: an empty field keeps the saved one. A
-// refused value is shown under its own field, in the app's language. 获取模型 lists the
-// endpoint's models with what is typed, and the name becomes a choice from that list; 手动填写
-// goes back to typing it. Choosing a listed model takes its efforts and limits from the
-// endpoint. A daemon too old to list models or know efforts shows neither.
+// 模型, around the three things models are used for: 前台对话 (the conversation, models.main),
+// 后台任务 (background tasks, models.background) and 跟进检查 (follow-up checks, models.checker).
+// Each is one row: its name and what runs on it, and two outline pickers (shadcn-nsh Select in its
+// outline variant), the model and the thinking effort. Choosing in a picker saves at once. The
+// model's list is the endpoint's (fetched the first time it opens), searchable, with 手动填写 for a
+// name it does not list; background tasks and follow-up checks also offer to follow the purpose
+// before them (跟前台对话一样, 跟后台任务一样), and a value they follow is shown muted with the
+// followed value, as `inherited` says. Each purpose has one 高级 disclosure: for background tasks
+// and checks it holds another endpoint (用另一个接口: own address, key, connection test, own web
+// search switch, 改回同一个接口) above the context window and output limit, and opens by itself
+// while `inherited` says the endpoint or key is the purpose's own; the conversation's holds the
+// two limits only. Below, 接口: the main endpoint and key (typed,
+// saved with 保存; the key is write-only), 获取模型, 测试连接, and the endpoint's own web search
+// with 测试搜索. The history search model keeps its row. A daemon without a field shows nothing
+// of what it lacks: no third row without `checker`, no effort without efforts, no switch without
+// `webSearch`; without `inherited` a slot of its own is shown as its own.
 
 import type { JSX } from "nsh";
 import { Text, View, effect, signal, untracked } from "nsh";
 import { Button } from "../../components/Button";
+import { Icon } from "../../components/Icon";
+import { glyphs } from "../../components/icons";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "../../components/ui/alert-dialog";
 import { FieldDescription, FieldError } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "../../components/ui/select";
-import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs";
-import type { DaemonSettings } from "../../data/daemonSettings";
-import type { ListedModel, ModelView, SettingsPatch, SettingsView } from "../../data/types";
+import { Switch } from "../../components/ui/switch";
+import type { DaemonSettings, SearchTestOutcome } from "../../data/daemonSettings";
+import type { ListedModel, ModelCheckFields, ModelPatch, ModelSlot, ModelView, SettingsView } from "../../data/types";
 import { s } from "../../strings";
 import { Actions, DaemonGate, Group, notify, pendingMark, Row, fieldStyle } from "./common";
-import { PerLanguage } from "./GeneralSection";
-import { type ModelDraft, type ModelField, createModelDraft } from "./modelDraft";
 
-type Which = "main" | "background";
-
-const fieldTitle = (field: ModelField) =>
-  ({ baseUrl: s.modelEndpoint, id: s.modelName, apiKey: s.apiKey, contextWindow: s.contextWindow, maxTokens: s.maxTokens })[field];
-const fieldHint = (field: ModelField) =>
-  ({ baseUrl: s.modelEndpointHint, id: s.modelNameHint, apiKey: s.apiKeyHint, contextWindow: s.contextWindowHint, maxTokens: s.maxTokensHint })[field];
-
-/** Stands for "no effort" in the effort choice. An effort is one word, so none is called this. */
+/** Picker values that are not a model or an effort: an effort or a model name is one word, so these cannot be one. */
+const FOLLOW = "(follow)";
 const DEFAULT_EFFORT = "(default)";
+const MANUAL = "(manual)";
 
-/** The model name: typed, or chosen from the endpoint's models once 获取模型 listed them. */
-function ModelNameRow(props: {
-  which: Which;
-  group: string;
-  draft: ModelDraft;
-  settings: DaemonSettings;
-  /** The daemon can list models. */
-  canList: boolean;
-  compact?: boolean;
-}) {
-  const listed = signal<ListedModel[] | null>(null);
-  const manual = signal(false);
-  const listing = signal(false);
-  const note = signal<{ bad: boolean; text: string } | null>(null);
-  /** The daemon answered 404: it cannot list models after all. */
-  const unsupported = signal(false);
-  const choosing = () => listed() !== null && !manual();
-  const id = () => props.draft.values.id().trim();
+/** The fields a background or checker model may take from the model it follows. */
+const FOLLOWED_FIELDS = ["baseUrl", "apiKey", "contextWindow", "maxTokens", "effort", "webSearch"] as const;
 
-  const fetchModels = async () => {
-    note.set(null);
-    listing.set(true);
-    const result = await props.settings.listModels({ which: props.which, ...props.draft.listFields() });
-    listing.set(false);
-    if (result.ok) {
-      listed.set(result.models);
-      manual.set(false);
-      note.set({ bad: false, text: s.modelsListed(result.models.length) });
-      return;
-    }
-    listed.set(null);
-    if ("unsupported" in result) {
-      unsupported.set(true);
-      return;
-    }
-    if ("field" in result) {
-      const text = s.settingError(result.field, result.message);
-      if (!props.draft.refuse(result.field, text)) note.set({ bad: true, text });
-      return;
-    }
-    note.set({ bad: true, text: s.listFailed(result.error) });
+const purposeName = (which: ModelSlot) => (which === "main" ? s.purposeMain : which === "background" ? s.purposeBackground : s.purposeChecker);
+const purposeHint = (which: ModelSlot) => (which === "main" ? s.purposeMainHint : which === "background" ? s.purposeBackgroundHint : s.purposeCheckerHint);
+/** What a purpose follows when it has nothing of its own. */
+const sameAs = (which: ModelSlot) => (which === "checker" ? s.sameAsBackground : s.sameAsMain);
+const parentOf = (which: ModelSlot): ModelSlot => (which === "checker" ? "background" : "main");
+
+/** What the section knows of the daemon's models, and the lists of the endpoints' models. */
+function createModels(settings: DaemonSettings, view: () => SettingsView) {
+  /** The endpoint's models, by the slot whose endpoint they came from. */
+  const lists = signal<Partial<Record<ModelSlot, ListedModel[]>>>({});
+  const listing = signal<Partial<Record<ModelSlot, boolean>>>({});
+  const listErrors = signal<Partial<Record<ModelSlot, string>>>({});
+  /** The daemon answered 404 to the list: it cannot list models. */
+  const listGone = signal(false);
+  /** A refusal of a choice, shown by the purpose's row. */
+  const errors = signal<Partial<Record<ModelSlot, string>>>({});
+
+  /** The slot as the daemon shows it; null when it follows as a whole. */
+  const slot = (which: ModelSlot): ModelView | null =>
+    which === "main" ? view().models.main : which === "background" ? view().models.background : (view().models.checker ?? null);
+  /** The model the purpose runs on: its own, or the one it follows. */
+  const inEffect = (which: ModelSlot): ModelView => slot(which) ?? inEffect(parentOf(which));
+  /** Whether the value shown for a field comes from the purpose followed. A daemon without `inherited` shows its own as its own. */
+  const inherits = (which: ModelSlot, field: string): boolean => {
+    if (which === "main") return false;
+    const own = slot(which);
+    return own === null || (own.inherited?.includes(field) ?? false);
   };
+  /** The purpose has its own endpoint or key. */
+  const ownEndpoint = (which: ModelSlot) => which !== "main" && slot(which) !== null && (!inherits(which, "baseUrl") || !inherits(which, "apiKey"));
+  /** The slot whose endpoint a purpose's list comes from. */
+  const endpointOf = (which: ModelSlot): ModelSlot => (which === "main" || ownEndpoint(which) ? which : endpointOf(parentOf(which)));
+  const fallback = () => view().models.fallbackEfforts ?? view().models.efforts;
+  /** The efforts a purpose's model offers: its own, or the fallback when they are not known. */
+  const choices = (which: ModelSlot): readonly string[] => inEffect(which).efforts ?? fallback() ?? [];
 
-  const title = s.modelName;
-  return (
-    <Row title={title} description={s.modelNameHint} stacked={props.compact} error={props.draft.errors().id} testID={`settings-row-${props.which}-id`}>
-      <View class="gap-2" style={fieldStyle(props.compact)}>
-        <If
-          when={choosing()}
-          else={
-            <Input
-              value={props.draft.values.id()}
-              onChange={({ value }) => props.draft.set("id", value)}
-              accessibilityLabel={s.fieldOf(props.group, title)}
-              testID={`model-${props.which}-id`}
-              invalid={!!props.draft.errors().id}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-          }
-        >
-          <Select
-            value={(listed() ?? []).some((model) => model.id === id()) ? id() : null}
-            placeholder={s.chooseModel}
-            onValueChange={(value) => {
-              const model = (listed() ?? []).find((entry) => entry.id === value);
-              if (model) props.draft.choose(model);
-            }}
-          >
-            <SelectTrigger accessibilityLabel={s.fieldOf(props.group, title)} testID={`model-${props.which}-id-choice`} invalid={!!props.draft.errors().id} />
-            <SelectContent
-              items={(listed() ?? []).map((model) => ({ value: model.id, title: model.id }))}
-              searchable
-              searchPlaceholder={s.searchModels}
-              searchAccessibilityLabel={s.searchModels}
-              searchTestID={`model-${props.which}-id-search`}
-            />
-          </Select>
-        </If>
-        <If when={props.canList && !unsupported()}>
-          <View class="flex-row flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              label={s.fetchModels}
-              leading={pendingMark(listing())}
-              disabled={listing()}
-              onPress={() => void fetchModels()}
-              testID={`model-${props.which}-fetch`}
-            />
-            <If when={listed() !== null}>
-              <Button
-                size="sm"
-                variant="secondary"
-                label={manual() ? s.pickModelFromList : s.typeModelByHand}
-                onPress={() => manual.set(!manual())}
-                testID={`model-${props.which}-manual`}
-              />
-            </If>
-          </View>
-          <If when={note()}>
-            <If when={note()?.bad} else={<FieldDescription testID={`model-${props.which}-list-note`}>{note()?.text ?? ""}</FieldDescription>}>
-              <FieldError testID={`model-${props.which}-list-note`} errors={[{ message: note()?.text ?? "" }]} />
-            </If>
-          </If>
-        </If>
-      </View>
-    </Row>
-  );
+  async function fetchList(which: ModelSlot, typed: { baseUrl?: string; apiKey?: string } = {}) {
+    const root = endpointOf(which);
+    listing.set({ ...listing(), [root]: true });
+    listErrors.set({ ...listErrors(), [root]: undefined });
+    const result = await settings.listModels({ which, ...typed });
+    listing.set({ ...listing(), [root]: false });
+    if (result.ok) {
+      lists.set({ ...lists(), [root]: result.models });
+      return result;
+    }
+    if ("unsupported" in result) listGone.set(true);
+    else listErrors.set({ ...listErrors(), [root]: "field" in result ? s.settingError(result.field, result.message) : s.listFailed(result.error) });
+    return result;
+  }
+
+  /**
+   * Saves a change of one slot: the outcome as a toast, a refusal under the field it names when
+   * `refuse` shows it there, else by the purpose's row.
+   */
+  async function save(which: ModelSlot, patch: ModelPatch | null, refuse?: (field: string, message: string) => boolean): Promise<boolean> {
+    errors.set({ ...errors(), [which]: undefined });
+    const result = await settings.save({ models: { [which]: patch } });
+    if (!result.ok) {
+      const text = s.settingError(result.field, result.message);
+      if (!refuse?.(result.field, text)) errors.set({ ...errors(), [which]: text });
+      return false;
+    }
+    notify(`model-${which}`, { tone: "quiet", text: s.saved });
+    return true;
+  }
+
+  /** A change to a slot that follows as a whole names the model it runs on: the daemon needs one. */
+  const withName = (which: ModelSlot, patch: ModelPatch): ModelPatch =>
+    which !== "main" && slot(which) === null && patch.id === undefined ? { id: inEffect(which).id ?? "", ...patch } : patch;
+
+  return { lists, listing, listErrors, listGone, errors, slot, inEffect, inherits, ownEndpoint, endpointOf, fallback, choices, fetchList, save, withName };
+}
+
+type ModelsState = ReturnType<typeof createModels>;
+
+/** What 测试搜索 came to, in the app's words; an unconfirmed search keeps the answer's first line, shown as text. */
+function searchOutcome(result: SearchTestOutcome): { tone: "ok" | "bad" | "quiet"; text: string; answer?: string } | null {
+  if (result.ok) {
+    if (result.searched === true) return { tone: "ok", text: s.searchTestSearchedFor(result.searches, result.tokens?.total ?? null, Math.round(result.ms / 100) / 10) };
+    if (result.searched === false) return { tone: "quiet", text: s.searchTestNoSearch };
+    const first = result.answer.split("\n")[0]?.trim() ?? "";
+    // An empty answer has no first line to judge it by: say so rather than show nothing.
+    return first ? { tone: "quiet", text: s.searchTestUnconfirmed, answer: first } : { tone: "quiet", text: s.searchTestUnconfirmedEmpty };
+  }
+  if ("unsupported" in result) return null;
+  if ("field" in result) return { tone: "bad", text: s.settingError(result.field, result.message) };
+  return { tone: "bad", text: s.searchTestFailed(result.error) };
 }
 
 /**
- * The thinking effort: 默认 (none asked for) and the model's own efforts in the endpoint's order,
- * or the fallback list when they are not known. The efforts are shown as the endpoint names
- * them, in every language. A model without thinking levels has the choice disabled.
+ * 使用接口自带的联网搜索 for one purpose: a switch that saves at once, what it means and the
+ * fallback, and 测试搜索 with the endpoint and key typed above it. The test can take half a minute;
+ * only its own button waits. A purpose that follows shows the choice it follows, and says so.
  */
-function EffortRow(props: { which: Which; group: string; draft: ModelDraft; compact?: boolean }) {
-  const none = () => props.draft.efforts()?.length === 0;
-  return (
-    <Row
-      title={s.effort}
-      description={props.which === "background" ? s.effortHintBackground : s.effortHint}
-      stacked={props.compact}
-      error={props.draft.errors().effort}
-      testID={`settings-row-${props.which}-effort`}
-    >
-      <View class="gap-2" style={fieldStyle(props.compact)}>
-        {/* A new Select for each list of choices: the select keeps its items in the order they were
-            first registered, so items carried over from the previous model's list would keep their place. */}
-        <Each of={[props.draft.choices().join(" ")]} key={(list: string) => list}>
-          {() => (
-            <Select
-              value={props.draft.effort() || DEFAULT_EFFORT}
-              disabled={none()}
-              onValueChange={(value) => props.draft.setEffort(!value || value === DEFAULT_EFFORT ? "" : value)}
-            >
-              <SelectTrigger accessibilityLabel={s.fieldOf(props.group, s.effort)} testID={`model-${props.which}-effort`} />
-              {/* Items as children, so the trigger shows the chosen item's title, not its value. */}
-              <SelectContent>
-                <SelectItem value={DEFAULT_EFFORT}>{s.effortDefault}</SelectItem>
-                <Each of={[...props.draft.choices()]} key={(effort: string) => effort}>
-                  {(effort) => <SelectItem value={effort()}>{effort()}</SelectItem>}
-                </Each>
-              </SelectContent>
-            </Select>
-          )}
-        </Each>
-        <If when={none()}>
-          <FieldDescription testID={`model-${props.which}-no-efforts`}>{s.noThinkingLevels}</FieldDescription>
-        </If>
-      </View>
-    </Row>
-  );
-}
-
-/** The rows of one model. */
-function ModelFields(props: {
-  which: Which;
-  group: string;
-  draft: ModelDraft;
-  saved: ModelView | null;
+function SearchSwitch(props: {
+  which: ModelSlot;
+  models: ModelsState;
   settings: DaemonSettings;
-  /** The daemon knows efforts and lists models. */
-  knowsEfforts: boolean;
-  /** The background model: an empty endpoint or key is the main model's. */
-  inherits?: boolean;
+  /** The endpoint and key typed (unsaved) above the switch. */
+  typed: () => ModelCheckFields;
+  /** A refused typed value goes under its field there. */
+  refuse: (field: string, message: string) => boolean;
   compact?: boolean;
 }) {
-  const placeholder = (field: ModelField): string => {
-    if (field === "apiKey") {
-      if (props.saved?.apiKeySet) return s.tokenKeep;
-      return props.inherits ? s.inheritPlaceholder : s.apiKeyPlaceholder;
-    }
-    if (field === "baseUrl") return props.inherits ? s.inheritPlaceholder : "https://api.example.com/v1";
-    return "";
-  };
-  const row = (field: ModelField): JSX.Element => (
-    <Row
-      title={fieldTitle(field)}
-      description={fieldHint(field)}
-      stacked={props.compact}
-      error={props.draft.errors()[field]}
-      testID={`settings-row-${props.which}-${field}`}
-    >
-      <View class="gap-1.5">
-        <Input
-          value={props.draft.values[field]()}
-          onChange={({ value }) => props.draft.set(field, value)}
-          placeholder={placeholder(field)}
-          accessibilityLabel={s.fieldOf(props.group, fieldTitle(field))}
-          testID={`model-${props.which}-${field}`}
-          invalid={!!props.draft.errors()[field]}
-          autoCapitalize="none"
-          autoCorrect={false}
-          {...(field === "apiKey" ? { masked: true, autoComplete: "off" as const } : {})}
-          {...(field === "baseUrl" ? { keyboardType: "url" as const } : {})}
-          {...(field === "contextWindow" || field === "maxTokens" ? { keyboardType: "number-pad" as const } : {})}
-          style={fieldStyle(props.compact)}
-        />
-        <If when={(field === "contextWindow" || field === "maxTokens") && props.draft.fromEndpoint()[field]}>
-          <FieldDescription testID={`model-${props.which}-${field}-filled`}>{s.filledFromEndpoint}</FieldDescription>
-        </If>
-      </View>
-    </Row>
-  );
-  return (
-    <View>
-      {row("baseUrl")}
-      {row("apiKey")}
-      <ModelNameRow which={props.which} group={props.group} draft={props.draft} settings={props.settings} canList={props.knowsEfforts} compact={props.compact} />
-      <If when={props.knowsEfforts}>
-        <EffortRow which={props.which} group={props.group} draft={props.draft} compact={props.compact} />
-      </If>
-      {row("contextWindow")}
-      {row("maxTokens")}
-    </View>
-  );
-}
-
-/** One model's group: its fields, 测试连接 and 保存. */
-function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () => SettingsView; compact?: boolean }) {
-  /** The efforts offered for a model the endpoint said nothing about (a daemon in between named them `efforts`). */
-  const fallback = () => props.view().models.fallbackEfforts ?? props.view().models.efforts;
-  const draft = createModelDraft(() => fallback() ?? []);
-  const background = () => props.which === "background";
-  const saved = (): ModelView | null => (background() ? props.view().models.background : props.view().models.main);
-  /** The background model runs on the main model unless it has its own. */
-  const own = signal(!background() || props.view().models.background !== null);
-  const saving = signal(false);
   const testing = signal(false);
-  const group = () => (background() ? s.modelBackground : s.modelMain);
-  const knowsEfforts = () => fallback() !== undefined;
-  /** The daemon stores what the endpoint said about each model. */
-  const storesEfforts = () => props.view().models.fallbackEfforts !== undefined;
-
-  // Filled from the daemon, and again whenever it changes (here or elsewhere), unless typed in.
-  effect(() => {
-    const view = props.view();
-    untracked(() => {
-      if (draft.dirty()) return;
-      draft.load(background() ? view.models.background : view.models.main, view.models.main);
-      if (background()) own.set(view.models.background !== null);
-    });
-  });
-
-  const refused = (field: string, message: string) => {
-    if (background() && field === "models.background.id" && !draft.values.id().trim()) {
-      draft.errors.set({ id: s.errModelIdMissing });
-      return;
-    }
-    if (!draft.refuse(field, s.settingError(field, message))) notify(`model-${props.which}`, { tone: "bad", text: s.settingError(field, message) });
-  };
-
-  const save = async () => {
-    draft.clearErrors();
-    let change: SettingsPatch | null;
-    if (background() && !own()) {
-      change = props.view().models.background === null ? null : { models: { background: null } };
-    } else {
-      const built = draft.patch(saved(), knowsEfforts(), storesEfforts());
-      if (!built.ok) return;
-      change = Object.keys(built.patch).length > 0 || (background() && saved() === null)
-        ? { models: background() ? { background: built.patch } : { main: built.patch } }
-        : null;
-    }
-    if (change) {
-      saving.set(true);
-      const result = await props.settings.save(change);
-      saving.set(false);
-      if (!result.ok) {
-        refused(result.field, result.message);
-        return;
-      }
-    }
-    // The key was sent once and is not kept; the fields show what the daemon now has.
-    draft.load(background() ? props.view().models.background : props.view().models.main, props.view().models.main);
-    notify(`model-${props.which}`, { tone: "quiet", text: s.saved });
-  };
-
+  const outcome = signal<ReturnType<typeof searchOutcome>>(null);
+  const on = () => props.models.inEffect(props.which).webSearch === "endpoint";
+  const following = () => props.models.inherits(props.which, "webSearch");
+  const description = () =>
+    [s.webSearchHint, s.webSearchFallback, ...(props.which !== "main" && following() ? [s.inheritedNote(sameAs(props.which))] : [])].join("\n");
   const test = async () => {
-    draft.clearErrors();
+    outcome.set(null);
     testing.set(true);
-    const result = await props.settings.testModel({ which: props.which, ...draft.testFields(saved(), knowsEfforts()) });
+    const id = props.models.inEffect(props.which).id;
+    const result = await props.settings.searchTest({ which: props.which, ...(id ? { id } : {}), ...props.typed() });
     testing.set(false);
-    if (result.ok) {
-      notify(`model-${props.which}`, { tone: "ok", text: s.testOk(result.ms) });
-      return;
-    }
-    if ("field" in result) {
-      refused(result.field, result.message);
-      return;
-    }
-    notify(`model-${props.which}`, { tone: "bad", text: s.testFailed(result.error) });
+    // A value the daemon refused is shown under its own field, as for a save or a connection test.
+    if (!result.ok && "field" in result && props.refuse(result.field, s.settingError(result.field, result.message))) return;
+    outcome.set(searchOutcome(result));
   };
-
   return (
-    <View testID={`settings-model-${props.which}`}>
-      <Group title={group()} />
-      <If when={background()}>
-        <Row title={s.backgroundRunsOn} description={s.modelBackgroundHint} stacked={props.compact} testID="settings-row-background-mode">
-          <PerLanguage
-            render={() => (
-              <Tabs
-                value={own() ? "own" : "same"}
-                onValueChange={(value) => {
-                  own.set(value === "own");
-                  draft.dirty.set(true);
-                }}
-              >
-                <TabsList accessibilityLabel={s.modelBackground}>
-                  <TabsTrigger value="same">{s.backgroundSame}</TabsTrigger>
-                  <TabsTrigger value="own">{s.backgroundOwn}</TabsTrigger>
-                </TabsList>
-              </Tabs>
-            )}
+    <Row title={s.webSearch} description={description()} stacked={props.compact} testID={`settings-row-${props.which}-webSearch`}>
+      <View class="gap-2" style={fieldStyle(props.compact)}>
+        <View class="flex-row flex-wrap items-center gap-2">
+          <Switch
+            checked={on()}
+            onCheckedChange={(next) => void props.models.save(props.which, props.models.withName(props.which, { webSearch: next ? "endpoint" : "off" }))}
+            accessibilityLabel={s.fieldOf(purposeName(props.which), s.webSearch)}
+            testID={`model-${props.which}-webSearch`}
           />
-        </Row>
-      </If>
-      <If when={own()}>
-        <ModelFields
-          which={props.which}
-          group={group()}
-          draft={draft}
-          saved={saved()}
-          settings={props.settings}
-          knowsEfforts={knowsEfforts()}
-          inherits={background()}
-          compact={props.compact}
-        />
-      </If>
-      <Actions>
-        <If when={own()}>
+          <If when={props.which !== "main" && !following() && props.models.slot(props.which) !== null}>
+            <Button
+              size="sm"
+              variant="quiet"
+              label={s.followAgain(sameAs(props.which))}
+              onPress={() => void props.models.save(props.which, { webSearch: null })}
+              testID={`model-${props.which}-webSearch-follow`}
+            />
+          </If>
+        </View>
+        <View class="flex-row flex-wrap items-center gap-2">
           <Button
-            variant="secondary"
             size="sm"
-            label={s.testConnection}
+            variant="secondary"
+            label={s.searchTest}
             leading={pendingMark(testing())}
             disabled={testing()}
             onPress={() => void test()}
-            testID={`model-${props.which}-test`}
+            testID={`model-${props.which}-search-test`}
+          />
+        </View>
+        <If when={testing()}>
+          <FieldDescription testID={`model-${props.which}-search-pending`}>{s.searchTestPending}</FieldDescription>
+        </If>
+        <If when={testing() ? null : outcome()}>
+          {(result) => (
+            <If
+              when={result().tone === "bad"}
+              else={
+                <View class="gap-1" testID={`model-${props.which}-search-outcome`}>
+                  <FieldDescription>{result().text}</FieldDescription>
+                  <If when={result().answer !== undefined}>
+                    <Text class="select-text font-mono text-[12px] leading-[18px] text-ink-2" testID={`model-${props.which}-search-answer`}>
+                      {result().answer ?? ""}
+                    </Text>
+                  </If>
+                </View>
+              }
+            >
+              <FieldError testID={`model-${props.which}-search-outcome`} errors={[{ message: result().text }]} />
+            </If>
+          )}
+        </If>
+      </View>
+    </Row>
+  );
+}
+
+/** An address and a key typed for an endpoint; the key is write-only and never filled in. */
+function createEndpointDraft() {
+  const baseUrl = signal("");
+  const apiKey = signal("");
+  const dirty = signal(false);
+  const errors = signal<{ baseUrl?: string; apiKey?: string }>({});
+  return {
+    baseUrl,
+    apiKey,
+    dirty,
+    errors,
+    load(address: string) {
+      baseUrl.set(address);
+      apiKey.set("");
+      dirty.set(false);
+    },
+    set(field: "baseUrl" | "apiKey", value: string) {
+      (field === "baseUrl" ? baseUrl : apiKey).set(value);
+      dirty.set(true);
+      if (errors()[field]) errors.set({});
+    },
+    /** The values typed, for a test or a list: those not typed are the saved ones. */
+    typed(): { baseUrl?: string; apiKey?: string } {
+      const out: { baseUrl?: string; apiKey?: string } = {};
+      if (baseUrl().trim()) out.baseUrl = baseUrl().trim();
+      if (apiKey().trim()) out.apiKey = apiKey().trim();
+      return out;
+    },
+    /** Shows a refusal under its field; false when the daemon named another field. */
+    refuse(field: string, message: string): boolean {
+      const last = field.split(".").pop();
+      if (last !== "baseUrl" && last !== "apiKey") return false;
+      errors.set({ [last]: message });
+      return true;
+    },
+  };
+}
+
+/** The address and key rows of an endpoint draft. */
+function EndpointFields(props: {
+  which: ModelSlot;
+  draft: ReturnType<typeof createEndpointDraft>;
+  keySet: boolean;
+  /** The address followed, shown while the field is empty. */
+  followed?: string;
+  compact?: boolean;
+}) {
+  const group = purposeName(props.which);
+  return (
+    <>
+      <Row title={s.modelEndpoint} description={s.modelEndpointHint} stacked={props.compact} error={props.draft.errors().baseUrl} testID={`settings-row-${props.which}-baseUrl`}>
+        <Input
+          value={props.draft.baseUrl()}
+          onChange={({ value }) => props.draft.set("baseUrl", value)}
+          placeholder={props.followed ?? "https://api.example.com/v1"}
+          accessibilityLabel={s.fieldOf(group, s.modelEndpoint)}
+          testID={`model-${props.which}-baseUrl`}
+          invalid={!!props.draft.errors().baseUrl}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          style={fieldStyle(props.compact)}
+        />
+      </Row>
+      <Row title={s.apiKey} description={s.apiKeyHint} stacked={props.compact} error={props.draft.errors().apiKey} testID={`settings-row-${props.which}-apiKey`}>
+        <Input
+          value={props.draft.apiKey()}
+          onChange={({ value }) => props.draft.set("apiKey", value)}
+          placeholder={props.keySet ? s.tokenKeep : props.followed !== undefined ? s.inheritPlaceholder : s.apiKeyPlaceholder}
+          accessibilityLabel={s.fieldOf(group, s.apiKey)}
+          testID={`model-${props.which}-apiKey`}
+          invalid={!!props.draft.errors().apiKey}
+          masked
+          autoComplete="off"
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={fieldStyle(props.compact)}
+        />
+      </Row>
+    </>
+  );
+}
+
+/** 测试连接 for a purpose, with what is typed: the time it took, or why not, as a toast; a refused value under its field. */
+async function testConnection(which: ModelSlot, models: ModelsState, settings: DaemonSettings, typed: ModelCheckFields, refuse: (field: string, message: string) => boolean) {
+  const id = models.inEffect(which).id;
+  const result = await settings.testModel({ which, ...(id ? { id } : {}), ...typed });
+  if (result.ok) notify(`model-${which}`, { tone: "ok", text: s.testOk(result.ms) });
+  else if ("field" in result) {
+    const text = s.settingError(result.field, result.message);
+    if (!refuse(result.field, text)) notify(`model-${which}`, { tone: "bad", text });
+  } else notify(`model-${which}`, { tone: "bad", text: s.testFailed(result.error) });
+}
+
+/** 用另一个接口: a purpose's own address and key (and its own search switch), or back to the one it follows. */
+function OwnEndpoint(props: { which: ModelSlot; models: ModelsState; settings: DaemonSettings; compact?: boolean }) {
+  const draft = createEndpointDraft();
+  const saving = signal(false);
+  const testing = signal(false);
+  const view = () => props.models.slot(props.which);
+  effect(() => {
+    const own = view();
+    untracked(() => {
+      if (!draft.dirty()) draft.load(own && !props.models.inherits(props.which, "baseUrl") ? (own.baseUrl ?? "") : "");
+    });
+  });
+  const save = async () => {
+    const typed = draft.typed();
+    if (Object.keys(typed).length === 0) return;
+    saving.set(true);
+    const result = await props.settings.save({ models: { [props.which]: props.models.withName(props.which, typed) } });
+    saving.set(false);
+    if (!result.ok) {
+      const text = s.settingError(result.field, result.message);
+      if (!draft.refuse(result.field, text)) props.models.errors.set({ ...props.models.errors(), [props.which]: text });
+      return;
+    }
+    draft.dirty.set(false);
+    draft.load(draft.baseUrl());
+    notify(`model-${props.which}`, { tone: "quiet", text: s.saved });
+  };
+  return (
+    <View testID={`model-${props.which}-endpoint`}>
+      <EndpointFields
+        which={props.which}
+        draft={draft}
+        keySet={!props.models.inherits(props.which, "apiKey") && (view()?.apiKeySet ?? false)}
+        followed={props.models.inEffect(parentOf(props.which)).baseUrl ?? ""}
+        compact={props.compact}
+      />
+      <If when={props.models.inEffect(props.which).webSearch !== undefined}>
+        <SearchSwitch which={props.which} models={props.models} settings={props.settings} typed={() => draft.typed()} refuse={(f, m) => draft.refuse(f, m)} compact={props.compact} />
+      </If>
+      <Actions>
+        <If when={props.models.ownEndpoint(props.which)}>
+          <Button
+            variant="quiet"
+            size="sm"
+            label={s.sameEndpoint}
+            onPress={() => void props.models.save(props.which, { baseUrl: null, apiKey: null })}
+            testID={`model-${props.which}-endpoint-reset`}
           />
         </If>
+        <Button
+          variant="secondary"
+          size="sm"
+          label={s.testConnection}
+          leading={pendingMark(testing())}
+          disabled={testing()}
+          onPress={async () => {
+            testing.set(true);
+            await testConnection(props.which, props.models, props.settings, draft.typed(), (f, m) => draft.refuse(f, m));
+            testing.set(false);
+          }}
+          testID={`model-${props.which}-test`}
+        />
         <Button
           variant="primary"
           size="sm"
@@ -379,9 +387,403 @@ function ModelGroup(props: { which: Which; settings: DaemonSettings; view: () =>
           leading={pendingMark(saving())}
           disabled={!draft.dirty() || saving()}
           onPress={() => void save()}
-          testID={`model-${props.which}-save`}
+          testID={`model-${props.which}-endpoint-save`}
         />
       </Actions>
+    </View>
+  );
+}
+
+/** 高级: the context window and output limit, filled from the endpoint when a model is chosen; saved with 保存. */
+function Limits(props: { which: ModelSlot; models: ModelsState; compact?: boolean }) {
+  const values = { contextWindow: signal(""), maxTokens: signal("") };
+  const dirty = signal(false);
+  const errors = signal<{ contextWindow?: string; maxTokens?: string }>({});
+  effect(() => {
+    const model = props.models.inEffect(props.which);
+    untracked(() => {
+      if (dirty()) return;
+      values.contextWindow.set(String(model.contextWindow));
+      values.maxTokens.set(String(model.maxTokens));
+    });
+  });
+  const following = () => props.models.inherits(props.which, "contextWindow") && props.models.inherits(props.which, "maxTokens");
+  const save = async () => {
+    const patch: ModelPatch = {};
+    const local: { contextWindow?: string; maxTokens?: string } = {};
+    const model = props.models.inEffect(props.which);
+    for (const field of ["contextWindow", "maxTokens"] as const) {
+      const typed = values[field]().trim();
+      if (typed === String(model[field])) continue;
+      if (!/^\d+$/.test(typed)) local[field] = field === "contextWindow" ? s.errContextWindow : s.errMaxTokens;
+      else patch[field] = Number(typed);
+    }
+    if (Object.keys(local).length > 0) {
+      errors.set(local);
+      return;
+    }
+    if (Object.keys(patch).length === 0) return;
+    const saved = await props.models.save(props.which, props.models.withName(props.which, patch), (field, message) => {
+      const last = field.split(".").pop();
+      if (last !== "contextWindow" && last !== "maxTokens") return false;
+      errors.set({ [last]: message });
+      return true;
+    });
+    if (saved) dirty.set(false);
+  };
+  const row = (field: "contextWindow" | "maxTokens"): JSX.Element => (
+    <Row
+      title={field === "contextWindow" ? s.contextWindow : s.maxTokens}
+      description={
+        props.models.inherits(props.which, field)
+          ? `${field === "contextWindow" ? s.contextWindowHint : s.maxTokensHint} ${s.inheritedNote(sameAs(props.which))}`
+          : field === "contextWindow"
+            ? s.contextWindowHint
+            : s.maxTokensHint
+      }
+      stacked={props.compact}
+      error={errors()[field]}
+      testID={`settings-row-${props.which}-${field}`}
+    >
+      <Input
+        value={values[field]()}
+        onChange={({ value }) => {
+          values[field].set(value);
+          dirty.set(true);
+          if (errors()[field]) errors.set({});
+        }}
+        accessibilityLabel={s.fieldOf(purposeName(props.which), field === "contextWindow" ? s.contextWindow : s.maxTokens)}
+        testID={`model-${props.which}-${field}`}
+        invalid={!!errors()[field]}
+        keyboardType="number-pad"
+        style={fieldStyle(props.compact)}
+      />
+    </Row>
+  );
+  return (
+    <View testID={`model-${props.which}-limits`}>
+      {row("contextWindow")}
+      {row("maxTokens")}
+      <Actions>
+        <If when={props.which !== "main" && props.models.slot(props.which) !== null && !following()}>
+          <Button
+            variant="quiet"
+            size="sm"
+            label={s.followAgain(sameAs(props.which))}
+            onPress={() => void props.models.save(props.which, { contextWindow: null, maxTokens: null }).then(() => dirty.set(false))}
+            testID={`model-${props.which}-limits-follow`}
+          />
+        </If>
+        <Button variant="primary" size="sm" label={s.save} disabled={!dirty()} onPress={() => void save()} testID={`model-${props.which}-limits-save`} />
+      </Actions>
+    </View>
+  );
+}
+
+/**
+ * One purpose: its name and what runs on it, and two pickers, the model and the thinking effort,
+ * which save at once. Under them, 手动填写 when chosen, and the one 高级 toggle.
+ */
+function Purpose(props: { which: ModelSlot; models: ModelsState; settings: DaemonSettings; knowsEfforts: boolean; storesEfforts: boolean; compact?: boolean }) {
+  const m = props.models;
+  const which = props.which;
+  const name = purposeName(which);
+  const manual = signal(false);
+  const typedName = signal("");
+  // 高级 holds another endpoint too (background tasks and checks), so it opens by itself while
+  // the purpose has an endpoint or key of its own.
+  const showAdvanced = signal(m.ownEndpoint(which));
+  effect(() => {
+    if (m.ownEndpoint(which)) untracked(() => showAdvanced.set(true));
+  });
+  const askFollow = signal(false);
+  const model = () => m.inEffect(which);
+  const follows = () => which !== "main" && m.slot(which) === null;
+  const list = () => m.lists()[m.endpointOf(which)];
+  const none = () => model().efforts?.length === 0;
+
+  const modelItems = () => {
+    const listed = list() ?? [];
+    const id = model().id;
+    // Following and typing a name come first: a long list would hide them at its end.
+    return [
+      ...(which !== "main" ? [{ value: FOLLOW, title: sameAs(which) }] : []),
+      { value: MANUAL, title: s.manualModel },
+      ...(id && !follows() && !listed.some((entry) => entry.id === id) ? [{ value: id, title: id }] : []),
+      ...listed.map((entry) => ({ value: entry.id, title: entry.id })),
+    ];
+  };
+
+  /** A model chosen from the list or typed: its name, what the endpoint said of its efforts and limits, and an effort it lacks dropped. */
+  const choose = async (id: string) => {
+    const listed = (list() ?? []).find((entry) => entry.id === id);
+    const patch: ModelPatch = { id };
+    if (props.storesEfforts) patch.efforts = listed?.efforts ? [...listed.efforts] : null;
+    if (listed?.contextWindow !== undefined) patch.contextWindow = listed.contextWindow;
+    if (listed?.maxTokens !== undefined) patch.maxTokens = listed.maxTokens;
+    const effort = model().effort;
+    const ownEffort = which === "main" || !m.inherits(which, "effort");
+    if (props.knowsEfforts && ownEffort && effort && !(listed?.efforts ?? m.fallback() ?? []).includes(effort)) patch.effort = null;
+    if (await m.save(which, patch)) manual.set(false);
+  };
+
+  /** Back to following: the whole slot, after asking when it holds settings of its own. */
+  const follow = () => {
+    const own = m.slot(which);
+    if (!own) return;
+    const known = own.inherited !== undefined;
+    const ownFields = FOLLOWED_FIELDS.filter((field) => {
+      if (field === "effort" && own.efforts?.length === 0) return false;
+      if (field === "webSearch" && own.webSearch === undefined) return false;
+      if (field === "effort" && own.effort === undefined) return false;
+      return !own.inherited?.includes(field);
+    });
+    if (known && ownFields.length === 0) void m.save(which, null);
+    else askFollow.set(true);
+  };
+
+  const effortItems = () => [
+    which === "main" ? { value: DEFAULT_EFFORT, title: s.effortDefault } : { value: FOLLOW, title: sameAs(which) },
+    ...m.choices(which).map((effort) => ({ value: effort, title: effort })),
+  ];
+  const effortValue = (): string | null => {
+    if (none()) return null;
+    if (which === "main") return model().effort ?? DEFAULT_EFFORT;
+    return m.inherits(which, "effort") ? null : (model().effort ?? null);
+  };
+  const effortPlaceholder = () => (none() ? s.noEffortLevels : s.inheritedValue(model().effort ?? s.effortDefault, sameAs(which)));
+  const chooseEffort = (value: string | null) => {
+    if (!value || value === effortValue()) return;
+    const effort = value === DEFAULT_EFFORT || value === FOLLOW ? null : value;
+    void m.save(which, m.withName(which, { effort }));
+  };
+
+  return (
+    <View testID={`purpose-${which}`}>
+      <Row title={name} description={purposeHint(which)} stacked={props.compact} error={m.errors()[which]} testID={`settings-row-${which}-purpose`}>
+        <View class="items-end gap-2" style={props.compact ? {} : { maxWidth: 480 }}>
+          <View class={`flex-row flex-wrap items-center gap-2 ${props.compact ? "self-start" : "justify-end"}`}>
+            {/* The rows are given as `items`, so a list arriving while it is open shows in it. */}
+                <Select
+                  value={follows() ? null : (model().id ?? null)}
+                  placeholder={follows() ? s.inheritedValue(model().id ?? s.noModelYet, sameAs(which)) : s.chooseModel}
+                  onOpen={() => {
+                    const root = m.endpointOf(which);
+                    if (!m.lists()[root] && !m.listing()[root] && !m.listGone()) void m.fetchList(which);
+                  }}
+                  onValueChange={(value) => {
+                    if (!value) return;
+                    if (value === FOLLOW) follow();
+                    else if (value === MANUAL) {
+                      typedName.set(follows() ? "" : (model().id ?? ""));
+                      manual.set(true);
+                    } else if (value !== model().id || follows()) void choose(value);
+                  }}
+                >
+                  <SelectTrigger
+                    variant="outline"
+                    icon={glyphs.model}
+                    class="rounded-full"
+                    accessibilityLabel={s.modelPick(name)}
+                    testID={`model-${which}-pick`}
+                    style={{ maxWidth: 260 }}
+                  />
+                  <SelectContent
+                    items={modelItems()}
+                    searchable
+                    searchPlaceholder={s.searchModels}
+                    searchAccessibilityLabel={s.searchModels}
+                    searchTestID={`model-${which}-pick-search`}
+                    empty={<Text class="px-3 py-2 text-[12.5px] text-ink-3">{m.listing()[m.endpointOf(which)] ? s.listingModels : s.noModelsListed}</Text>}
+                    minWidth={260}
+                  />
+                </Select>
+            <If when={props.knowsEfforts}>
+              {/* A new Select for each list of choices, for the same reason. */}
+              <Each of={[effortItems().map((item) => `${item.value}=${item.title}`).join(" ")]} key={(k: string) => k}>
+                {() => (
+                  <Select value={effortValue()} placeholder={effortPlaceholder()} disabled={none()} onValueChange={chooseEffort}>
+                    <SelectTrigger
+                      variant="outline"
+                      icon={glyphs.effort}
+                      class="rounded-full"
+                      accessibilityLabel={s.effortPick(name)}
+                      testID={`model-${which}-effort`}
+                      style={{ maxWidth: 200 }}
+                    />
+                    <SelectContent>
+                      <Each of={effortItems()} key={(item: { value: string; title: string }) => item.value}>
+                        {(item) => <SelectItem value={item().value}>{item().title}</SelectItem>}
+                      </Each>
+                    </SelectContent>
+                  </Select>
+                )}
+              </Each>
+            </If>
+          </View>
+          <If when={m.listing()[m.endpointOf(which)]}>
+            <FieldDescription testID={`model-${which}-listing`}>{s.listingModels}</FieldDescription>
+          </If>
+          <If when={m.listErrors()[m.endpointOf(which)]}>
+            {(text) => <FieldError testID={`model-${which}-list-error`} errors={[{ message: text() }]} />}
+          </If>
+          <View class={`flex-row flex-wrap gap-1 ${props.compact ? "self-start" : "justify-end"}`}>
+            <Button
+              variant="quiet"
+              size="xs"
+              label={s.advanced}
+              expanded={showAdvanced()}
+              trailing={<Icon glyph="chevronDown" size={13} rotate={showAdvanced() ? 180 : 0} />}
+              onPress={() => showAdvanced.set(!showAdvanced())}
+              testID={`model-${which}-advanced-toggle`}
+            />
+          </View>
+        </View>
+      </Row>
+      <If when={manual()}>
+        <Row title={s.manualModelLabel} description={s.manualModelHint} stacked={props.compact} testID={`settings-row-${which}-manual`}>
+          <View class="gap-2" style={fieldStyle(props.compact)}>
+            <Input
+              value={typedName()}
+              onChange={({ value }) => typedName.set(value)}
+              accessibilityLabel={s.fieldOf(name, s.manualModelLabel)}
+              testID={`model-${which}-manual-input`}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoFocus
+            />
+            <View class="flex-row justify-end gap-2">
+              <Button variant="secondary" size="sm" label={s.cancel} onPress={() => manual.set(false)} testID={`model-${which}-manual-cancel`} />
+              <Button
+                variant="primary"
+                size="sm"
+                label={s.save}
+                disabled={!typedName().trim()}
+                onPress={() => void choose(typedName().trim())}
+                testID={`model-${which}-manual-save`}
+              />
+            </View>
+          </View>
+        </Row>
+      </If>
+      <If when={showAdvanced()}>
+        <View class="border-l border-line pl-4" testID={`model-${which}-advanced`}>
+          <If when={which !== "main"}>
+            <Group title={s.otherEndpoint} />
+            <OwnEndpoint which={which} models={m} settings={props.settings} compact={props.compact} />
+            <Group title={s.limitsGroup} />
+          </If>
+          <Limits which={which} models={m} compact={props.compact} />
+        </View>
+      </If>
+      <AlertDialog
+        open={askFollow()}
+        onOpenChange={(open) => askFollow.set(open)}
+        onAction={({ action }) => {
+          if (action === "follow") void m.save(which, null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogTitle>{s.followTitle(name, sameAs(which))}</AlertDialogTitle>
+          <AlertDialogDescription>{s.followBody}</AlertDialogDescription>
+          <AlertDialogCancel>{s.cancel}</AlertDialogCancel>
+          <AlertDialogAction id="follow" role="destructive">
+            {s.followConfirm}
+          </AlertDialogAction>
+        </AlertDialogContent>
+      </AlertDialog>
+    </View>
+  );
+}
+
+/** 接口: the main endpoint and key, 获取模型, 测试连接, 保存, and the endpoint's own web search. */
+function Endpoint(props: { models: ModelsState; settings: DaemonSettings; compact?: boolean }) {
+  const m = props.models;
+  const draft = createEndpointDraft();
+  const saving = signal(false);
+  const testing = signal(false);
+  const note = signal<string | null>(null);
+  effect(() => {
+    const main = m.slot("main");
+    untracked(() => {
+      if (!draft.dirty()) draft.load(main?.baseUrl ?? "");
+    });
+  });
+  const refuse = (field: string, message: string) => draft.refuse(field, message);
+  const save = async () => {
+    const typed = draft.typed();
+    const patch: ModelPatch = {};
+    const saved = m.slot("main")?.baseUrl ?? "";
+    if (draft.baseUrl().trim() !== saved) patch.baseUrl = draft.baseUrl().trim() || null;
+    if (typed.apiKey) patch.apiKey = typed.apiKey;
+    if (Object.keys(patch).length === 0) return;
+    saving.set(true);
+    const result = await props.settings.save({ models: { main: patch } });
+    saving.set(false);
+    if (!result.ok) {
+      const text = s.settingError(result.field, result.message);
+      if (!refuse(result.field, text)) notify("model-main", { tone: "bad", text });
+      return;
+    }
+    // The key was sent once and is not kept; the field is empty again.
+    draft.load(result.view.models.main.baseUrl ?? "");
+    notify("model-main", { tone: "quiet", text: s.saved });
+  };
+  const fetch = async () => {
+    note.set(null);
+    const result = await m.fetchList("main", draft.typed());
+    if (result.ok) note.set(s.modelsListed(result.models.length));
+    else if (!("unsupported" in result) && "field" in result) refuse(result.field, s.settingError(result.field, result.message));
+  };
+  return (
+    <View testID="settings-endpoint">
+      <Group title={s.endpointGroup} />
+      <Text class="pb-1 text-[12.5px] leading-[18px] text-ink-3">{s.endpointGroupHint}</Text>
+      <EndpointFields which="main" draft={draft} keySet={m.slot("main")?.apiKeySet ?? false} compact={props.compact} />
+      <If when={m.slot("main")?.webSearch !== undefined}>
+        <SearchSwitch which="main" models={m} settings={props.settings} typed={() => draft.typed()} refuse={refuse} compact={props.compact} />
+      </If>
+      <Actions>
+        <If when={m.fallback() !== undefined && !m.listGone()}>
+          <Button
+            variant="secondary"
+            size="sm"
+            label={s.fetchModels}
+            leading={pendingMark(m.listing().main ?? false)}
+            disabled={m.listing().main ?? false}
+            onPress={() => void fetch()}
+            testID="model-main-fetch"
+          />
+        </If>
+        <Button
+          variant="secondary"
+          size="sm"
+          label={s.testConnection}
+          leading={pendingMark(testing())}
+          disabled={testing()}
+          onPress={async () => {
+            testing.set(true);
+            await testConnection("main", m, props.settings, draft.typed(), refuse);
+            testing.set(false);
+          }}
+          testID="model-main-test"
+        />
+        <Button
+          variant="primary"
+          size="sm"
+          label={s.save}
+          leading={pendingMark(saving())}
+          disabled={!draft.dirty() || saving()}
+          onPress={() => void save()}
+          testID="model-main-save"
+        />
+      </Actions>
+      <If when={note()}>
+        <FieldDescription testID="model-main-list-note">{note() ?? ""}</FieldDescription>
+      </If>
+      <If when={m.listErrors().main}>
+        {(text) => <FieldError testID="model-main-list-note" errors={[{ message: text() }]} />}
+      </If>
     </View>
   );
 }
@@ -417,16 +819,29 @@ function SearchModel(props: { settings: DaemonSettings; view: () => SettingsView
   );
 }
 
-export function ModelsSection(props: { settings: DaemonSettings; compact?: boolean }) {
+function ModelsBody(props: { settings: DaemonSettings; view: () => SettingsView; compact?: boolean }) {
+  const models = createModels(props.settings, props.view);
+  const purposes = (): ModelSlot[] => (props.view().models.checker !== undefined ? ["main", "background", "checker"] : ["main", "background"]);
   return (
-    <DaemonGate settings={props.settings}>
-      {(view) => (
-        <View>
-          <ModelGroup which="main" settings={props.settings} view={view} compact={props.compact} />
-          <ModelGroup which="background" settings={props.settings} view={view} compact={props.compact} />
-          <SearchModel settings={props.settings} view={view} compact={props.compact} />
-        </View>
-      )}
-    </DaemonGate>
+    <View>
+      <Each of={purposes()} key={(which: ModelSlot) => which}>
+        {(which) => (
+          <Purpose
+            which={which()}
+            models={models}
+            settings={props.settings}
+            knowsEfforts={models.fallback() !== undefined}
+            storesEfforts={props.view().models.fallbackEfforts !== undefined}
+            compact={props.compact}
+          />
+        )}
+      </Each>
+      <Endpoint models={models} settings={props.settings} compact={props.compact} />
+      <SearchModel settings={props.settings} view={props.view} compact={props.compact} />
+    </View>
   );
+}
+
+export function ModelsSection(props: { settings: DaemonSettings; compact?: boolean }) {
+  return <DaemonGate settings={props.settings}>{(view) => <ModelsBody settings={props.settings} view={view} compact={props.compact} />}</DaemonGate>;
 }

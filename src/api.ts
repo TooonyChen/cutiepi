@@ -2,7 +2,7 @@
 // tasks, triggers, notes and the browser's live view. What changes while a client is
 // open is pushed over the WebSocket; this is what it asks for. No Pi imports here.
 
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -13,6 +13,12 @@ import type { BrowserView, ConversationView, MemoryHitView, MessageView, TaskDet
 import { TALK_REFUSAL_REASONS, type TalkResult } from "./task-talk.ts";
 import { TriggerError, type TriggerInput } from "./triggers.ts";
 import { mountSettingsRoutes, type SettingsApiDeps } from "./settings-api.ts";
+import { mountVoiceRoutes, VOICE_TRANSCRIPTIONS_PATH, type VoiceApiDeps } from "./voice-api.ts";
+import { type FollowupApiDeps, mountFollowupRoutes } from "./followup-api.ts";
+import { type ConnectorApiDeps, mountConnectorRoutes, mountOAuthCallback } from "./connector-api.ts";
+import { mountSkillRoutes, type SkillsApiDeps } from "./skills-api.ts";
+import type { Review } from "./reviews.ts";
+import { clientTimezone } from "./timezone.ts";
 
 export const API_VERSION = 1;
 const WEBHOOK_MAX_BYTES = 256 * 1024;
@@ -53,14 +59,21 @@ export interface ApiDeps {
 	status(): StatusView;
 	messages(options: { limit: number; before?: number; after?: number }): { entries: MessageView[]; hasMore: boolean };
 	/** Records what the user wrote and hands it to the assistant. */
-	sendUserMessage(text: string): MessageView;
+	sendUserMessage(text: string, timezone?: string): MessageView;
 	tasks(): TaskView[];
 	task(id: string): TaskDetail | undefined;
+	/** A published download, scoped to the person and the task. */
+	taskArtifact?(taskId: string, artifactId: string): Response | undefined;
 	cancelTask(id: string): Promise<boolean>;
 	/** A page of a task's conversation. Undefined when there is no such task. */
 	taskConversation(id: string, options: { limit: number; before?: number; after?: number }): { task: TaskView; live: boolean; entries: TaskEntryView[]; hasMore: boolean } | undefined;
 	/** The person's own words to a task: they answer its question, steer it, or reopen it. */
-	talkToTask(id: string, text: string): Promise<TalkResult>;
+	talkToTask(id: string, text: string, expectedQuestionId?: string | null): Promise<TalkResult>;
+	/**
+	 * The review of a finished task (M22), with the record of its steps. Undefined when there is no
+	 * such task, null when the task was not reviewed. Absent: no review route.
+	 */
+	taskReview?(id: string): Review | null | undefined;
 	triggers(): TriggerView[];
 	/** Creates or replaces a trigger. Throws TriggerError when the input is not valid. */
 	setTrigger(input: TriggerInput): { view: TriggerView; secret?: string };
@@ -82,6 +95,14 @@ export interface ApiDeps {
 	newSession(): Promise<{ title: string } | { refused: NewSessionRefusal }>;
 	/** The settings the app can change. Absent: no settings routes. */
 	settings?: SettingsApiDeps;
+	/** Speech to text. Absent: no voice routes. */
+	voice?: VoiceApiDeps;
+	/** The follow-ups: list, end, delete, check now. Absent: no follow-up routes. */
+	followups?: FollowupApiDeps;
+	/** Connectors (MCP servers the person connects) and the GitHub CLI's status. Absent: no connector routes. */
+	connectors?: ConnectorApiDeps;
+	/** Skills: list, read, delete. Absent: no skill routes. */
+	skills?: SkillsApiDeps;
 }
 
 /** A page in a browser names itself in Origin. Other programs send none. */
@@ -136,7 +157,7 @@ export function createApi(deps: ApiDeps): Hono<ApiEnvironment> {
 	if (appFiles) {
 		app.use("*", async (c, next) => {
 			const path = c.req.path;
-			if ((c.req.method !== "GET" && c.req.method !== "HEAD") || path === "/api/v1" || path.startsWith("/api/v1/") || path.startsWith("/hooks/")) return next();
+			if ((c.req.method !== "GET" && c.req.method !== "HEAD") || path === "/api/v1" || path.startsWith("/api/v1/") || path.startsWith("/hooks/") || path === "/oauth/callback") return next();
 			return appFiles(c.req.raw) ?? c.text("not found", 404);
 		});
 	}
@@ -153,6 +174,8 @@ export function createApi(deps: ApiDeps): Hono<ApiEnvironment> {
 		return c.json({ outcome }, outcome === "started" ? 202 : 200);
 	});
 	app.all("/hooks/:name", (c) => c.text("method not allowed", 405));
+	// A browser returning from a connector's sign-in carries the flow's state, not the token.
+	if (deps.connectors) mountOAuthCallback(app, deps.connectors);
 
 	// Everything else belongs to the user. A page from an unknown site is turned away
 	// before the token is even looked at, so a web page cannot probe a daemon on localhost.
@@ -170,7 +193,9 @@ export function createApi(deps: ApiDeps): Hono<ApiEnvironment> {
 		}),
 	);
 	guarded.use("*", bearerAuth({ token: deps.token, noAuthenticationHeader: { message: fail("unauthorized") }, invalidToken: { message: fail("unauthorized") } }));
-	guarded.use("*", bodyLimit({ maxSize: BODY_MAX_BYTES, onError: (c) => c.json(fail("the request is too large"), 413) }));
+	const generalLimit = bodyLimit({ maxSize: BODY_MAX_BYTES, onError: (c) => c.json(fail("the request is too large"), 413) });
+	// A recording has a larger limit of its own, set on its route.
+	guarded.use("*", (c, next) => (deps.voice && c.req.path === VOICE_TRANSCRIPTIONS_PATH ? next() : generalLimit(c, next)));
 
 	const api = new Hono<ApiEnvironment>();
 
@@ -187,16 +212,19 @@ export function createApi(deps: ApiDeps): Hono<ApiEnvironment> {
 	});
 
 	api.post("/messages", async (c) => {
-		const body = (await c.req.json().catch(() => undefined)) as { text?: unknown } | undefined;
+		const body = (await c.req.json().catch(() => undefined)) as { text?: unknown; timezone?: unknown } | undefined;
 		if (typeof body?.text !== "string" || body.text.trim() === "") return c.json(fail('send {"text": "..."}'), 400);
 		// The reply arrives over the WebSocket and in the history, not in this answer.
-		return c.json({ message: deps.sendUserMessage(body.text) }, 202);
+		return c.json({ message: deps.sendUserMessage(body.text, clientTimezone(body.timezone)) }, 202);
 	});
 
 	api.get("/tasks", (c) => c.json({ tasks: deps.tasks() }));
 	api.get("/tasks/:id", (c) => {
 		const task = deps.task(c.req.param("id"));
 		return task ? c.json({ task }) : c.json(fail("there is no such task"), 404);
+	});
+	api.get("/tasks/:id/artifacts/:artifactId", (c) => {
+		return deps.taskArtifact?.(c.req.param("id"), c.req.param("artifactId")) ?? c.json(fail("there is no such task artifact"), 404);
 	});
 	api.get("/tasks/:id/messages", (c) => {
 		const limit = wholeNumber(c.req.query("limit")) ?? 50;
@@ -207,13 +235,20 @@ export function createApi(deps: ApiDeps): Hono<ApiEnvironment> {
 		const page = deps.taskConversation(c.req.param("id"), { limit, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) });
 		return page ? c.json(page) : c.json(fail("there is no such task"), 404);
 	});
-	api.post("/tasks/:id/messages", async (c) => {
+	const postTaskText = async (c: Context, id: string, expectedQuestionId?: string | null) => {
 		const body = (await c.req.json().catch(() => undefined)) as { text?: unknown } | undefined;
 		if (typeof body?.text !== "string" || body.text.trim() === "") return c.json(fail('send {"text": "..."}'), 400);
-		const result = await deps.talkToTask(c.req.param("id"), body.text);
+		const result = await deps.talkToTask(id, body.text, expectedQuestionId);
 		if ("outcome" in result) return c.json({ delivered: true, ...result }, 202);
 		const refusal = { delivered: false, code: result.refused, reason: TALK_REFUSAL_REASONS[result.refused] };
 		return result.refused === "unknown_task" ? c.json({ ...fail("there is no such task"), ...refusal }, 404) : c.json(refusal, 409);
+	};
+	api.post("/tasks/:id/messages", (c) => postTaskText(c, c.req.param("id")));
+	api.post("/tasks/:id/continue", (c) => postTaskText(c, c.req.param("id"), null));
+	api.post("/tasks/:id/questions/:questionId/answer", (c) => postTaskText(c, c.req.param("id"), c.req.param("questionId")));
+	api.get("/tasks/:id/review", (c) => {
+		const review = deps.taskReview?.(c.req.param("id"));
+		return review === undefined ? c.json(fail("there is no such task"), 404) : c.json({ review });
 	});
 	api.post("/tasks/:id/cancel", async (c) => {
 		const id = c.req.param("id");
@@ -297,6 +332,10 @@ export function createApi(deps: ApiDeps): Hono<ApiEnvironment> {
 	});
 
 	if (deps.settings) mountSettingsRoutes(api, deps.settings);
+	if (deps.voice) mountVoiceRoutes(api, deps.voice);
+	if (deps.followups) mountFollowupRoutes(api, deps.followups);
+	if (deps.connectors) mountConnectorRoutes(api, deps.connectors);
+	if (deps.skills) mountSkillRoutes(api, deps.skills);
 
 	guarded.route("/api/v1", api);
 	// A plain request to the root reaches the address the WebSocket lives at.

@@ -2,7 +2,10 @@ import { mountApp } from "./appHarness";
 
 mountApp({
   page: "activity",
-  setup: (daemon) => daemon.changeTriggers(() => []),
+  setup: (daemon) => {
+    daemon.state.noFollowups = true;
+    daemon.changeTriggers(() => []);
+  },
   controls: {
     "remote-add-schedule": (daemon) =>
       daemon.changeTriggers((triggers) => [...triggers, {

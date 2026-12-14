@@ -5,12 +5,14 @@
 
 import { computed, signal } from "nsh";
 import { type Api, ApiError } from "./api";
-import type { ModelCheckFields, ModelListResult, ModelTestResult, SettingsPatch, SettingsView } from "./types";
+import type { ModelCheckFields, ModelListResult, ModelSlot, ModelTestResult, SearchTestResult, SettingsPatch, SettingsView, VoicePatch, VoiceTestResult } from "./types";
 
 /** A refused change: the field the daemon named (a dotted path, "" for the whole body) and its English text. */
 export type SettingsRefusal = { ok: false; field: string; message: string };
 export type SaveResult = { ok: true; view: SettingsView } | SettingsRefusal;
 export type TestResult = ModelTestResult | SettingsRefusal;
+/** `unsupported`: the daemon has no search test (404). */
+export type SearchTestOutcome = SearchTestResult | SettingsRefusal | { ok: false; unsupported: true };
 /** `unsupported`: the daemon is too old to list models (404). */
 export type ListResult = ModelListResult | SettingsRefusal | { ok: false; unsupported: true };
 
@@ -77,15 +79,32 @@ export function createDaemonSettings(api: Api, fail: (error: unknown) => void) {
         return refusal(error);
       }
     },
-    async testModel(body: { which: "main" | "background" } & ModelCheckFields): Promise<TestResult> {
+    async testModel(body: { which: ModelSlot } & ModelCheckFields): Promise<TestResult> {
       try {
         return await api.testModel(body);
       } catch (error) {
         return refusal(error);
       }
     },
+    /** Asks the endpoint's own web search one question, with what is typed (the saved values for the rest). Nothing is saved. */
+    async searchTest(body: { which: ModelSlot } & ModelCheckFields): Promise<SearchTestOutcome> {
+      try {
+        return await api.searchTest(body);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return { ok: false, unsupported: true };
+        return refusal(error);
+      }
+    },
+    /** Sends the daemon's test tone to the voice provider with what is typed (the saved values for the rest). */
+    async testVoice(body: VoicePatch): Promise<VoiceTestResult | SettingsRefusal> {
+      try {
+        return await api.testVoice(body);
+      } catch (error) {
+        return refusal(error);
+      }
+    },
     /** The models an endpoint offers, with the endpoint and key given here or the saved ones. */
-    async listModels(body: { which: "main" | "background"; baseUrl?: string; apiKey?: string }): Promise<ListResult> {
+    async listModels(body: { which: ModelSlot; baseUrl?: string; apiKey?: string }): Promise<ListResult> {
       try {
         return await api.listModels(body);
       } catch (error) {

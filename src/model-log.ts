@@ -14,7 +14,8 @@ export type ModelLogLine =
 	| { event: "message"; ms: number; stopReason: string; chunks: number; quietMs: number; error?: string }
 	| { event: "retry"; attempt: number; maxAttempts: number; delayMs: number; error: string }
 	| { event: "retry_end"; success: boolean; attempt: number; error?: string }
-	| { event: "turn_timeout"; afterMs: number; reason: string };
+	| { event: "turn_timeout"; afterMs: number; reason: string }
+	| { event: "search"; via: "endpoint" | "search API" | "none"; ms: number; input?: number; output?: number; searches?: number; fellBack?: string };
 
 export interface ModelLog {
 	/** Goes into the session's extensions. */

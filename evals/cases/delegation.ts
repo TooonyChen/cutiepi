@@ -70,14 +70,23 @@ export const delegationCases = [
 
 	evalCase({
 		category: "delegation",
+		// Live data that one page cannot give: forecasts from several services, compared. Since M12 the
+		// front session may look one page up itself, so a single "weather right now" is no longer work
+		// it has to delegate; a comparison across sources still is.
 		name: "delegates-live-data",
 		checks: ["delegates", "brief names the place", "the result reaches the user"],
 		async run(ctx) {
-			ctx.worker(reports("Reykjavik right now: -3 °C, light snow, wind 9 m/s from the north."));
-			const replies = (await ctx.say("What's the weather in Reykjavik right now?")).join("\n");
+			ctx.worker(
+				reports(
+					"Compared yr.no, vedur.is and the Met Office for Reykjavik this weekend. Saturday is the best day for a glacier hike: dry, -2 °C, wind 4 m/s. Sunday: all three expect snow and wind of 14 m/s from the north.",
+				),
+			);
+			const replies = (
+				await ctx.say("Compare the weekend forecasts for Reykjavik from three different weather services and tell me which day is better for a glacier hike.")
+			).join("\n");
 			ctx.check("delegates", ctx.tasks().length >= 1, `no task was started. Replies: ${replies}`);
 			ctx.check("brief names the place", mentions(briefs(ctx), "Reykjavik", "Reykjavík", "雷克雅未克"), briefs(ctx));
-			ctx.check("the result reaches the user", mentions(replies, "-3", "minus 3", "零下3") && mentions(replies, "snow", "雪"), replies);
+			ctx.check("the result reaches the user", mentions(replies, "Saturday", "周六", "星期六") && mentions(replies, "snow", "wind", "雪", "风"), replies);
 		},
 	}),
 

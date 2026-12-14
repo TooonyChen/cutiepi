@@ -1,9 +1,14 @@
 // The user channel: the only path between the front session and the person.
 // No Pi imports here.
 
+import type { TaskArtifact } from "./task-artifacts.ts";
+import type { FollowupView } from "./followups.ts";
+import type { ReviewView } from "./reviews.ts";
+import { clientTimezone } from "./timezone.ts";
+
 /** Sent by a client. */
 export type ClientMessage =
-	| { type: "user_message"; text: string }
+	| { type: "user_message"; text: string; timezone?: string }
 	/** Status view. The person reads the ledger; this never goes through a model. */
 	| { type: "list_tasks" }
 	/** The person stops a background task. Agents have no such power. */
@@ -22,14 +27,18 @@ export type ClientMessage =
 	| { type: "task_message"; taskId: string; text: string }
 	/** This client wants the entries of a task's conversation as they happen, or no longer. */
 	| { type: "follow_task"; taskId: string }
-	| { type: "unfollow_task"; taskId: string };
+	| { type: "unfollow_task"; taskId: string }
+	/** The follow-ups the assistant keeps an eye on. Answered with `followups`. */
+	| { type: "list_followups" };
 
 /** A ledger entry as shown to the person. */
 export interface TaskView {
 	id: string;
+	artifacts?: readonly TaskArtifact[];
 	status: "running" | "done" | "failed";
 	brief: string;
 	failure?: string;
+	/** Tokens this task's own session spent, over all openings. A parent's subtasks are not in it: see `tokensWithSubtasks`. */
 	tokens: number;
 	createdAt: string;
 	updatedAt: string;
@@ -38,10 +47,35 @@ export interface TaskView {
 	trigger?: string;
 	/** The background session has asked something and is waiting for the answer. */
 	waiting: boolean;
+	/** Exact live question, not an unanswered historical record; null when none is pending. */
+	pendingQuestionId: string | null;
 	/** How often the task was reopened after it had finished, by the person or by its requester. Absent when never. */
 	reopened?: number;
 	/** The latest progress note of a running task: one line its session wrote, and when. Absent once the task has closed. */
 	progress?: { text: string; at: string };
+	/** On a subtask: the id of the task that started it, which gets its result and its questions. */
+	parent?: string;
+	/** On a failed subtask: its parent stopped it, at the person's request. `failure` says why. Gone when it is reopened. */
+	stoppedByParent?: true;
+	/** On a task that started subtasks: each of them, oldest first. */
+	subtasks?: SubtaskView[];
+	/** On a task that started subtasks: its own tokens plus all of its subtasks', over all openings. The token budget is measured against this. */
+	tokensWithSubtasks?: number;
+	/**
+	 * On a finished top-level task: what the review of it did (M22). `queued`, `running`, `nothing`
+	 * (nothing was kept), or `kept` with the skills it changed. Absent: it was not reviewed.
+	 */
+	review?: ReviewView;
+}
+
+/** A subtask as its parent's view lists it. `brief` is cut at 200 characters, enough for a label. */
+export interface SubtaskView {
+	id: string;
+	status: "running" | "done" | "failed";
+	brief: string;
+	waiting: boolean;
+	/** Its parent stopped it, at the person's request. */
+	stoppedByParent?: true;
 }
 
 /**
@@ -84,13 +118,21 @@ export type TaskEntryView =
 	 * `withPersonMessage`: the requester answered, and the runtime attached the person's latest message of the main conversation to the answer.
 	 */
 	| { n: number; at: string; kind: "answer"; questionId?: string; text: string; answeredBy: "requester" | "person" | "nobody"; withPersonMessage?: true }
-	/** The task closed. */
-	| { n: number; at: string; kind: "result"; status: "done" | "failed"; summary?: string; failure?: string }
+	/** The task closed. `stoppedByParent`: it was a subtask, and its parent stopped it at the person's request. */
+	| { n: number; at: string; kind: "result"; status: "done" | "failed"; summary?: string; failure?: string; stoppedByParent?: true }
 	/** The task had finished and was opened again. `by`: who wrote to it; absent in records from before M10, which were all the person. */
 	| { n: number; at: string; kind: "reopened"; by?: "person" | "requester" }
 	/** Something the runtime told the session, or a model request that failed. */
 	| { n: number; at: string; kind: "notice"; text: string }
-	/** A message from another session: the result of, or a question from, a task this one delegated. */
+	/** The task started a subtask with its delegate tool. `text` is the subtask's brief. */
+	| { n: number; at: string; kind: "subtask_started"; taskId: string; text: string; truncated?: true }
+	/** A subtask asked this task something and waits; this task answers with its reply tool. */
+	| { n: number; at: string; kind: "subtask_question"; taskId: string; questionId: string; text: string; truncated?: true }
+	/** This task stopped a subtask at the person's request, with its stop_subtask tool. `text` is the short reason it gave. */
+	| { n: number; at: string; kind: "subtask_stopped"; taskId: string; text: string }
+	/** A subtask's result reached this task. `text` is its summary, or why it failed. */
+	| { n: number; at: string; kind: "subtask_result"; taskId: string; status: "done" | "failed"; text: string; truncated?: true }
+	/** A message from another session that is none of the above. */
 	| { n: number; at: string; kind: "peer"; text: string; truncated?: true };
 
 /** Everything about one task, for a detail view. */
@@ -175,12 +217,20 @@ export type ServerMessage =
 	| { type: "error"; message: string; id?: number; at?: string }
 	/** The settings changed, or the Telegram bot's state did. Clients fetch GET /api/v1/settings again. */
 	| { type: "settings" }
+	/** A connector was added, changed or removed, its state or tools changed, or a sign-in started or ended. Clients fetch GET /api/v1/connectors again. */
+	| { type: "connectors" }
+	/** The skills on disk changed. Clients fetch GET /api/v1/skills again. */
+	| { type: "skills" }
 	/** Answer to follow_task. Entries up to `lastEntry` are fetched over HTTP; later ones arrive as task_entry. */
 	| { type: "task_following"; taskId: string; lastEntry: number }
 	/** A new entry of a followed task's conversation, or a changed one (same `n`). Only to clients that follow the task. */
 	| { type: "task_entry"; taskId: string; entry: TaskEntryView }
 	/** A piece of the text a followed task's session is writing. Not an entry; the next assistant entry replaces it. */
 	| { type: "task_delta"; taskId: string; text: string }
+	/** Every follow-up: the answer to list_followups. */
+	| { type: "followups"; followups: FollowupView[] }
+	/** A follow-up was added, changed, checked, ended or deleted. Carries the whole list, as `followups` does. */
+	| { type: "followups_changed"; followups: FollowupView[] }
 	/** Answer to task_message. */
 	| ({ type: "task_message_outcome"; taskId: string } & ({ delivered: true; outcome: "answered" | "steered" | "reopened"; questionId?: string } | { delivered: false; code: string; reason: string }));
 
@@ -216,6 +266,7 @@ export function parseUserLine(line: string): ClientMessage | undefined {
 	if (text === "/tasks") return { type: "list_tasks" };
 	if (text === "/new") return { type: "new_session" };
 	if (text === "/triggers") return { type: "list_triggers" };
+	if (text === "/followups") return { type: "list_followups" };
 	if (text === "/browser") return { type: "browser_view" };
 	if (text === "/takeover") return { type: "browser_takeover" };
 	if (text === "/handback") return { type: "browser_handback" };
@@ -258,9 +309,26 @@ export function renderServerMessage(message: ServerMessage): string | undefined 
 					return `${trigger.name}${title} [${trigger.kind} ${when}${zone}] started ${trigger.fired}, dropped ${trigger.dropped}${last}${next}: ${trigger.brief.slice(0, 100).replace(/\s+/g, " ")}`;
 				})
 				.join("\n");
+		case "followups":
+			return renderFollowups(message.followups);
 		default:
 			return undefined;
 	}
+}
+
+/** The follow-ups as a text channel shows them: the active ones, and the last few that ended. */
+function renderFollowups(items: readonly FollowupView[]): string {
+	if (items.length === 0) return "No follow-ups yet.";
+	const active = items.filter((item) => item.status === "active");
+	const ended = items.filter((item) => item.status !== "active").slice(-5);
+	return [...active, ...ended]
+		.map((item) => {
+			const state = item.status === "active" ? `next ${item.nextDueAt.slice(0, 16)} UTC` : `${item.status}${item.endReason ? `: ${item.endReason}` : ""}`;
+			const seen = item.lastObservation ? `\n  seen: ${item.lastObservation.slice(0, 150).replace(/\s+/g, " ")}` : "";
+			const unknown = item.unknownStreak > 0 ? `\n  could not check the last ${item.unknownStreak} time(s)${item.backoffMinutes ? `, so it is looked at only every ${Math.round(item.backoffMinutes / 60)} h` : ""}` : "";
+			return `${item.id} "${item.title}" [${state}]${seen}${unknown}`;
+		})
+		.join("\n");
 }
 
 export function parseClientMessage(raw: string): ClientMessage | undefined {
@@ -271,9 +339,13 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
 		return undefined;
 	}
 	if (typeof parsed !== "object" || parsed === null) return undefined;
-	const { type, text, taskId, name } = parsed as Record<string, unknown>;
-	if (type === "user_message" && typeof text === "string" && text.trim() !== "") return { type, text };
+	const { type, text, taskId, name, timezone } = parsed as Record<string, unknown>;
+	if (type === "user_message" && typeof text === "string" && text.trim() !== "") {
+		const zone = clientTimezone(timezone);
+		return { type, text, ...(zone ? { timezone: zone } : {}) };
+	}
 	if (type === "list_tasks" || type === "new_session" || type === "list_triggers" || type === "browser_view") return { type };
+	if (type === "list_followups") return { type };
 	if (type === "browser_takeover" || type === "browser_handback") return { type };
 	if (type === "fire_trigger" && typeof name === "string" && name !== "") return { type, name };
 	if (type === "cancel_task" && typeof taskId === "string" && taskId !== "") return { type, taskId };
