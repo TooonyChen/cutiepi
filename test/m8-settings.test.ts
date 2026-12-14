@@ -2,7 +2,7 @@
 // the Telegram bot and quiet hours are saved in <dataDir>/settings.json, win over the
 // environment, and take effect without a restart. Secrets go in and never come out.
 
-import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -426,6 +426,45 @@ test("new quiet hours hold the next message that nobody asked for", async () => 
 	expect(running.outbox.submit({ text: "After the change.", urgent: false, key: "b" })).toBe("held");
 	await patch({ quietHours: "off" });
 	expect(running.outbox.submit({ text: "Quiet hours are off.", urgent: false, key: "c" })).toBe("queued");
+});
+
+test("a saved quiet-hours zone controls the next outbox entry and survives restart without moving older entries", async () => {
+	try {
+		setSystemTime(new Date("2026-12-14T11:30:00.000Z")); // 00:30 tomorrow in Auckland, 11:30 in UTC.
+		const first = await start();
+		expect((await api("/settings")).body.quietHoursTimezone).toBeNull();
+		const saved = await patch({ quietHours: "23:00-08:00", quietHoursTimezone: " Pacific/Auckland " });
+		expect(saved.status).toBe(200);
+		expect(saved.body).toMatchObject({ quietHours: "23:00-08:00", quietHoursTimezone: "Pacific/Auckland" });
+		const file = dataPaths(dataDir).settingsFile;
+		const bytes = readFileSync(file, "utf8");
+		const bad = await patch({ quietHours: "off", quietHoursTimezone: "+13:00" });
+		expect(bad.status).toBe(400);
+		expect(bad.body.field).toBe("quietHoursTimezone");
+		expect(readFileSync(file, "utf8")).toBe(bytes);
+		expect((await patch({ quietHours: "23:00-08:00" })).body.quietHoursTimezone).toBe("Pacific/Auckland");
+		expect(first.outbox.submit({ text: "Auckland overnight", urgent: false, key: "first" })).toBe("held");
+		expect(first.outbox.pending()).toMatchObject([{ text: "Auckland overnight", notBefore: "2026-12-14T19:00:00.000Z" }]);
+		await first.stop();
+		daemon = undefined;
+
+		const second = await start();
+		expect((await api("/settings")).body.quietHoursTimezone).toBe("Pacific/Auckland");
+		expect(second.outbox.submit({ text: "Auckland after restart", urgent: false, key: "second" })).toBe("held");
+		expect((await patch({ quietHoursTimezone: "UTC" })).body.quietHoursTimezone).toBe("UTC");
+		expect(second.outbox.submit({ text: "UTC daytime", urgent: false, key: "third" })).toBe("queued");
+		await second.outbox.flush();
+		expect(second.outbox.pending().filter((entry) => entry.notBefore)).toMatchObject([
+			{ text: "Auckland overnight", notBefore: "2026-12-14T19:00:00.000Z" },
+			{ text: "Auckland after restart", notBefore: "2026-12-14T19:00:00.000Z" },
+		]);
+		const cleared = await patch({ quietHoursTimezone: null });
+		expect(cleared.status).toBe(200);
+		expect(cleared.body).toMatchObject({ quietHours: "23:00-08:00", quietHoursTimezone: null });
+		expect(JSON.parse(readFileSync(file, "utf8"))).not.toHaveProperty("quietHoursTimezone");
+	} finally {
+		setSystemTime();
+	}
 });
 
 test("a new search model is used by the next search, and the index is rebuilt with it", async () => {

@@ -5,6 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { Cron } from "croner";
+import { IANA_TIMEZONE_HINT, namedTimezone } from "./timezone.ts";
 
 export type TriggerKind = "cron" | "at" | "webhook";
 
@@ -46,15 +47,9 @@ export class TriggerError extends Error {}
 function cronTimezone(value: string | undefined, kind: TriggerKind): string | undefined {
 	if (value === undefined) return undefined;
 	if (kind !== "cron") throw new TriggerError("A timezone can only be set on a recurring cron trigger.");
-	const zone = typeof value === "string" ? value.trim() : "";
-	try {
-		// Intl also accepts offset strings in newer runtimes. Only accept IANA names.
-		if (!/^[A-Za-z]/.test(zone)) throw new RangeError();
-		new Intl.DateTimeFormat("en", { timeZone: zone });
-		return zone;
-	} catch {
-		throw new TriggerError('The timezone must be an IANA name such as "Pacific/Auckland", "America/New_York" or "UTC".');
-	}
+	const zone = namedTimezone(value);
+	if (!zone) throw new TriggerError(IANA_TIMEZONE_HINT);
+	return zone;
 }
 
 /**

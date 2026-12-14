@@ -5,15 +5,18 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { IANA_TIMEZONE_HINT, namedTimezone } from "./timezone.ts";
 
 export interface QuietHours {
 	/** Minutes after local midnight. The period may run past midnight. */
 	start: number;
 	end: number;
+	/** Omitted: the computer running the daemon provides the clock. */
+	timezone?: string;
 }
 
 /** Reads "23:00-08:00". Returns undefined for "off", an empty value, or a period of no length. */
-export function parseQuietHours(value: string): QuietHours | undefined {
+export function parseQuietHours(value: string, timezone?: string | null): QuietHours | undefined {
 	const text = value.trim().toLowerCase();
 	if (!text || text === "off") return undefined;
 	const match = text.match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
@@ -22,15 +25,42 @@ export function parseQuietHours(value: string): QuietHours | undefined {
 	if (startHour > 23 || endHour > 23 || startMinute > 59 || endMinute > 59) throw new Error(`Quiet hours "${value}" are not valid times.`);
 	const start = startHour * 60 + startMinute;
 	const end = endHour * 60 + endMinute;
-	return start === end ? undefined : { start, end };
+	if (start === end) return undefined;
+	if (timezone == null) return { start, end };
+	const zone = namedTimezone(timezone);
+	if (!zone) throw new Error(IANA_TIMEZONE_HINT);
+	return { start, end, timezone: zone };
 }
 
 /** When the quiet period that contains `now` ends, or undefined when `now` is outside it. */
 export function quietUntil(quiet: QuietHours | undefined, now: Date): Date | undefined {
 	if (!quiet) return undefined;
-	const minute = now.getHours() * 60 + now.getMinutes();
-	const inside = quiet.start < quiet.end ? minute >= quiet.start && minute < quiet.end : minute >= quiet.start || minute < quiet.end;
-	if (!inside) return undefined;
+	const inside = (minute: number) => quiet.start < quiet.end ? minute >= quiet.start && minute < quiet.end : minute >= quiet.start || minute < quiet.end;
+	if (quiet.timezone) {
+		const clock = new Intl.DateTimeFormat("en-GB", { timeZone: quiet.timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+		const wallMinute = (at: number) => {
+			let minute = 0;
+			for (const part of clock.formatToParts(at)) {
+				if (part.type === "hour") minute += 60 * Number(part.value);
+				if (part.type === "minute") minute += Number(part.value);
+			}
+			return minute;
+		};
+		const at = now.getTime();
+		if (!inside(wallMinute(at))) return undefined;
+		// Follow real minutes, not fixed cron occurrences. Spring gaps end at the first
+		// outside minute; repeated fall minutes each have their own quiet interval.
+		const step = 60_000;
+		const first = (Math.floor(at / step) + 1) * step;
+		const limit = first + 2 * 24 * 60 * step;
+		for (let next = first; next < limit; next += step) {
+			if (!inside(wallMinute(next))) return new Date(next);
+		}
+		// Even a repeated civil day is covered above; don't send early on an anomalous clock.
+		return new Date(limit);
+	}
+	// Preserve the daemon-local Date behavior, including its DST disambiguation.
+	if (!inside(now.getHours() * 60 + now.getMinutes())) return undefined;
 	const end = new Date(now);
 	end.setHours(Math.floor(quiet.end / 60), quiet.end % 60, 0, 0);
 	if (end.getTime() <= now.getTime()) end.setDate(end.getDate() + 1);

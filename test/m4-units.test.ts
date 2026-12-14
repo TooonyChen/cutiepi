@@ -40,6 +40,30 @@ test("quiet hours are read from text and may run past midnight", () => {
 	expect(quietUntil(nap, at("14:30"))).toBeUndefined();
 });
 
+test("a named quiet-hours clock follows Auckland, not the daemon, including summer and winter", () => {
+	const quiet = parseQuietHours("23:00-08:00", "Pacific/Auckland");
+	const ends = (iso: string) => quietUntil(quiet, new Date(iso))?.toISOString();
+	expect(ends("2026-12-14T09:59:59.999Z")).toBeUndefined();
+	expect(ends("2026-12-14T10:00:00.000Z")).toBe("2026-12-14T19:00:00.000Z");
+	expect(ends("2026-12-14T11:30:00.000Z")).toBe("2026-12-14T19:00:00.000Z");
+	expect(ends("2026-12-14T19:00:00.000Z")).toBeUndefined();
+	expect(ends("2026-12-14T23:30:00.000Z")).toBeUndefined();
+	expect(ends("2026-07-13T12:30:00.000Z")).toBe("2026-07-13T20:00:00.000Z");
+	expect(parseQuietHours("23:00-08:00", null)).toEqual(parseQuietHours("23:00-08:00"));
+	expect(() => parseQuietHours("23:00-08:00", "+13:00")).toThrow("IANA");
+});
+
+test("a quiet boundary skipped in spring ends at the jump, and a repeated boundary works twice in autumn", () => {
+	const quiet = parseQuietHours("23:00-02:30", "Pacific/Auckland");
+	const ends = (iso: string) => quietUntil(quiet, new Date(iso))?.toISOString();
+	expect(ends("2026-09-26T13:59:59.999Z")).toBe("2026-09-26T14:00:00.000Z");
+	expect(ends("2026-09-26T14:00:00.000Z")).toBeUndefined();
+	expect(ends("2026-04-04T13:10:00.000Z")).toBe("2026-04-04T13:30:00.000Z");
+	expect(ends("2026-04-04T13:40:00.000Z")).toBeUndefined();
+	expect(ends("2026-04-04T14:10:00.000Z")).toBe("2026-04-04T14:30:00.000Z");
+	expect(ends("2026-04-04T14:30:00.000Z")).toBeUndefined();
+});
+
 // ---------- outbox ----------
 
 function outboxAt(start: string, options: { quiet?: string; listening?: boolean } = {}) {

@@ -215,7 +215,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 			},
 			// The index reads the search model on every update.
 			applySearchModel: () => {},
-			applyQuietHours: (value) => outbox.setQuietHours(parseQuietHours(value)),
+			applyQuietHours: (value, timezone) => outbox.setQuietHours(parseQuietHours(value, timezone)),
 			applyTelegram: (token, chatId) => telegramLink.configure(token, chatId),
 			telegramStatus: () => telegramLink.status(),
 			changed: () => channel?.send({ type: "settings" }),
@@ -1215,7 +1215,7 @@ export async function startDaemon(config: Config, log: (line: string) => void = 
 		return true;
 	}
 
-	const outbox = new Outbox({ file: paths.outboxFile, quietHours: parseQuietHours(settings.effective.quietHours), deliver, onDue: recordSaid, log });
+	const outbox = new Outbox({ file: paths.outboxFile, quietHours: parseQuietHours(settings.effective.quietHours, settings.effective.quietHoursTimezone), deliver, onDue: recordSaid, log });
 	const outboxTimer = setInterval(() => void outbox.flush(), OUTBOX_RETRY_MS);
 	outboxTimer.unref();
 	await settings.start();

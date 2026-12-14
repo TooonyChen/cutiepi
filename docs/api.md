@@ -502,6 +502,7 @@ What the app's settings window reads and changes. A value saved here goes to `se
   "search": { "model": "local/multilingual-e5-small", "available": ["local/all-minilm-l6-v2", "local/multilingual-e5-small"] },
   "telegram": { "tokenSet": true, "chatId": null, "state": "running", "bot": "my_cutiepi_bot", "waiting": [{ "chatId": 123456, "name": "Ada", "at": "…" }] },
   "quietHours": "23:00-08:00",
+  "quietHoursTimezone": null,
   "voice": { "style": "qwen", "baseUrl": "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "id": "qwen3-asr-flash", "apiKeySet": true, "language": null, "ready": true, "maxBytes": 10485760, "maxSeconds": 300, "accepts": ["audio/webm", "audio/ogg", "audio/opus", "audio/wav", "audio/mpeg", "audio/aac", "audio/flac", "audio/amr", "audio/aiff", "audio/x-ms-wma"] }
 }
 ```
@@ -516,7 +517,7 @@ What the app's settings window reads and changes. A value saved here goes to `se
 - `models.ready` is false while no usable main model is configured: an endpoint, a model name and a key. Until then a message to the assistant gets one answer, an `error` saying that no model is configured, and no model is called.
 - `search.available` lists zg's local embedding models. Only these can be chosen: a remote model would send every transcript to a third party.
 - `telegram.state` is `off` (no token), `starting`, `running` or `error`, with `error` saying what went wrong, for example a token Telegram did not accept. `bot` is the bot's user name once Telegram has said it. `waiting` lists the chats that wrote to the bot while no chat was bound, newest first, at most five, kept in memory only. Only the bound chat is ever served.
-- `quietHours` is `"HH:MM-HH:MM"` in local time, or `"off"`.
+- `quietHours` is `"HH:MM-HH:MM"`, or `"off"`. `quietHoursTimezone` is a named IANA time zone (for example `Pacific/Auckland` or `UTC`) or `null` for the daemon’s local clock. Older daemons omit the field.
 - Secrets are never returned, only whether one is set.
 - `voice` is speech to text (since M16), described under [Voice](#voice).
 
@@ -528,6 +529,7 @@ What the app's settings window reads and changes. A value saved here goes to `se
   "search": { "model": "local/multilingual-e5-small" },
   "telegram": { "token": "…", "chatId": 123456 },
   "quietHours": "23:00-08:00",
+  "quietHoursTimezone": "Pacific/Auckland",
   "voice": { "style": "qwen", "baseUrl": "…", "id": "qwen3-asr-flash", "apiKey": "…", "language": "zh" }
 }
 ```
@@ -535,6 +537,7 @@ What the app's settings window reads and changes. A value saved here goes to `se
 - Every field is optional. `apiKey` and `token` are write-only: text sets, `null` clears, leaving it out keeps it. `baseUrl`, `id` and `chatId` also take `null` to clear. A cleared value does not fall back to the environment. `effort` takes one word of letters, digits, hyphens and underscores (at most 32 characters) or `null`; on the background model `null` means the main model's effort. `efforts` takes a list of such words (at most 32, kept in order, each once), `[]` or `null`. A new `id` without `efforts` in the same change forgets the efforts saved for the old one. `webSearch` takes `"endpoint"`, `"off"` or `null`; on the main model `null` is `"off"`, on the background model it means the main model's choice.
 - `background: null` makes background sessions use the main model. An object changes the fields it holds; it needs a model name, given here or saved before. `checker` works the same way: `null` makes follow-up checks use the background model, an object needs a model name, and a field set to `null` follows the background model again. A check already running keeps the model it started on; the next check uses the new one.
 - Binding a Telegram chat is setting `chatId` to one of the `waiting` chats.
+- Omit `quietHoursTimezone` to keep it or set it to `null` to use the daemon’s clock again. Numeric UTC offsets are refused. A named zone follows daylight saving time, including gaps and repeats.
 - The answer is the new view, as from `GET`. When anything is wrong the answer is 400 with `{"error": "…", "field": "models.main.baseUrl"}`, naming the first wrong field as a dotted path, and nothing is saved. Unknown fields are refused the same way.
 - A new main model or effort is used from the conversation's next turn; a turn that is under way finishes on the model it started with. Background sessions started afterwards use the new background model. A new token restarts the bot, `null` stops it. A new search model rebuilds the index on the next search. New quiet hours hold the next message nobody asked for; messages held already keep their time.
 
