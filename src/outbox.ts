@@ -82,9 +82,13 @@ export interface OutboxMessage {
 
 export type SubmitOutcome = "queued" | "held" | "duplicate";
 
-interface Pending {
-	id: number;
-	text: string;
+/** The same object identifies one pending message on every attempt in this process. */
+export interface OutboxDelivery {
+	readonly id: number;
+	readonly text: string;
+}
+
+interface Pending extends OutboxDelivery {
 	hash: string;
 	key?: string;
 	createdAt: string;
@@ -112,15 +116,15 @@ export interface OutboxDeps {
 	quietHours?: QuietHours | undefined;
 	/**
 	 * Hands one message to the channels. Resolves to false when no channel took it. `attempt`
-	 * starts at 1, and `id` is the same on every attempt for one message.
+	 * starts at 1. `message` is the same object on each attempt for one pending message.
 	 */
-	deliver(text: string, attempt: number, id: number): Promise<boolean>;
+	deliver(message: OutboxDelivery, attempt: number): Promise<boolean>;
 	/**
 	 * Called once for every message when it is free to go: at once, or when its quiet
 	 * hours end. This is the moment the assistant has said it, whether or not a channel
 	 * is there to take it.
 	 */
-	onDue?(text: string, id: number): void;
+	onDue?(message: OutboxDelivery): void;
 	now?: () => Date;
 	log?: (line: string) => void;
 }
@@ -191,30 +195,56 @@ export class Outbox {
 
 	/** Hands over what is due, oldest first. Safe to call at any time and from anywhere. */
 	flush(): Promise<void> {
-		this.flushing ??= this.run().finally(() => {
+		const active = this.flushing;
+		if (active) {
+			// A blocked transport must not delay saying a newly due message.
+			try {
+				this.announceDue(this.now());
+			} catch (error) {
+				return this.observeFlush(Promise.reject(error));
+			}
+			return active;
+		}
+		const pending = this.run().finally(() => {
 			this.flushing = undefined;
 		});
-		return this.flushing;
+		this.flushing = pending;
+		return this.observeFlush(pending);
+	}
+
+	/** Timer and submit callers can discard this promise; explicit callers still see the rejection. */
+	private observeFlush(pending: Promise<void>): Promise<void> {
+		void pending.catch((error: unknown) => {
+			try {
+				this.deps.log?.(`outbox: flush failed: ${error instanceof Error ? error.message : String(error)}`);
+			} catch {
+				// A failed diagnostic must not reject another discarded promise.
+			}
+		});
+		return pending;
+	}
+
+	private announceDue(now: Date): void {
+		let announced = false;
+		for (const entry of this.data.pending) {
+			if (entry.announced || (entry.notBefore && new Date(entry.notBefore).getTime() > now.getTime())) continue;
+			this.deps.onDue?.(entry);
+			entry.announced = true;
+			announced = true;
+		}
+		if (announced) this.save();
 	}
 
 	private async run(): Promise<void> {
 		for (;;) {
 			const now = this.now();
-			// A message that nobody takes holds up the ones behind it, but they have all been said.
-			let announced = false;
-			for (const entry of this.data.pending) {
-				if (entry.announced || (entry.notBefore && new Date(entry.notBefore).getTime() > now.getTime())) continue;
-				entry.announced = true;
-				announced = true;
-				this.deps.onDue?.(entry.text, entry.id);
-			}
-			if (announced) this.save();
+			this.announceDue(now);
 			const next = this.data.pending.find((entry) => !entry.notBefore || new Date(entry.notBefore).getTime() <= now.getTime());
 			if (!next) return;
 			next.attempts++;
 			let taken = false;
 			try {
-				taken = await this.deps.deliver(next.text, next.attempts, next.id);
+				taken = await this.deps.deliver(next, next.attempts);
 			} catch (error) {
 				this.deps.log?.(`outbox: delivery failed: ${error instanceof Error ? error.message : String(error)}`);
 			}

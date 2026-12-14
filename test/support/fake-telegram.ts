@@ -20,6 +20,8 @@ export interface FakeTelegram {
 	sent: { chatId: number; text: string }[];
 	/** While true, sendMessage fails the way Telegram does when it is down. */
 	failSends: boolean;
+	/** A fixture can pause one outgoing call independently of long polling. */
+	beforeSend?: (text: string) => Promise<void>;
 	/** Tokens Telegram does not accept: every call with one gets 401. */
 	revoked: Set<string>;
 	/** Every Bot API call, with the token it came with, oldest first. */
@@ -70,6 +72,7 @@ export function startFakeTelegram(): FakeTelegram {
 					return ok([...updates]);
 				}
 				case "sendMessage":
+					await fake.beforeSend?.(String(body.text));
 					if (fake.failSends) return Response.json({ ok: false, error_code: 502, description: "Bad Gateway" }, { status: 502 });
 					fake.sent.push({ chatId: Number(body.chat_id), text: String(body.text) });
 					return ok({ message_id: nextMessage++, date: 0, chat: { id: Number(body.chat_id), type: "private" }, text: body.text });
