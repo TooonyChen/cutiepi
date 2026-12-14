@@ -203,7 +203,7 @@ export interface UserChannelHandlers {
 	/** Called once a client is connected and has its greeting. */
 	onConnect?(): void;
 	/** Every request that is not a WebSocket handshake: the HTTP API and webhooks. */
-	onHttp(request: Request): Response | Promise<Response>;
+	onHttp(request: Request, setIdleTimeout: (seconds: number) => void): Response | Promise<Response>;
 }
 
 /** Turns a line a person typed into a client message. Commands never go through a model. */

@@ -42,7 +42,7 @@ export function startWsChannel(
 		hostname: options.host,
 		port: options.port,
 		async fetch(req, srv) {
-			if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return handlers.onHttp(req);
+			if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return handlers.onHttp(req, (seconds) => srv.timeout(req, seconds));
 			// Browsers always send Origin on a WebSocket handshake. Only pages from an allowed
 			// origin get through, which keeps arbitrary web pages away from a daemon on localhost.
 			if (!originAllowed(req, options.allowedOrigins)) return new Response("forbidden", { status: 403 });
