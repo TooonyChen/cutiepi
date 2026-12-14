@@ -44,4 +44,6 @@ Search is done by [zg](https://github.com/zvec-ai/zvec-grep) (zvec-grep, Apache-
 
 The embedding model is `local/multilingual-e5-small` unless `CUTIEPI_SEARCH_MODEL` names another of zg's local models. Changing it rebuilds the index on the next search. Remote embedding models are refused, because they would send the whole history to a third party. The first search downloads the model (about 130 MB for the default, into `~/.zvec-grep`). Indexing runs in the background after each new session and replies do not wait for it. zg publishes binaries for macOS, Windows and glibc Linux.
 
+If an index update fails, the changed views stay marked for the next update or explicit history search to retry, even after a restart. Automatic recall still uses the existing index and does not wait for an update.
+
 The user channel is a WebSocket on `127.0.0.1`, and next to it on the same port is an HTTP API for a client with a screen: the conversation so far, tasks, triggers, notes and the link to the browser's live view. Both require the token. A page in a browser is let in only from an origin listed in `CUTIEPI_ALLOWED_ORIGINS`, or from the daemon's own address when the daemon serves the web app. The API is described in [api.md](api.md).
