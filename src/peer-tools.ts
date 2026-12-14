@@ -31,7 +31,7 @@ export const PEER_PROTOCOL_NOTE = `Messages wrapped in <peer_message ...>...</pe
 - type="result": the task is closed. status says whether it succeeded.`;
 
 export type SendPeerMessage = (
-	message: { customType: "peer.question" | "peer.result" | "peer.message" | "runtime.notice"; content: string },
+	message: { customType: "peer.question" | "peer.result" | "peer.message" | "runtime.notice"; content: string; details?: object },
 	options: { deliverAs: "steer" | "followUp"; triggerTurn: boolean },
 ) => void;
 

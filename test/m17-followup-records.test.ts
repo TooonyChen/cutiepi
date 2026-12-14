@@ -623,3 +623,269 @@ test("the Telegram help names /followups", async () => {
 		await telegram.stop();
 	}
 });
+
+// Append to test/m17-followup-records.test.ts in disposable exact feature checkout.
+// Real local daemon and fake loopback provider; requires a writable temp directory.
+test("an interrupted finding remains visible in Activity without replay after SIGKILL", async () => {
+	const matches = (request: RecordedRequest) => isFront(request) && lastMessageOf(request).text.includes('followup="f1"');
+	const wakes = () => llm.requests.filter(matches).length;
+	llm.setResponder((request) => {
+		if (isChecker(request)) return lastMessageOf(request).role === "user"
+			? call("followup_verdict", { id: "f1", verdict: "done", observation: "GUIDE_READY", note: "The requested field guide is ready.", evidence: ["fixture: GUIDE_READY"] })
+			: { text: "done" };
+		if (matches(request)) return { hang: true };
+		return { text: "ready" };
+	});
+	const boot = Promise.withResolvers<number>();
+	const source = [
+		'import { startDaemon } from "./src/daemon.ts";',
+		'import { DEFAULT_FOLLOWUP_LIMITS } from "./src/followup-runner.ts";',
+		'import { testConfig } from "./test/support/harness.ts";',
+		'const dataDir = process.env.TEST_FOLLOWUP_DIR;',
+		'const config = testConfig(dataDir, { url: process.env.TEST_FOLLOWUP_LLM_URL });',
+		'const daemon = await startDaemon({ ...config, quietHours: "off", followups: { ...DEFAULT_FOLLOWUP_LIMITS, checkIntervalMs: 0 } });',
+		'daemon.followups.store.add({ title: "Field guide", goal: "Tell me once the field guide is ready", check: "Read the fixture readiness flag", endWhen: "The fixture says GUIDE_READY", everyMinutes: 60, createdBy: "fixture" }, new Date());',
+		'process.send({ port: daemon.port });',
+	].join("\n");
+	const child = Bun.spawn([process.execPath, "--eval", source], {
+		env: { ...process.env, TEST_FOLLOWUP_DIR: dir, TEST_FOLLOWUP_LLM_URL: llm.url },
+		stdout: "ignore",
+		stderr: "inherit",
+		ipc(message: unknown) {
+			if (message && typeof message === "object" && "port" in message && typeof message.port === "number") boot.resolve(message.port);
+		},
+	});
+	try {
+		const port = await Promise.race([
+			boot.promise,
+			child.exited.then((exit) => { throw new Error("fixture daemon exited before boot: " + exit); }),
+		]);
+		const headers = { authorization: "Bearer " + channelToken(dir) };
+		const root = "http://127.0.0.1:" + port + "/api/v1";
+		const response = await fetch(root + "/followups/f1/check", { method: "POST", headers });
+		expect(response.status).toBe(202);
+		await waitFor(() => wakes() === 1, "the first front request blocked before response");
+		const atCrash = new FollowupStore(file);
+		expect(atCrash.get("f1")).toMatchObject({ status: "done", history: [{ verdict: "done", note: "The requested field guide is ready.", notification: "unconfirmed" }] });
+		expect(atCrash.pendingFindings()).toEqual([]);
+		const before = await fetch(root + "/messages", { headers });
+		expect(await before.json()).toMatchObject({ messages: [] });
+		child.kill("SIGKILL");
+		await child.exited;
+		expect(child.signalCode).toBe("SIGKILL");
+
+		const restarted = await start({ quietHours: "off" });
+		const client = await connect(restarted.port, channelToken(dir));
+		try {
+			const from = client.send({ type: "list_followups" });
+			const pushed = await client.next("followups", from);
+			expect(pushed).toMatchObject({ followups: [{ id: "f1", history: [{ notification: "unconfirmed" }] }] });
+			const detail = await fetch("http://127.0.0.1:" + restarted.port + "/api/v1/followups/f1", { headers });
+			expect(await detail.json()).toMatchObject({ followup: { id: "f1", history: [{ observation: "GUIDE_READY", notification: "unconfirmed" }] } });
+			await Bun.sleep(200);
+			await restarted.outbox.flush();
+			expect(wakes()).toBe(1);
+			expect(restarted.followups.store.get("f1")?.status).toBe("done");
+			expect(restarted.followups.runner.runNow("f1")).toEqual({ refused: "not_active" });
+			expect(restarted.followups.store.pendingFindings()).toEqual([]);
+			expect(restarted.outbox.pending()).toEqual([]);
+			expect(client.said()).toEqual([]);
+			expect(restarted.timeline.page({ limit: 10 }).entries).toEqual([]);
+		} finally {
+			client.close();
+		}
+	} finally {
+		if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+		await child.exited;
+	}
+});
+
+test("a rejected pre-dispatch reservation generates no front offer and stays recoverable", async () => {
+	const store = new FollowupStore(file);
+	store.add(input(), T0);
+	const before = runner(store, { busy: () => true });
+	before.running.runNow("f1");
+	await before.running.idle();
+	expect(store.pendingFindings()).toHaveLength(1);
+	mkdirSync(file + ".tmp");
+	const after = runner(store);
+	try {
+		after.running.flush();
+		expect(after.told).toEqual([]);
+		expect(store.checkOf("f1", 1)?.notification).toBeUndefined();
+		expect(new FollowupStore(file).pendingFindings()).toHaveLength(1);
+	} finally {
+		rmdirSync(file + ".tmp");
+	}
+	after.running.flush();
+	expect(after.told).toHaveLength(1);
+	expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBe("unconfirmed");
+});
+
+for (const reply of ["Confirmed fixture update.", "[silent]"]) {
+	test("a pure automatic final answer clears uncertain handoff: " + reply, async () => {
+		llm.setResponder((request) => {
+			const last = lastMessageOf(request);
+			if (isChecker(request)) return last.role === "user"
+				? call("followup_verdict", { id: "f1", verdict: "done", observation: "Ready", note: "Ready.", evidence: ["fixture: Ready"] })
+				: { text: "done" };
+			return { text: reply };
+		});
+		const current = await start({ quietHours: "off" });
+		const client = await connect(current.port, channelToken(dir));
+		try {
+			addItem(current);
+			expect(current.followups.runner.runNow("f1")).toEqual({ started: true });
+			await current.followups.runner.idle();
+			await waitFor(() => llm.requests.some(isFront) && !current.frontBusy
+				&& new FollowupStore(file).checkOf("f1", 1)?.notification === undefined, "pure settlement and durable status cleanup");
+			expect(new FollowupStore(file).pendingFindings()).toEqual([]);
+			if (reply === "[silent]") expect(client.said()).toEqual([]);
+			else {
+				await waitFor(() => client.said().includes(reply), "normal notification");
+				expect(client.said().filter((text) => text === reply)).toHaveLength(1);
+			}
+		} finally {
+			client.close();
+		}
+	});
+}
+
+// Append to the same real daemon test file; current fake checker and front both loopback only.
+test("a real user reply during a finding still goes out under quiet hours without confirming the finding", async () => {
+	const direct = "Ordinary concurrent fixture request.";
+	const answer = "Ordinary fixture response.";
+	const release = Promise.withResolvers<void>();
+	const firstProvider = Promise.withResolvers<void>();
+	llm.setResponder((request) => {
+		const last = lastMessageOf(request);
+		if (isChecker(request)) return last.role === "user"
+			? call("followup_verdict", { id: "f1", verdict: "done", observation: "Ready", note: "Ready.", evidence: ["fixture: Ready"] })
+			: { text: "done" };
+		if (last.text.includes(direct)) return { text: answer };
+		if (last.text.includes('followup="f1"')) {
+			firstProvider.resolve();
+			return { text: "[silent]", waitUntil: release.promise };
+		}
+		return { text: "unrelated synthetic fixture response" };
+	});
+	// Keep the local daemon within quiet hours without changing system time.
+	const wallClock = (offset: number) => {
+		const time = new Date(Date.now() + offset * 60_000);
+		return String(time.getHours()).padStart(2, "0") + ":" + String(time.getMinutes()).padStart(2, "0");
+	};
+	const current = await start({ quietHours: wallClock(-40) + "-" + wallClock(40) });
+	const client = await connect(current.port, channelToken(dir));
+	try {
+		addItem(current);
+		expect(current.followups.runner.runNow("f1")).toEqual({ started: true });
+		await waitFor(() => llm.requests.some((request) => isFront(request) && lastMessageOf(request).text.includes('followup="f1"')), "the first proactive provider input", 5_000);
+		await firstProvider.promise;
+		expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBe("unconfirmed");
+		const from = client.send({ type: "user_message", text: direct });
+		expect((await client.next("user_message", from)).text).toBe(direct);
+		release.resolve();
+		await waitFor(() => client.said().includes(answer) && !current.frontBusy, "ordinary reply despite quiet hours", 5_000);
+		expect(client.said()).toEqual([answer]);
+		const requests = llm.requests.filter(isFront);
+		expect(requests).toHaveLength(2);
+		const mixedProvider = requests[1];
+		expect(mixedProvider && lastMessageOf(mixedProvider).text).toContain(direct);
+		expect(JSON.stringify(mixedProvider?.body.messages)).toContain("followup=");
+		expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBe("unconfirmed");
+		expect(current.outbox.pending()).toEqual([]);
+	} finally {
+		release.resolve();
+		client.close();
+	}
+});
+
+// Append to test/m17-followup-records.test.ts after the #41 V0 tests.
+test("a deferred notification update reaches subscribed Activity after reserve, without reloading", async () => {
+	const firstRelease = Promise.withResolvers<void>();
+	const reportRelease = Promise.withResolvers<void>();
+	const direct = "Hold this synthetic user request.";
+	const isReport = (request: RecordedRequest) => isFront(request) && lastMessageOf(request).text.includes('followup="f1"');
+	llm.setResponder((request) => {
+		const last = lastMessageOf(request);
+		if (isChecker(request)) return last.role === "user"
+			? call("followup_verdict", { id: "f1", verdict: "done", observation: "Ready", note: "Ready.", evidence: ["fixture: Ready"] })
+			: { text: "done" };
+		if (last.text === direct) return { text: "Initial user answer.", waitUntil: firstRelease.promise };
+		if (isReport(request)) return { text: "[silent]", waitUntil: reportRelease.promise };
+		return { text: "other fixture answer" };
+	});
+	const running = await start();
+	const client = await connect(running.port, channelToken(dir));
+	try {
+		client.send({ type: "user_message", text: direct });
+		await waitFor(() => llm.requests.some((request) => isFront(request) && lastMessageOf(request).text === direct), "the initial ordinary request", 5_000);
+		addItem(running);
+		expect(running.followups.runner.runNow("f1")).toEqual({ started: true });
+		await running.followups.runner.idle();
+		expect(running.followups.runner.pendingReports).toBe(1);
+		const at = client.received.length;
+		firstRelease.resolve();
+		await waitFor(() => llm.requests.some(isReport), "deferred report reaches the front", 5_000);
+		expect(new FollowupStore(file).checkOf("f1", 1)?.notification).toBe("unconfirmed");
+		await waitFor(() => client.received.slice(at).some((event) => event.type === "followups_changed"
+			&& event.followups.find((item) => item.id === "f1")?.history[0]?.notification === "unconfirmed"), "live Activity notification status", 2_000);
+		// Same client without list or detail refresh gets successful status cleanup.
+		const beforeClear = client.received.length;
+		reportRelease.resolve();
+		await waitFor(() => client.received.slice(beforeClear).some((event) => event.type === "followups_changed"
+			&& event.followups.find((item) => item.id === "f1")?.history.some((check) => check.n === 1 && check.notification === undefined)), "live cleanup", 2_000);
+		expect(client.said()).toEqual(["Initial user answer."]);
+	} finally {
+		firstRelease.resolve();
+		reportRelease.resolve();
+		client.close();
+	}
+});
+
+test("status publishes once after handoff or rollback, and a throwing observer cannot change either", async () => {
+	const store = new FollowupStore(file);
+	store.add(input(), T0);
+	const before = runner(store, { busy: () => true });
+	before.running.runNow("f1");
+	await before.running.idle();
+
+	const notified: Array<"unconfirmed" | undefined> = [];
+	store.onChange(() => { throw new Error("fixture observer error"); });
+	store.onChange(() => { notified.push(new FollowupStore(file).checkOf("f1", 1)?.notification); });
+	let take = false;
+	let offers = 0;
+	const staged = new FollowupRunner({
+		store, limits: { ...DEFAULT_FOLLOWUP_LIMITS, checkIntervalMs: 0 }, runCheck: async () => changedRun,
+		frontBusy: () => false, lastPersonAt: () => undefined, ready: () => true,
+		tell: () => { offers++; return take; }, now: () => minutes(130),
+	});
+	staged.flush();
+	expect(offers).toBe(1);
+	expect(notified).toEqual([]);
+	expect(new FollowupStore(file).pendingFindings()).toHaveLength(1);
+	await Promise.resolve();
+	expect(notified).toEqual([undefined]); // One coherent rollback snapshot, never transient unknown.
+
+	mkdirSync(file + ".tmp");
+	try {
+		staged.flush();
+		await Promise.resolve();
+		expect(offers).toBe(1);
+		expect(notified).toEqual([undefined]); // Failed reserve committed no change.
+	} finally {
+		rmdirSync(file + ".tmp");
+	}
+
+	take = true;
+	staged.flush();
+	expect(offers).toBe(2); // The poisoned observer didn't prevent dispatch.
+	expect(notified).toEqual([undefined]);
+	await Promise.resolve();
+	expect(notified).toEqual([undefined, "unconfirmed"]);
+	expect(new FollowupStore(file).pendingFindings()).toEqual([]);
+
+	store.clearFindingUncertainty("f1#1");
+	await Promise.resolve();
+	expect(notified).toEqual([undefined, "unconfirmed", undefined]);
+});

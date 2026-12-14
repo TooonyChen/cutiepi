@@ -1202,6 +1202,9 @@ export const s = {
   get followupNoChecks() {
     return t("app.followupNoChecks");
   },
+  get followupNotificationUnconfirmed() {
+    return t("app.followupNotificationUnconfirmed");
+  },
   get followupCheckStarted() {
     return t("app.followupCheckStarted");
   },

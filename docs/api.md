@@ -437,7 +437,7 @@ Things the assistant keeps an eye on for the person (since M17): a price, a deli
 
 A check that cannot get a place under the cap on live sessions does not run; the item keeps its time and is checked by a later one.
 
-What the assistant should hear about (a change, an end, an item that cannot be checked) is saved with the verdict, in the same write, and kept in `followups.json` until it has been handed to the assistant, which happens only between its turns. A restart in between does not lose it, and once handed over it is removed, so it is handed over once.
+A finding is saved with its check verdict in `followups.json`. Before offering the finding to the front session, the daemon records that an attempt is underway. If it knows that nothing received the offer, the finding stays pending. Otherwise a restart does not replay the attempt or repeat the check. A recent check can include `notification: "unconfirmed"` when the daemon could not confirm the outcome of the attempt. A normal automatic handoff or intentional silence can clear it. This optional field is not proof of failure or delivery; older checks omit it.
 
 There is no route that adds, edits or records an observation of a follow-up: the assistant adds and changes them in the conversation, and only the runtime records what a check found.
 

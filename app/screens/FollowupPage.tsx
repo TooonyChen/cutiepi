@@ -148,6 +148,11 @@ function Check(props: { store: Store; id: string; check: FollowupCheck; index: n
         <Text class="select-text text-[13px] leading-[20px] text-ink-2" testID={`check-${props.index}-observation`}>
           {props.check.observation}
         </Text>
+        <If when={props.check.notification === "unconfirmed"}>
+          <Text class="text-[12px] text-ink-3" testID="followup-notification-unconfirmed">
+            {s.followupNotificationUnconfirmed}
+          </Text>
+        </If>
         <If when={(props.check.evidence ?? []).length > 0}>
           <View class="mt-1 flex-col gap-1.5 border-l border-line pl-2.5">
             <Each of={props.check.evidence ?? []} key={(line: string, i: number) => `${i}:${line}`}>

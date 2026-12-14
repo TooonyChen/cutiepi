@@ -26,6 +26,8 @@ export interface FollowupCheck {
 	evidence?: string[];
 	/** Why the check ran: the item was due, the conversation had been idle, or someone asked for it now. */
 	reason: CheckReason;
+	/** The front was offered a notification, but no clean automatic result was confirmed. */
+	notification?: "unconfirmed";
 	/** What the check session did. Kept on the most recent TRACES_KEPT checks of an item only. */
 	trace?: CheckTrace;
 }
@@ -230,6 +232,7 @@ export type VerdictEffect = { tell: "nothing" } | { tell: "changed" | "done"; it
 export class FollowupStore {
 	private data: StoreFile = { nextId: 1, items: [] };
 	private readonly listeners = new Set<() => void>();
+	private notificationUpdateQueued = false;
 
 	constructor(
 		private readonly file: string,
@@ -450,11 +453,73 @@ export class FollowupStore {
 		return (this.data.findings ?? []).map((finding) => ({ key: finding.key, report: finding.report }));
 	}
 
-	/** The finding was handed to the front session: it is never handed over again. */
-	findingDelivered(key: string): void {
-		const before = this.data.findings?.length ?? 0;
-		this.data.findings = (this.data.findings ?? []).filter((finding) => finding.key !== key);
-		if (this.data.findings.length !== before) this.save(false);
+	/**
+	 * Claim this attempt before dispatch. A restart does not reoffer it after the
+	 * external boundary becomes uncertain; the check and its result stay in Activity.
+	 */
+	reserveFinding(key: string): PendingFinding | undefined {
+		const findings = this.data.findings ?? [];
+		const finding = findings.find((entry) => entry.key === key);
+		if (!finding) return undefined;
+		const { items, changed } = this.findingStatus(key, "unconfirmed");
+		this.saveFindingStatus({ ...this.data, items, findings: findings.filter((entry) => entry !== finding) }, changed);
+		return finding;
+	}
+
+	/** Only call when the dispatcher knows there was no receiving endpoint. */
+	releaseUnsentFinding(finding: PendingFinding): void {
+		const findings = this.data.findings ?? [];
+		if (findings.some((entry) => entry.key === finding.key)) return;
+		const { items, changed } = this.findingStatus(finding.key, undefined);
+		this.saveFindingStatus({ ...this.data, items, findings: [finding, ...findings] }, changed);
+	}
+
+	/** Stop flagging uncertainty after the ordinary automatic route completed cleanly. */
+	clearFindingUncertainty(key: string): void {
+		const { items, changed } = this.findingStatus(key, undefined);
+		if (changed) this.saveFindingStatus({ ...this.data, items }, changed);
+	}
+
+	private saveFindingStatus(next: StoreFile, changed: boolean): void {
+		this.save(false, next);
+		if (!changed || this.notificationUpdateQueued) return;
+		this.notificationUpdateQueued = true;
+		// Deliver one current-state update after synchronous handoff or rollback.
+		// An observer cannot interfere with a durable reservation or block its dispatch.
+		queueMicrotask(() => {
+			this.notificationUpdateQueued = false;
+			let listenerFailed = false;
+			for (const listener of this.listeners) {
+				try {
+					listener();
+				} catch {
+					listenerFailed = true;
+				}
+			}
+			if (listenerFailed) {
+				try {
+					this.log("follow-ups: could not publish a notification status");
+				} catch {
+					// A diagnostic is not part of handoff or subscriber delivery.
+				}
+			}
+		});
+	}
+
+	private findingStatus(key: string, notification: FollowupCheck["notification"]): { items: Followup[]; changed: boolean } {
+		const id = key.split("#", 1)[0];
+		let changed = false;
+		const items = this.data.items.map((item) => {
+			if (item.id !== id) return item;
+			const history = item.history.map((entry) => {
+				if (`${item.id}#${entry.n}` !== key || entry.notification === notification) return entry;
+				changed = true;
+				const { notification: _, ...rest } = entry;
+				return notification ? { ...rest, notification } : rest;
+			});
+			return changed ? { ...item, history } : item;
+		});
+		return { items, changed };
 	}
 
 	/** One check of an item with its trace, when it is still kept. */
@@ -534,6 +599,7 @@ function isFollowup(raw: unknown): raw is Followup {
 	const made = typeof item.checksMade === "number" ? item.checksMade : history.length;
 	history.forEach((check, index) => {
 		if (typeof check.n !== "number") check.n = made - history.length + index + 1;
+		if (check.notification !== "unconfirmed") delete check.notification;
 	});
 	item.checksMade = made;
 	if (typeof item.unknownReported !== "boolean") item.unknownReported = false;

@@ -161,6 +161,8 @@ export interface FollowupCheck {
   evidence?: string[];
   /** Why it ran: the item was due, the conversation had been idle, or someone asked. */
   reason: "due" | "idle" | "now" | (string & {});
+  /** The daemon could not confirm the result of attempting this check's notification. */
+  notification?: "unconfirmed";
   /** The record of what the check did is kept (GET /followups/:id/checks/:n): the item's 3 most recent checks. */
   hasTrace?: boolean;
 }

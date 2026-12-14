@@ -55,6 +55,8 @@ export interface FollowupServiceDeps {
 export interface Followups {
 	store: FollowupStore;
 	runner: FollowupRunner;
+	/** An empty in-process marker is the only bridge from the front turn back to a claimed finding. */
+	presentationKey(marker: unknown): string | undefined;
 	/** How long a second message about this item counts as a duplicate in the outbox: half its interval. */
 	duplicateWindowMs(id: string): number;
 	/** An item as a client sees it, with whether a check is looking at it now. */
@@ -64,6 +66,7 @@ export interface Followups {
 export function startFollowups(deps: FollowupServiceDeps): Followups {
 	const now = deps.now ?? (() => new Date());
 	const store = new FollowupStore(followupsFile(deps.dataDir), deps.log);
+	const presentations = new WeakMap<object, string>();
 
 	async function runCheck(items: Parameters<typeof renderFollowupCheck>[0], label: string, started: () => void): Promise<CheckRun> {
 		const collector = new VerdictCollector(items.map((item) => item.id));
@@ -121,7 +124,11 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 		frontBusy: () => deps.front().busy,
 		lastPersonAt: deps.lastPersonAt,
 		ready: deps.ready,
-		tell: (report) => deps.bus.send({ type: "result", followup: report, from: CHECKER_PEER_ID, to: deps.front().sessionId }),
+		tell: (report, key) => {
+			const presentation = Object.freeze({});
+			presentations.set(presentation, key);
+			return deps.bus.send({ type: "result", followup: report, from: CHECKER_PEER_ID, to: deps.front().sessionId, presentation });
+		},
 		now,
 		log: deps.log,
 	});
@@ -129,6 +136,7 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 	return {
 		store,
 		runner,
+		presentationKey: (marker) => (typeof marker === "object" && marker !== null ? presentations.get(marker) : undefined),
 		duplicateWindowMs: (id) => (store.get(id)?.everyMinutes ?? 60) * 30_000,
 		view: (item) => followupView(item, runner.isChecking(item.id)),
 	};
