@@ -712,7 +712,7 @@ or, for a local server,
 
 answers 201 with `{"connector": {…}}`. Only `name`, `kind` and `url` (remote) or `command` (local) are required. The rules:
 
-- `url` must use https; http only for `localhost`, `127.0.0.1` or `[::1]`. No user name or password in it, no fragment.
+- `url` must use https; http only for `localhost`, `127.0.0.1` or `[::1]`. No user name or password in it, no fragment and no query string: the address is shown and logged as it is, so a key goes in a header.
 - `headers` maps header names to values: at most 20, each value one line of at most 8192 characters. An `Authorization` header turns OAuth off for the connector (Pi's rule).
 - `oauth.clientId` and `oauth.clientSecret` are for a provider that wants a client registered with it beforehand (Google does). Without a client id, the sign-in registers a client with the provider (dynamic client registration). A client secret needs a client id. `oauth.scope` is a space-separated list, for a server that does not say which scopes it needs. `oauth.callbackPort` (1024 to 65535) fixes the port of the loopback redirect URI, `http://127.0.0.1:<port>/callback`, for a client registered with exactly that URI.
 - `command` is one program, not a shell line; `args` are its arguments (at most 64); `env` maps variable names (letters, digits and `_`) to values, at most 50.

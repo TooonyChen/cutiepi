@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConnectorAddressError, connectorFetch } from "../src/connector-fetch.ts";
 import { CHECKER_CONNECTORS_NOTE, CONNECTOR_TAG, CONNECTORS_NOTE, OUTWARD_REFUSAL, RESOURCES_REFUSAL, wrapConnectorContent } from "../src/connector-sessions.ts";
-import { ConnectorError, ConnectorStore } from "../src/connectors.ts";
+import { ConnectorError, ConnectorStore, connectorSecrets } from "../src/connectors.ts";
 import { type Daemon, startDaemon } from "../src/daemon.ts";
 import { CHECKER_SYSTEM_PROMPT } from "../src/followup-checker.ts";
 import { FRONT_SYSTEM_PROMPT } from "../src/front-prompt.ts";
@@ -127,6 +127,9 @@ test("the store checks the shape, keeps secrets write-only and is readable by th
 	bad({ name: "browser", kind: "remote", url: "https://x.example/mcp" }, "name");
 	bad({ name: "mail", kind: "remote", url: "http://x.example/mcp" }, "url");
 	bad({ name: "mail", kind: "remote" }, "url");
+	// A key in the address would be shown and logged with it.
+	bad({ name: "mail", kind: "remote", url: "https://x.example/mcp?api_key=query-secret-77" }, "url");
+	expect(connectorSecrets({ name: "old", title: "old", kind: "remote", url: "https://x.example/mcp?api_key=query-secret-77", enabled: true, background: true, checker: false, outward: "annotations", createdAt: "", updatedAt: "" })).toContain("query-secret-77");
 	bad({ name: "mail", kind: "local", command: "x", url: "https://x.example" }, "url");
 	bad({ name: "mail", kind: "local", command: "x", env: { "1BAD": "v" } }, "env.1BAD");
 	bad({ name: "mail", kind: "remote", url: "https://x.example/mcp", headers: { "X-Key": "a\nb" } }, "headers.X-Key");
