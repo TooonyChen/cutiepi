@@ -232,6 +232,7 @@ export function ChatPage(props: { store: Store; onOpenSettings?: (section: Setti
     store,
     draft,
     setDraft: (text) => draft.set(text),
+    transcriptionScope: draft,
     focus: () => focusKey.set(focusKey() + 1),
     ...(props.onOpenSettings ? { openSettings: () => props.onOpenSettings?.("voice") } : {}),
   });
