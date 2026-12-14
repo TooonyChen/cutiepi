@@ -172,6 +172,58 @@ test("an idle ready snapshot does not turn a history-only user message into a li
   }
 });
 
+test("historical and out-of-order numbered completions don't clear active socket work", async () => {
+  const { daemon, sockets, store } = setup();
+  const oldError = msg(1, "error", "An earlier error");
+  const oldAnswer = msg(2, "assistant", "An earlier completed reply");
+  daemon.history.push(oldError, oldAnswer, msg(3, "user", "Still working at reconnect"));
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 3, busy: true });
+  sockets.emit({ type: "assistant_message", id: oldAnswer.id, text: oldAnswer.text, at: oldAnswer.at });
+  await flush();
+  expect(store.replying()).toBe(true);
+  sockets.emit({ type: "assistant_delta", text: "Still live…" });
+  sockets.emit({ type: "error", id: oldError.id, message: oldError.text, at: oldError.at });
+  expect(store.replying()).toBe(true);
+  expect(store.streaming()).toBe("Still live…");
+
+  sockets.emit({ type: "user_message", id: 5, text: "A newer live request", at: at(5) });
+  sockets.emit({ type: "assistant_message", id: 4, text: "An older outbox item arriving late", at: at(4) });
+  expect(store.messages().some((message) => message.id === 4)).toBe(true);
+  expect(store.replying()).toBe(true);
+  expect(store.streaming()).toBe("Still live…");
+
+  sockets.emit({ type: "assistant_message", id: 6, text: "Current work finished", at: at(6) });
+  expect(store.replying()).toBe(false);
+  expect(store.streaming()).toBe(null);
+  sockets.emit({ type: "user_message", id: 7, text: "A request to a legacy daemon", at: at(7) });
+  expect(store.replying()).toBe(true);
+  sockets.last().handlers.onMessage(JSON.stringify({ type: "error", message: "Legacy unnumbered error" }));
+  expect(store.replying()).toBe(false);
+  store.stop();
+});
+
+test("a history fetch ahead of the socket does not hide genuine live user or completion events", async () => {
+  const { daemon, sockets, store } = setup();
+  const user = msg(2, "user", "Live input arriving just after the greeting");
+  const answer = msg(3, "assistant", "Live answer");
+  daemon.history.push(msg(1, "assistant", "Before the greeting"), user, answer);
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 1, busy: false });
+  await flush();
+  expect(store.messages()).toEqual(daemon.history);
+  expect(store.replying()).toBe(false);
+
+  sockets.emit({ type: "user_message", id: user.id, text: user.text, at: user.at });
+  expect(store.replying()).toBe(true);
+  sockets.emit({ type: "assistant_delta", text: "Live…" });
+  sockets.emit({ type: "assistant_message", id: answer.id, text: answer.text, at: answer.at });
+  expect(store.replying()).toBe(false);
+  expect(store.streaming()).toBe(null);
+  expect(store.messages()).toEqual(daemon.history);
+  store.stop();
+});
+
 test("a ready snapshot can show active work and live events still track a new reply", async () => {
   const { daemon, clock, sockets, store } = setup();
   const sent = msg(1, "user", "Was the work still running?");
@@ -252,6 +304,30 @@ test("HTTP acceptance before its socket echo does not lose live waiting or reviv
       releaseCatchUp();
       store.stop();
     }
+  }
+});
+
+test("an owned receipt which history already contains still advances live state unless history is newer", async () => {
+  for (const alreadyAnswered of [false, true]) {
+    type Response = Awaited<ReturnType<HttpFetch>>;
+    let accept = (_response: Response) => {};
+    const response = new Promise<Response>((resolve) => { accept = resolve; });
+    const { daemon, sockets, store } = setup("secret", () => response);
+    const own = msg(1, "user", "A sent message returned by history before its receipt");
+    daemon.history.push(own);
+    if (alreadyAnswered) daemon.history.push(msg(2, "assistant", "Already in recorded history"));
+    store.start();
+    store.send(own.text);
+    sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0, busy: false });
+    await flush();
+    expect(store.messages()).toEqual(daemon.history);
+    accept({ status: 202, text: async () => JSON.stringify({ message: own }) });
+    await flush();
+    expect(store.pending()).toEqual([]);
+    expect(store.replying()).toBe(!alreadyAnswered);
+    expect(daemon.posted).toEqual([own.text]);
+    expect(sockets.last().sent).toEqual([]);
+    store.stop();
   }
 });
 

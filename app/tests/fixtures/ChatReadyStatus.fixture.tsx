@@ -30,6 +30,10 @@ const store = createStore({
       onMessage(text) {
         const event = JSON.parse(text) as ServerEvent;
         handlers.onMessage(event.type === "ready" ? JSON.stringify({ ...event, busy }) : text);
+        if (event.type !== "ready" || !busy) return;
+        // A queued earlier answer may be offered right after the busy snapshot.
+        const older = daemon.history.find((message) => message.role === "assistant");
+        if (older) handlers.onMessage(JSON.stringify({ ...older, type: "assistant_message" }));
       },
     });
     disconnect = () => {

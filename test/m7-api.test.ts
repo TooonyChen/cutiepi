@@ -252,6 +252,37 @@ test("the history is still there after a restart", async () => {
 	expect((await api("/api/v1/messages")).body.messages.map((m: any) => m.text)).toEqual(["Remember this conversation.", "Reply to: Remember this conversation."]);
 });
 
+test("a busy greeting can be followed by a replay of an older queued answer", async () => {
+	const hold = Promise.withResolvers<void>();
+	const early = "Earlier request with no connected listener";
+	const current = "A newer request still being answered";
+	llm.setResponder((request) => lastMessageOf(request).text === current
+		? { text: "Current completed answer", waitUntil: hold.promise }
+		: { text: "Earlier queued answer" });
+	const running = await start();
+	let client: Awaited<ReturnType<typeof connect>> | undefined;
+	try {
+		expect((await api("/api/v1/messages", { json: { text: early } })).status).toBe(202);
+		await waitFor(() => !running.frontBusy && running.outbox.pending().length === 1 && running.timeline.lastId === 2, "the earlier answer to remain queued without a listener");
+		expect((await api("/api/v1/messages", { json: { text: current } })).status).toBe(202);
+		await waitFor(() => running.frontBusy, "the newer request to be active");
+		client = await connect(running.port, token());
+		const ready = await client.next("ready");
+		const replay = await client.next("assistant_message");
+		expect(ready).toMatchObject({ busy: true, lastMessageId: 3 });
+		expect(replay).toMatchObject({ id: 2, text: "Earlier queued answer" });
+		expect(client.received[0]).toEqual(ready);
+		expect((await api("/api/v1/status")).body.busy).toBe(true);
+
+		const from = client.received.length;
+		hold.resolve();
+		expect(await client.next("assistant_message", from)).toMatchObject({ id: 4, text: "Current completed answer" });
+	} finally {
+		hold.resolve();
+		client?.close();
+	}
+});
+
 test("the authenticated greeting reports live work, and is idle again after restart", async () => {
 	const hold = Promise.withResolvers<void>();
 	const text = "A controlled chat reply";

@@ -19,6 +19,8 @@ export interface FakeReply {
 	toolCalls?: Array<{ name: string; args: Record<string, unknown> }>;
 	/** `cached` is the part of `input` that the provider says it read from its prompt cache. */
 	usage?: { input: number; output: number; cached?: number };
+	/** Wait for a fixture to release this reply, independently of other requests. */
+	waitUntil?: Promise<void>;
 	/** Wait this long before answering. */
 	delayMs?: number;
 	/** Never answer. The request stays open until the client gives up or the server stops. */
@@ -161,6 +163,7 @@ export function startFakeLlm(): FakeLlm {
 			if (delayMs > 0) await Bun.sleep(delayMs);
 
 			const reply = responder?.(recorded) ?? { text: `fake reply #${seq}` };
+			if (reply.waitUntil) await reply.waitUntil;
 			if (reply.delayMs) await Bun.sleep(reply.delayMs);
 			if (reply.refuse) return Response.json({ error: { message: reply.refuse.message, type: "invalid_request_error" } }, { status: reply.refuse.status });
 			if (reply.hang) {

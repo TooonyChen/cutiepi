@@ -118,7 +118,7 @@ export function createStore(options: StoreOptions) {
 
   let socket: SocketHandle | null = null;
   let open = false;
-  let readyCursor = 0;
+  let liveReplyCursor = 0;
   let stopped = false;
   let attempt = 0;
   let retry: unknown = undefined;
@@ -134,9 +134,21 @@ export function createStore(options: StoreOptions) {
     return list.length ? (list[list.length - 1] as Message).id : 0;
   };
 
-  /** A newly accepted user message can arrive on HTTP or WebSocket after this greeting. */
+  /** Live reply state is ordered separately from history, which can arrive ahead of the socket. */
   function noteLiveUser(id: number) {
-    if (open && id > readyCursor && id > maxId()) awaitingReply.set(true);
+    if (!open || id <= liveReplyCursor) return;
+    liveReplyCursor = id;
+    awaitingReply.set(true);
+  }
+
+  function noteLiveCompletion(id: number | undefined) {
+    if (typeof id === "number") {
+      // Outbox replay can repeat a recorded answer after the greeting or a newer live request.
+      if (id <= liveReplyCursor) return;
+      liveReplyCursor = id;
+    }
+    awaitingReply.set(false);
+    streaming.set(null);
   }
 
   /** Adds messages, dropping ids already shown; only legacy socket sends use text echoes. */
@@ -278,7 +290,7 @@ export function createStore(options: StoreOptions) {
         sessionId.set(event.sessionId);
         attempt = 0;
         open = true;
-        readyCursor = event.lastMessageId;
+        liveReplyCursor = event.lastMessageId ?? 0;
         awaitingReply.set(event.busy === true);
         connection.set("open");
         lastError.set(null);
@@ -303,15 +315,13 @@ export function createStore(options: StoreOptions) {
         return;
       case "assistant_message":
         batch(() => {
-          awaitingReply.set(false);
-          streaming.set(null);
+          noteLiveCompletion(event.id);
           merge([{ id: event.id, at: event.at, role: "assistant", text: event.text }]);
         });
         return;
       case "error":
         batch(() => {
-          awaitingReply.set(false);
-          streaming.set(null);
+          noteLiveCompletion(event.id);
           merge([{ id: event.id, at: event.at, role: "error", text: event.message }]);
         });
         return;
@@ -399,7 +409,8 @@ export function createStore(options: StoreOptions) {
             throw new Error("No valid message receipt was received.");
           }
           batch(() => {
-            noteLiveUser(message.id);
+            // A late HTTP response cannot put us back before a newer recorded message.
+            if (message.id >= maxId()) noteLiveUser(message.id);
             pending.set(pending().filter((p) => p.key !== key));
             merge([message], false);
           });
