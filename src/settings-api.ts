@@ -2,7 +2,7 @@
 // rest. Secrets go in through PATCH and the model test and never come back out.
 // No Pi imports here.
 
-import type { Hono } from "hono";
+import type { Env, Hono } from "hono";
 import type { ModelListOutcome, ModelTestOutcome, SearchTestOutcome, SettingsUpdate } from "./settings-controller.ts";
 import type { SettingsView } from "./settings.ts";
 
@@ -16,7 +16,7 @@ export interface SettingsApiDeps {
 
 const NOT_JSON = Symbol("not json");
 
-export function mountSettingsRoutes(api: Hono, deps: SettingsApiDeps): void {
+export function mountSettingsRoutes<E extends Env>(api: Hono<E>, deps: SettingsApiDeps): void {
 	api.get("/settings", async (c) => c.json(await deps.view()));
 
 	api.patch("/settings", async (c) => {

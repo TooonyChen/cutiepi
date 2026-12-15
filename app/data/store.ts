@@ -127,6 +127,8 @@ export function createStore(options: StoreOptions) {
   const loadingOlder = signal(false);
   const loaded = signal(false);
   const streaming = signal<string | null>(null);
+  // A history tail is not evidence that the current connection owes a reply.
+  const awaitingReply = signal(false);
   const tasks = signal<TaskView[]>([]);
   const details = signal<Record<string, TaskDetail>>({});
   const triggers = signal<TriggerView[]>([]);
@@ -153,6 +155,7 @@ export function createStore(options: StoreOptions) {
   const searchQuery = signal("");
   const searching = signal(false);
   const searchResults = signal<SearchHit[] | null>(null);
+  const searchFailed = signal(false);
   /** The front session now, as the socket last said. */
   const sessionId = signal<string | null>(null);
   /**
@@ -168,6 +171,7 @@ export function createStore(options: StoreOptions) {
 
   let socket: SocketHandle | null = null;
   let open = false;
+  let liveReplyCursor = 0;
   let stopped = false;
   let attempt = 0;
   let retry: unknown = undefined;
@@ -180,13 +184,33 @@ export function createStore(options: StoreOptions) {
   let taskListRefresh: Map<string, TaskView> | undefined;
   let probing = false;
   let triggerRequest = 0;
+  let triggerRefreshing = false;
   let triggerTimer: unknown = undefined;
   let scheduleViewers = 0;
+  /** Only the newest in-flight detail request for each task may update the cache. */
+  const detailRequests = new Map<string, { view: TaskView | undefined }>();
 
   const maxId = () => {
     const list = messages();
     return list.length ? (list[list.length - 1] as Message).id : 0;
   };
+
+  /** Live reply state is ordered separately from history, which can arrive ahead of the socket. */
+  function noteLiveUser(id: number) {
+    if (!open || id <= liveReplyCursor) return;
+    liveReplyCursor = id;
+    awaitingReply.set(true);
+  }
+
+  function noteLiveCompletion(id: number | undefined) {
+    if (typeof id === "number") {
+      // Outbox replay can repeat a recorded answer after the greeting or a newer live request.
+      if (id <= liveReplyCursor) return;
+      liveReplyCursor = id;
+    }
+    awaitingReply.set(false);
+    streaming.set(null);
+  }
 
   /** Adds messages, dropping ids already shown; only legacy socket sends use text echoes. */
   function merge(incoming: Message[], settleSocket = true) {
@@ -256,8 +280,30 @@ export function createStore(options: StoreOptions) {
       for (const [id, task] of live) merged.set(id, task);
       const list = [...merged.values()];
       tasks.set(list);
-      // A subtask's question goes to its parent task, never to the person: no card, no detail needed.
-      for (const task of list) if (task.waiting && !task.parent) void loadTask(task.id);
+      const cached = details();
+      for (const task of list) {
+        // The list does not name the question. A different question can have
+        // the same waiting flag and timestamp, so always refresh its detail.
+        // A subtask's question goes to its parent task, never to the person: no card, no detail needed.
+        if (task.waiting && !task.parent) {
+          void loadTask(task.id, task);
+          continue;
+        }
+        const detail = cached[task.id];
+        // Reconnect may have missed the live event for an already opened task.
+        const changed = detail && (detail.updatedAt !== task.updatedAt || detail.status !== task.status || detail.waiting !== task.waiting);
+        const pending = detailRequests.get(task.id);
+        if (pending) {
+          const seen = pending.view;
+          // Do not duplicate a compatible fetch, but its response can predate a
+          // change of state the list now knows about.
+          const newer = !seen || task.updatedAt > seen.updatedAt ||
+            (task.updatedAt === seen.updatedAt && (task.status !== seen.status || task.waiting !== seen.waiting));
+          if (newer) void loadTask(task.id, task);
+        } else if (changed) {
+          void loadTask(task.id, task);
+        }
+      }
       void probeTaskPages();
     } catch (error) {
       if (taskListRefresh === live && !stopped) fail(error);
@@ -294,7 +340,7 @@ export function createStore(options: StoreOptions) {
 
   function armTriggerTimer() {
     clearTriggerTimer();
-    if (stopped || !open || !scheduleViewers) return;
+    if (stopped || !open || !scheduleViewers || triggerRefreshing) return;
     const now = clock.now();
     let delay = Infinity;
     for (const trigger of triggers()) {
@@ -314,6 +360,9 @@ export function createStore(options: StoreOptions) {
 
   async function refreshTriggers(quiet = false) {
     const request = ++triggerRequest;
+    // Do not let a timer from the old list supersede this authoritative fetch.
+    triggerRefreshing = true;
+    clearTriggerTimer();
     try {
       const answer = await api.triggers();
       if (request === triggerRequest && !stopped) triggers.set(answer.triggers);
@@ -322,7 +371,10 @@ export function createStore(options: StoreOptions) {
       if (request === triggerRequest && !stopped && (!quiet || error instanceof ApiError && error.status === 401))
         fail(error);
     } finally {
-      if (request === triggerRequest) armTriggerTimer();
+      if (request === triggerRequest) {
+        triggerRefreshing = false;
+        armTriggerTimer();
+      }
     }
   }
 
@@ -384,14 +436,20 @@ export function createStore(options: StoreOptions) {
     }
   }
 
-  async function loadTask(id: string): Promise<TaskDetail | undefined> {
+  async function loadTask(id: string, view = tasks().find((task) => task.id === id)): Promise<TaskDetail | undefined> {
+    if (stopped) return undefined;
+    const request = { view };
+    detailRequests.set(id, request);
     try {
       const { task } = await api.task(id);
+      if (stopped || detailRequests.get(id) !== request) return undefined;
       details.set({ ...details(), [id]: task });
       return task;
     } catch (error) {
-      fail(error);
+      if (!stopped && detailRequests.get(id) === request) fail(error);
       return undefined;
+    } finally {
+      if (detailRequests.get(id) === request) detailRequests.delete(id);
     }
   }
 
@@ -403,8 +461,8 @@ export function createStore(options: StoreOptions) {
       tasks.set(i >= 0 ? [...list.slice(0, i), task, ...list.slice(i + 1)] : [...list, task]);
       following.get(task.id)?.onTask(task);
     });
-    // A detail on screen follows its task; a new question needs its text.
-    if (details()[task.id] || (task.waiting && !task.parent)) void loadTask(task.id);
+    // An open detail still follows the task while its first fetch is pending; a new question needs its text.
+    if (details()[task.id] || detailRequests.has(task.id) || (task.waiting && !task.parent)) void loadTask(task.id, task);
     if (taskPages() === null) void probeTaskPages();
   }
 
@@ -414,9 +472,16 @@ export function createStore(options: StoreOptions) {
         sessionId.set(event.sessionId);
         attempt = 0;
         open = true;
+        liveReplyCursor = event.lastMessageId ?? 0;
+        awaitingReply.set(event.busy === true);
         connection.set("open");
         lastError.set(null);
         void catchUp(event.lastMessageId);
+        // Replace pre-ready reads directly: an open detail must not depend on the
+        // list succeeding, and each retry stays discoverable on another ready.
+        const reconnectDetails = [...detailRequests];
+        detailRequests.clear();
+        for (const [id, request] of reconnectDetails) void loadTask(id, request.view);
         void refreshTasks();
         void refreshTriggers();
         void refreshFollowups();
@@ -439,24 +504,34 @@ export function createStore(options: StoreOptions) {
         void daemonSettings.refresh();
         return;
       case "user_message":
-        merge([{ id: event.id, at: event.at, role: "user", text: event.text }]);
+        batch(() => {
+          noteLiveUser(event.id);
+          merge([{ id: event.id, at: event.at, role: "user", text: event.text }]);
+        });
         return;
       case "assistant_delta":
         streaming.set((streaming() ?? "") + event.text);
         return;
       case "assistant_message":
         batch(() => {
-          streaming.set(null);
+          noteLiveCompletion(event.id);
           merge([{ id: event.id, at: event.at, role: "assistant", text: event.text }]);
         });
         return;
       case "error":
         // Without an id it answers a command (following an unknown task), not part of the conversation.
-        if (typeof event.id !== "number" || typeof event.at !== "string") return;
+        // A daemon from before numbered errors reports a failed reply this way too, so the wait ends.
+        if (typeof event.id !== "number" || typeof event.at !== "string") {
+          awaitingReply.set(false);
+          return;
+        }
         batch(() => {
-          streaming.set(null);
+          noteLiveCompletion(event.id as number);
           merge([{ id: event.id as number, at: event.at as string, role: "error", text: event.message }]);
         });
+        return;
+      case "triggers_changed":
+        void refreshTriggers(true);
         return;
       case "task_following":
         following.get(event.taskId)?.onFollowing(event.lastEntry);
@@ -497,7 +572,9 @@ export function createStore(options: StoreOptions) {
     const closing = socket;
     socket = null;
     open = false;
+    detailRequests.clear();
     unconfirmSocketSends();
+    awaitingReply.set(false);
     streaming.set(null);
     closing?.close();
   }
@@ -521,6 +598,7 @@ export function createStore(options: StoreOptions) {
         clearTriggerTimer();
         if (stopped) return;
         unconfirmSocketSends();
+        awaitingReply.set(false);
         streaming.set(null);
         for (const conversation of following.values()) conversation.onDisconnect();
         connection.set("reconnecting");
@@ -556,6 +634,8 @@ export function createStore(options: StoreOptions) {
             throw new Error("No valid message receipt was received.");
           }
           batch(() => {
+            // A late HTTP response cannot put us back before a newer recorded message.
+            if (message.id >= maxId()) noteLiveUser(message.id);
             pending.set(pending().filter((p) => p.key !== key));
             merge([message], false);
           });
@@ -595,24 +675,41 @@ export function createStore(options: StoreOptions) {
     }
   }
 
-  async function runSearch(query: string) {
-    const seq = ++searchSeq;
-    if (!query.trim()) {
-      searching.set(false);
-      searchResults.set(null);
-      return;
-    }
-    searching.set(true);
+  async function runSearch(query: string, seq: number) {
     try {
       // The daemon searches only the conversation the person had (docs/api.md).
-      const { results } = await api.search(query.trim());
+      const { results } = await api.search(query);
       if (seq === searchSeq) searchResults.set(results);
     } catch (error) {
-      if (seq === searchSeq) searchResults.set([]);
-      fail(error);
+      if (seq !== searchSeq) return;
+      // A search refusal is not an empty result, and its raw diagnostic is not UI copy.
+      if (error instanceof ApiError && error.status === 401) fail(error);
+      searchFailed.set(true);
     } finally {
       if (seq === searchSeq) searching.set(false);
     }
+  }
+
+  function scheduleSearch(query: string, immediately = false) {
+    // Invalidate the old request as soon as the query changes, not after the debounce.
+    const seq = ++searchSeq;
+    const trimmed = query.trim();
+    if (searchTimer !== undefined) clock.clearTimeout(searchTimer);
+    searchTimer = undefined;
+    batch(() => {
+      searchQuery.set(query);
+      searchResults.set(null);
+      searchFailed.set(false);
+      searching.set(trimmed.length > 0);
+    });
+    if (!trimmed) return;
+    const start = () => {
+      if (seq !== searchSeq) return;
+      searchTimer = undefined;
+      void runSearch(trimmed, seq);
+    };
+    if (immediately) start();
+    else searchTimer = clock.setTimeout(start, options.searchDebounceMs ?? 400);
   }
 
   /**
@@ -621,12 +718,8 @@ export function createStore(options: StoreOptions) {
    */
   const topTasks = computed(() => tasks().filter((t) => !t.parent));
   const waitingTasks = computed(() => topTasks().filter((t) => t.status === "running" && t.waiting));
-  /** The assistant owes a reply: something was sent and not answered yet, or a reply is being written. */
-  const replying = computed(() => {
-    if (streaming() !== null || pending().some((p) => !isRecoverableDraft(p))) return true;
-    const list = messages();
-    return list.length > 0 && (list[list.length - 1] as Message).role === "user";
-  });
+  /** The live connection reports work, or a locally submitted message still awaits confirmation. */
+  const replying = computed(() => awaitingReply() || streaming() !== null || pending().some((p) => !isRecoverableDraft(p)));
 
   return {
     connection,
@@ -653,6 +746,7 @@ export function createStore(options: StoreOptions) {
     searchQuery,
     searching,
     searchResults,
+    searchFailed,
     waitingTasks,
     replying,
     taskPages,
@@ -675,6 +769,7 @@ export function createStore(options: StoreOptions) {
       taskListRefresh = undefined;
       voice.cancel();
       triggerRequest++;
+      triggerRefreshing = false;
       clearTriggerTimer();
       if (retry !== undefined) clock.clearTimeout(retry);
       if (searchTimer !== undefined) clock.clearTimeout(searchTimer);
@@ -750,9 +845,10 @@ export function createStore(options: StoreOptions) {
     async deleteTrigger(name: string) {
       try {
         await api.deleteTrigger(name);
-        triggerRequest++; // Ignore an in-flight list from before the deletion.
         triggers.set(triggers().filter((t) => t.name !== name));
-        armTriggerTimer();
+        // A delete may overlap another client's edit and its notification. Start a fresh
+        // list rather than dropping every in-flight answer and keeping an old cache.
+        await refreshTriggers(true);
       } catch (error) {
         fail(error);
       }
@@ -892,14 +988,10 @@ export function createStore(options: StoreOptions) {
     },
     /** Sets the memory query; the search runs once typing pauses. */
     search(query: string) {
-      searchQuery.set(query);
-      if (searchTimer !== undefined) clock.clearTimeout(searchTimer);
-      if (!query.trim()) {
-        void runSearch("");
-        return;
-      }
-      searching.set(true);
-      searchTimer = clock.setTimeout(() => void runSearch(query), options.searchDebounceMs ?? 400);
+      scheduleSearch(query);
+    },
+    retrySearch() {
+      if (searchFailed()) scheduleSearch(searchQuery(), true);
     },
     async memoryMessages(session: string, from: number, to?: number): Promise<RawMessage[]> {
       try {

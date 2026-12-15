@@ -72,6 +72,16 @@ export interface Connection {
   token: string;
 }
 
+/** Validate the fields the memory view and its raw-message link use. */
+function isSearchHit(value: unknown): value is SearchHit {
+  if (typeof value !== "object" || value === null) return false;
+  const hit = value as Record<string, unknown>;
+  if (typeof hit.text !== "string" || typeof hit.session !== "string" || !hit.session || typeof hit.at !== "string") return false;
+  const messageNumber = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 1;
+  if (hit.kind === "message") return typeof hit.role === "string" && messageNumber(hit.n);
+  return hit.kind === "summary" && typeof hit.title === "string" && messageNumber(hit.from) && messageNumber(hit.to) && hit.to >= hit.from;
+}
+
 /** The address without a trailing slash, with a scheme. */
 export function normalizeAddress(address: string): string {
   let a = address.trim().replace(/\/+$/, "");
@@ -171,7 +181,12 @@ export function createApi(connection: Connection, fetchImpl: HttpFetch) {
     deleteFollowup: (id: string) => call<{ removed: boolean }>("DELETE", `/followups/${encodeURIComponent(id)}`),
     notes: () => call<Notes>("GET", "/notes"),
     conversations: () => call<{ conversations: ConversationSummary[] }>("GET", "/memory/conversations"),
-    search: (query: string, limit = 12) => call<{ results: SearchHit[] }>("GET", `/memory/search${q({ q: query, limit })}`),
+    search: async (query: string, limit = 12): Promise<{ results: SearchHit[] }> => {
+      const response = await call<{ results?: unknown } | null>("GET", `/memory/search${q({ q: query, limit })}`);
+      const results = response?.results;
+      if (!Array.isArray(results) || !results.every(isSearchHit)) throw new Error("Invalid memory search result.");
+      return { results };
+    },
     memoryMessages: (session: string, from: number, to?: number) =>
       call<{ session: string; messages: RawMessage[] }>("GET", `/memory/messages${q({ session, from, to })}`),
     browser: () => call<BrowserState>("GET", "/browser"),

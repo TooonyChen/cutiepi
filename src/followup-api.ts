@@ -3,7 +3,7 @@
 // There is no route that writes an observation: only the runtime records what a check
 // found. No Pi imports here.
 
-import type { Hono } from "hono";
+import type { Env, Hono } from "hono";
 import type { RunNowRefusal, SnoozeRefusal } from "./followup-runner.ts";
 import type { FollowupCheck, FollowupView } from "./followups.ts";
 
@@ -26,7 +26,7 @@ export const RUN_NOW_REASONS: Record<RunNowRefusal, string> = {
 	no_model: "No model is configured, so nothing can be checked.",
 };
 
-export function mountFollowupRoutes(api: Hono, deps: FollowupApiDeps): void {
+export function mountFollowupRoutes<E extends Env>(api: Hono<E>, deps: FollowupApiDeps): void {
 	api.get("/followups", (c) => c.json({ followups: deps.list() }));
 
 	api.get("/followups/:id", (c) => {

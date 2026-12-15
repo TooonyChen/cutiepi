@@ -272,7 +272,7 @@ export interface Status {
 
 /** What the daemon pushes on the WebSocket. */
 export type ServerEvent =
-  | { type: "ready"; sessionId: string; lastMessageId: number }
+  | { type: "ready"; sessionId: string; lastMessageId: number; busy?: boolean }
   | { type: "user_message"; id: number; at: string; text: string }
   | { type: "assistant_delta"; text: string }
   | { type: "assistant_message"; id: number; at: string; text: string }
@@ -290,6 +290,7 @@ export type ServerEvent =
   | { type: "connectors" }
   /** The skills on disk changed: fetch the list again. */
   | { type: "skills" }
+  | { type: "triggers_changed" }
   | { type: "tasks" | "triggers" | "notice" | "task_message_outcome"; [key: string]: unknown };
 
 export type ClientEvent =

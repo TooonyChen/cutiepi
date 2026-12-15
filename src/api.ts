@@ -8,6 +8,7 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { requestHost } from "./app-files.ts";
+import { HISTORY_SEARCH_IDLE_SECONDS } from "./history-index.ts";
 import type { BrowserView, ConversationView, MemoryHitView, MessageView, TaskDetail, TaskEntryView, TaskView, TriggerView } from "./channel.ts";
 import { TALK_REFUSAL_REASONS, type TalkResult } from "./task-talk.ts";
 import { TriggerError, type TriggerInput } from "./triggers.ts";
@@ -144,8 +145,11 @@ function wholeNumber(raw: string | undefined): number | undefined {
 	return Number.isInteger(value) && value >= 0 ? value : Number.NaN;
 }
 
-export function createApi(deps: ApiDeps): Hono {
-	const app = new Hono();
+/** Provided by the live HTTP transport; direct API fixtures need not set it. */
+type ApiEnvironment = { Bindings: { setIdleTimeout?: (seconds: number) => void } };
+
+export function createApi(deps: ApiDeps): Hono<ApiEnvironment> {
+	const app = new Hono<ApiEnvironment>();
 
 	// The web app's files hold no secret, and a browser cannot send a header on a page
 	// load, so they are served without the token. The API and the webhooks come first.
@@ -175,7 +179,7 @@ export function createApi(deps: ApiDeps): Hono {
 
 	// Everything else belongs to the user. A page from an unknown site is turned away
 	// before the token is even looked at, so a web page cannot probe a daemon on localhost.
-	const guarded = new Hono();
+	const guarded = new Hono<ApiEnvironment>();
 	guarded.use("*", async (c, next) => {
 		if (!originAllowed(c.req.raw, deps.allowedOrigins)) return c.json(fail("this origin is not allowed"), 403);
 		return next();
@@ -193,7 +197,7 @@ export function createApi(deps: ApiDeps): Hono {
 	// A recording has a larger limit of its own, set on its route.
 	guarded.use("*", (c, next) => (deps.voice && c.req.path === VOICE_TRANSCRIPTIONS_PATH ? next() : generalLimit(c, next)));
 
-	const api = new Hono();
+	const api = new Hono<ApiEnvironment>();
 
 	api.get("/status", (c) => c.json(deps.status()));
 
@@ -305,6 +309,9 @@ export function createApi(deps: ApiDeps): Hono {
 		const limit = wholeNumber(c.req.query("limit")) ?? 8;
 		if (!query || query.length > 500) return c.json(fail("q must hold 1 to 500 characters"), 400);
 		if (Number.isNaN(limit) || limit < 1 || limit > 30) return c.json(fail("limit must be a whole number from 1 to 30"), 400);
+		// No bytes are sent while a cold local index downloads its model. Only this
+		// authenticated, validated request may wait longer than the transport default.
+		c.env?.setIdleTimeout?.(HISTORY_SEARCH_IDLE_SECONDS);
 		return c.json({ results: await deps.searchMemory(query, limit) });
 	});
 	api.get("/memory/messages", (c) => {

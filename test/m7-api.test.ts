@@ -3,7 +3,7 @@
 // manages triggers, all behind the same token as the channel.
 
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerMessage } from "../src/channel.ts";
@@ -252,6 +252,74 @@ test("the history is still there after a restart", async () => {
 	expect((await api("/api/v1/messages")).body.messages.map((m: any) => m.text)).toEqual(["Remember this conversation.", "Reply to: Remember this conversation."]);
 });
 
+test("a busy greeting can be followed by a replay of an older queued answer", async () => {
+	const hold = Promise.withResolvers<void>();
+	const early = "Earlier request with no connected listener";
+	const current = "A newer request still being answered";
+	llm.setResponder((request) => lastMessageOf(request).text === current
+		? { text: "Current completed answer", waitUntil: hold.promise }
+		: { text: "Earlier queued answer" });
+	const running = await start();
+	let client: Awaited<ReturnType<typeof connect>> | undefined;
+	try {
+		expect((await api("/api/v1/messages", { json: { text: early } })).status).toBe(202);
+		await waitFor(() => !running.frontBusy && running.outbox.pending().length === 1 && running.timeline.lastId === 2, "the earlier answer to remain queued without a listener");
+		expect((await api("/api/v1/messages", { json: { text: current } })).status).toBe(202);
+		await waitFor(() => running.frontBusy, "the newer request to be active");
+		client = await connect(running.port, token());
+		const ready = await client.next("ready");
+		const replay = await client.next("assistant_message");
+		expect(ready).toMatchObject({ busy: true, lastMessageId: 3 });
+		expect(replay).toMatchObject({ id: 2, text: "Earlier queued answer" });
+		expect(client.received[0]).toEqual(ready);
+		expect((await api("/api/v1/status")).body.busy).toBe(true);
+
+		const from = client.received.length;
+		hold.resolve();
+		expect(await client.next("assistant_message", from)).toMatchObject({ id: 4, text: "Current completed answer" });
+	} finally {
+		hold.resolve();
+		client?.close();
+	}
+});
+
+test("the authenticated greeting reports live work, and is idle again after restart", async () => {
+	const hold = Promise.withResolvers<void>();
+	const text = "A controlled chat reply";
+	llm.setResponder(() => ({ text: "A completed reply", waitUntil: hold.promise }));
+	const running = await start();
+	const before = await connect(running.port, token());
+	let during: Awaited<ReturnType<typeof connect>> | undefined;
+	try {
+		expect(await before.next("ready")).toMatchObject({ busy: false, lastMessageId: 0 });
+		const accepted = await api("/api/v1/messages", { json: { text } });
+		expect(accepted.status).toBe(202);
+		await waitFor(() => running.frontBusy, "the front to start a turn");
+		during = await connect(running.port, token());
+		expect(await during.next("ready")).toMatchObject({ busy: true, lastMessageId: 1 });
+		expect((await api("/api/v1/status")).body.busy).toBe(true);
+
+		hold.resolve();
+		await during.next("assistant_message");
+		await waitFor(() => !running.frontBusy, "the front to finish the controlled reply");
+	} finally {
+		hold.resolve();
+		during?.close();
+		before.close();
+	}
+	await running.stop();
+	daemon = undefined;
+	const restarted = await start();
+	const after = await connect(restarted.port, token());
+	try {
+		expect(await after.next("ready")).toMatchObject({ busy: false, lastMessageId: 2 });
+		expect((await api("/api/v1/status")).body).toMatchObject({ busy: false, lastMessageId: 2 });
+		expect(llm.requests.filter((request) => isFront(request) && lastMessageOf(request).text === text)).toHaveLength(1);
+	} finally {
+		after.close();
+	}
+});
+
 test("an outbox message after crash recovery is still in history after the next restart", async () => {
 	echo();
 	const first = await start();
@@ -467,6 +535,71 @@ test("triggers can be made, changed, fired and removed, and a webhook's secret i
 	expect((await api("/api/v1/triggers/morning-mail", { method: "DELETE" })).body).toEqual({ removed: true });
 	expect((await api("/api/v1/triggers/morning-mail", { method: "DELETE" })).status).toBe(404);
 	expect((await api("/api/v1/triggers")).body.triggers.map((trigger: any) => trigger.name)).toEqual(["deploy-done"]);
+});
+
+test("saved schedule changes invalidate both connected devices without exposing private webhook keys", async () => {
+	delegating(() => call("report", { summary: "Synthetic check complete." }));
+	const running = await start();
+	const deviceA = await connect(running.port, token());
+	const deviceB = await connect(running.port, token());
+	const clients = [deviceA, deviceB];
+	const from = () => clients.map((client) => client.received.length);
+	const event = { type: "triggers_changed" } as const;
+	const changes = () => clients.map((client) => client.received.filter((message) => message.type === "triggers_changed").length);
+	const expectEvent = async (after: number[]) => {
+		for (const [i, client] of clients.entries()) expect(await client.next("triggers_changed", after[i])).toEqual(event);
+	};
+	const cron = { kind: "cron", schedule: "0 9 31 12 *", timezone: "Pacific/Auckland", brief: "Read synthetic practice notes.", title: "Year-end review" };
+	const tmp = join(dataDir, "triggers.json.tmp");
+	try {
+		expect((await api("/api/v1/triggers")).body).toEqual({ triggers: [] });
+		expect((await api("/api/v1/triggers/year-end", { method: "PUT", json: cron, token: null })).status).toBe(401);
+		let after = from();
+		const created = await api("/api/v1/triggers/year-end", { method: "PUT", json: cron });
+		expect(created.status).toBe(200);
+		await expectEvent(after);
+		const nextRunAt = running.triggers.nextRunAt("year-end");
+		expect(nextRunAt).toBeDefined();
+		expect((await api("/api/v1/triggers")).body.triggers).toEqual([
+			expect.objectContaining({ name: "year-end", timezone: cron.timezone, nextRunAt, fired: 0 }),
+		]);
+
+		after = from();
+		const hook = await api("/api/v1/triggers/local-hook", { method: "PUT", json: { kind: "webhook", brief: "Read synthetic notes on demand." } });
+		expect(hook.status).toBe(200);
+		expect(hook.body.secret).toMatch(/^[0-9a-f]{48}$/);
+		await expectEvent(after);
+		expect(JSON.stringify((await api("/api/v1/triggers")).body)).not.toContain(hook.body.secret);
+		expect(JSON.stringify(clients.map((client) => client.received))).not.toContain(hook.body.secret);
+
+		// Force both an edit and a delete to fail before persistence.
+		mkdirSync(tmp);
+		expect((await api("/api/v1/triggers/year-end", { method: "PUT", json: { ...cron, title: "Not committed" } })).status).toBe(500);
+		expect((await api("/api/v1/triggers/year-end", { method: "DELETE" })).status).toBe(500);
+		rmSync(tmp, { recursive: true, force: true });
+		// Round trips on each socket are a deterministic barrier for earlier invalidations.
+		for (const client of clients) {
+			const afterList = client.send({ type: "list_triggers" });
+			expect((await client.next("triggers", afterList)).triggers.find((trigger) => trigger.name === "year-end"))
+				.toMatchObject({ title: "Year-end review", nextRunAt });
+		}
+		expect(changes()).toEqual([2, 2]);
+
+		after = from();
+		expect((await api("/api/v1/triggers/year-end/fire", { method: "POST" })).body).toEqual({ outcome: "started" });
+		await expectEvent(after);
+		expect((await api("/api/v1/triggers")).body.triggers.find((trigger: any) => trigger.name === "year-end")).toMatchObject({ fired: 1 });
+
+		after = from();
+		expect((await api("/api/v1/triggers/year-end", { method: "DELETE" })).body).toEqual({ removed: true });
+		await expectEvent(after);
+		expect((await api("/api/v1/triggers")).body.triggers.map((trigger: any) => trigger.name)).toEqual(["local-hook"]);
+		expect(changes()).toEqual([4, 4]);
+	} finally {
+		rmSync(tmp, { recursive: true, force: true });
+		deviceA.close();
+		deviceB.close();
+	}
 });
 
 // ---------- memory ----------

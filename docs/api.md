@@ -31,7 +31,7 @@ From the daemon:
 
 | type | Fields | Meaning |
 |---|---|---|
-| `ready` | `sessionId`, `lastMessageId` | First message. Compare `lastMessageId` with the newest message the client has, and fetch what is missing |
+| `ready` | `sessionId`, `lastMessageId`, `busy` (optional) | First message. Compare `lastMessageId` with the newest message the client has, and fetch what is missing. When provided, `busy` is the same live-turn snapshot as in `GET /api/v1/status`, not a claim that any historical message will be answered |
 | `user_message` | `id`, `at`, `text` | The user wrote something, in this client or another one, or in Telegram |
 | `assistant_delta` | `text` | A piece of the reply being written. Not part of the history |
 | `assistant_message` | `id`, `at`, `text` | A finished message. Replaces the deltas shown so far |
@@ -39,6 +39,7 @@ From the daemon:
 | `task` | `task` | One task changed: started, asked something, was answered, spent tokens, ended, or its review was queued, started or ended (see [Reviews of finished tasks](#reviews-of-finished-tasks)). When a subtask changes, its parent's `task` follows at once, with its `subtasks` and `tokensWithSubtasks` brought up to date (see [Subtasks](#subtasks)) |
 | `browser` | `control`, `task` | Who operates the browser changed: `nobody`, `assistant` (with the task) or `user` |
 | `settings` | | The settings changed, or the Telegram bot's state or its waiting list did. Fetch `GET /api/v1/settings` again |
+| `triggers_changed` | | A schedule or its firing state changed. Fetch `GET /api/v1/triggers` again. This event has no view or webhook secret. |
 | `tasks`, `triggers`, `notice` | | Answers to the commands below |
 | `task_following` | `taskId`, `lastEntry` | Answer to `follow_task`: the newest entry of the task's conversation now. See [Task conversations](#task-conversations) |
 | `task_entry` | `taskId`, `entry` | A new or changed entry of a followed task's conversation. Only to clients that follow the task |

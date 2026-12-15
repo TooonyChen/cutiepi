@@ -5,7 +5,7 @@
 import { View, mount, platform, signal } from "nsh";
 import { type Connection, ApiError, createApi, normalizeAddress } from "./data/api";
 import { type PrefsStore, loadPrefs } from "./data/prefs";
-import { defaultAddress, forgetConnection, loadConnection, saveConnection } from "./data/settings";
+import { type ConnectionCheckResult, createConnectionActions, defaultAddress, loadConnection } from "./data/settings";
 import { type Store, createStore } from "./data/store";
 import { httpFetch, socketOpener } from "./data/transport";
 import { webRecorder, webRecorderAvailable, webRecorderBlocked } from "./data/webRecorder";
@@ -15,7 +15,7 @@ import { s } from "./strings";
 import { baseText } from "./theme/tokens";
 
 /** Checks an address and token against the daemon before keeping them. */
-export async function check(connection: Connection): Promise<ConnectResult> {
+export async function check(connection: Connection): Promise<ConnectionCheckResult> {
   try {
     await createApi(connection, httpFetch).status();
     return { ok: true };
@@ -52,29 +52,26 @@ function App() {
     active.set(saved ? { connection: saved, store: makeStore(saved) } : null);
   });
 
-  const use = async (next: Connection): Promise<ConnectResult> => {
-    const result = await check(next);
-    if (!result.ok) return result;
-    await saveConnection(next);
-    const current = active();
-    if (current && normalizeAddress(current.connection.address) === normalizeAddress(next.address) && current.connection.token === next.token) {
-      // Verifying unchanged credentials should not replace the open conversation and its draft.
-      if (current.store.connection() === "unauthorized") {
-        current.store.stop();
-        current.store.start();
+  const { use, forget } = createConnectionActions({
+    check,
+    activate(next) {
+      const current = active();
+      if (current && normalizeAddress(current.connection.address) === normalizeAddress(next.address) && current.connection.token === next.token) {
+        // Verifying unchanged credentials should not replace the open conversation and its draft.
+        if (current.store.connection() === "unauthorized") {
+          current.store.stop();
+          current.store.start();
+        }
+        return;
       }
-      return result;
-    }
-    current?.store.stop();
-    active.set({ connection: next, store: makeStore(next) });
-    return result;
-  };
-
-  const forget = async () => {
-    active()?.store.stop();
-    active.set(null);
-    await forgetConnection();
-  };
+      current?.store.stop();
+      active.set({ connection: next, store: makeStore(next) });
+    },
+    deactivate() {
+      active()?.store.stop();
+      active.set(null);
+    },
+  });
 
   return (
     <View class={`flex-1 bg-canvas ${baseText}`}>

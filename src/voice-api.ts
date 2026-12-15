@@ -4,7 +4,7 @@
 // sends anything to the assistant: the client does that once the person has read the
 // text. No Pi imports here.
 
-import type { Context, Hono } from "hono";
+import type { Context, Env, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Transcription, TranscriptionCode } from "./transcriber.ts";
 import { VOICE_MAX_BYTES } from "./voice-formats.ts";
@@ -31,7 +31,7 @@ const STATUS: Record<TranscriptionCode, 400 | 409 | 413 | 415 | 422 | 502 | 504>
 
 const refusal = (c: Context, code: TranscriptionCode, reason: string, status = STATUS[code]) => c.json({ error: reason, code, reason }, status);
 
-export function mountVoiceRoutes(api: Hono, deps: VoiceApiDeps): void {
+export function mountVoiceRoutes<E extends Env>(api: Hono<E>, deps: VoiceApiDeps): void {
 	api.post(
 		"/voice/transcriptions",
 		bodyLimit({
