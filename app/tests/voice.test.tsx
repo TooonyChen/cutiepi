@@ -4,6 +4,7 @@
 // not exist, the task page, 设置 > 语音, English and a phone.
 
 import { expect, open, test } from "nsh/test";
+import { webRecorderAvailable, webRecorderBlocked } from "../data/webRecorder";
 
 const zh = { locale: "zh-CN" };
 const wide = { width: 1440, height: 1100, platform: "web" as const, ...zh };
@@ -257,17 +258,27 @@ test("设置 > 语音: what the daemon has, the key never shown, a refused langu
   expect(app.texts().join(" ")).not.toContain("new-voice-key");
 });
 
-test("设置 > 语音: 测试 with what is typed, an unreachable address in the app's words, and the other service", async () => {
+test("设置 > 语音: 测试 with what is typed, another address needing its own key and an unreachable one in the app's words, and the other service", async () => {
   const app = await open("./fixtures/AppVoiceSettings.fixture.tsx", wide);
   await app.waitFor("id:settings-voice");
+  expect(app.texts()).toContain("测试的是这里填的值，不会保存。");
   await app.press("id:voice-test");
   await app.waitFor("text:连上了，用时 640 毫秒。");
   expect(calls(app)).toContain("POST /settings/voice/test {}");
   await app.clear("id:voice-baseUrl");
   await app.type("id:voice-baseUrl", "https://down.example.com/v1");
+  // Another address without its own key: the daemon keeps the saved key from it, and the app
+  // says so under the key field in its own words.
+  await app.press("id:voice-test");
+  await app.waitUntil(() => calls(app).includes('POST /settings/voice/test {"baseUrl":"https://down.example.com/v1"}'));
+  await app.waitFor("text:这个地址要填它自己的密钥：已保存的密钥只会发给已保存的地址。请填这个地址的密钥。");
+  expect(app.texts().join("\n")).not.toContain("saved key is only sent");
+  expect(app.shows("text:密钥里不能有空格。")).toBe(false);
+  await app.type("id:voice-apiKey", "made-up-voice-key-0002");
+  await app.waitUntil(() => !app.shows("text:这个地址要填它自己的密钥：已保存的密钥只会发给已保存的地址。请填这个地址的密钥。"));
   await app.press("id:voice-test");
   await app.waitFor("text:连不上语音服务，稍后再试。");
-  expect(calls(app)).toContain('POST /settings/voice/test {"baseUrl":"https://down.example.com/v1"}');
+  expect(calls(app)).toContain('POST /settings/voice/test {"baseUrl":"https://down.example.com/v1","apiKey":"<typed>"}');
   // OpenAI-compatible: its own hint, and the style is saved.
   await app.press("id:voice-style-openai");
   await app.waitFor("text:接收 /audio/transcriptions 的服务地址。");
@@ -275,7 +286,7 @@ test("设置 > 语音: 测试 with what is typed, an unreachable address in the 
   await app.type("id:voice-baseUrl", "http://10.0.0.5:8000/v1");
   await app.press("id:voice-save");
   await app.waitFor("text:已保存");
-  expect(calls(app)).toContain('PATCH /settings {"voice":{"style":"openai","baseUrl":"http://10.0.0.5:8000/v1"}}');
+  expect(calls(app)).toContain('PATCH /settings {"voice":{"style":"openai","baseUrl":"http://10.0.0.5:8000/v1","apiKey":"<typed>"}}');
 });
 
 test("设置 > 语音: a daemon from before speech to text gets one plain line; English", async () => {
@@ -288,4 +299,26 @@ test("设置 > 语音: a daemon from before speech to text gets one plain line; 
   expect(en.texts()).toContain("Recordings are sent to this address to be turned into text. They are not kept on this device.");
   expect(en.texts()).toContain("OpenAI-compatible");
   expect(en.texts()).toContain("Test");
+});
+
+test("voice: a page the browser gives no microphone (plain http, not localhost) says why when the button is pressed", async () => {
+  const app = await open("./fixtures/AppVoiceInsecure.fixture.tsx", wide);
+  await app.waitFor("text:昨天");
+  await app.waitFor("label:为什么不能语音输入");
+  await app.press("label:为什么不能语音输入");
+  await app.waitFor("id:voice-note");
+  expect(app.texts()).toContain("浏览器只让通过 https 或 localhost 打开的页面用麦克风。请用 https 地址打开 cutiepi，或者在运行它的那台电脑上打开。");
+  // Nothing is recorded and the settings do not open: there is nothing to set up there.
+  expect(app.shows("id:voice-status")).toBe(false);
+  expect(app.shows("id:settings-voice")).toBe(false);
+});
+
+test("voice: the browser's microphone is blocked only where there is none and the page is not in a secure context", () => {
+  const withMic = { navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } } };
+  expect(webRecorderAvailable(withMic)).toBe(true);
+  expect(webRecorderBlocked({ ...withMic, isSecureContext: true })).toBe(false);
+  expect(webRecorderBlocked({ navigator: {}, isSecureContext: false })).toBe(true);
+  // No microphone API in a secure context, or outside a browser: not something https would change.
+  expect(webRecorderBlocked({ navigator: {}, isSecureContext: true })).toBe(false);
+  expect(webRecorderBlocked({})).toBe(false);
 });

@@ -44,10 +44,17 @@ export interface FollowupServiceDeps {
 	front: () => { sessionId: string; busy: boolean };
 	lastPersonAt: () => Date | undefined;
 	ready: () => boolean;
+	/** Whether the outbox holds or has sent the message about a finding; undefined while there is no outbox yet. */
+	delivered: (key: string) => boolean | undefined;
 	/** The connector tools a check gets, read when it starts: only those their server annotates as read-only. */
-	connectors?: () => { tools: string[]; extensions: ExtensionFactory[]; note: string } | undefined;
+	connectors?: () => { tools: string[]; extensions: ExtensionFactory[]; note: string; close?: () => Promise<void> } | undefined;
 	/** Replaces the daemon's secrets in what a check's record keeps, as in a task's conversation. */
 	redact: (text: string) => string;
+	/**
+	 * The time zone the person selected in the settings (the one of quiet hours). The daily cap's
+	 * day and the times in a check prompt and a finding follow it. Undefined: the daemon's clock.
+	 */
+	timezone?: () => string | undefined;
 	log: (line: string) => void;
 	now?: () => Date;
 }
@@ -55,9 +62,9 @@ export interface FollowupServiceDeps {
 export interface Followups {
 	store: FollowupStore;
 	runner: FollowupRunner;
-	/** An empty in-process marker is the only bridge from the front turn back to a claimed finding. */
+	/** An empty in-process marker is the only bridge from the front turn back to a finding in flight. */
 	presentationKey(marker: unknown): string | undefined;
-	/** How long a second message about this item counts as a duplicate in the outbox: half its interval. */
+	/** How long a second message about one finding of this item counts as a duplicate in the outbox: half its interval. */
 	duplicateWindowMs(id: string): number;
 	/** An item as a client sees it, with whether a check is looking at it now. */
 	view(item: Followup): FollowupView;
@@ -65,7 +72,7 @@ export interface Followups {
 
 export function startFollowups(deps: FollowupServiceDeps): Followups {
 	const now = deps.now ?? (() => new Date());
-	const store = new FollowupStore(followupsFile(deps.dataDir), deps.log);
+	const store = new FollowupStore(followupsFile(deps.dataDir), deps.log, deps.timezone);
 	const presentations = new WeakMap<object, string>();
 
 	async function runCheck(items: Parameters<typeof renderFollowupCheck>[0], label: string, started: () => void): Promise<CheckRun> {
@@ -96,7 +103,7 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 				started();
 				return session;
 			},
-			prompt: renderFollowupCheck(items, localTime(now())),
+			prompt: renderFollowupCheck(items, localTime(now(), deps.timezone?.())),
 			timeoutMs: deps.limits.timeoutMs,
 			tokenBudget: deps.limits.tokenBudget,
 		});
@@ -129,6 +136,8 @@ export function startFollowups(deps: FollowupServiceDeps): Followups {
 			presentations.set(presentation, key);
 			return deps.bus.send({ type: "result", followup: report, from: CHECKER_PEER_ID, to: deps.front().sessionId, presentation });
 		},
+		delivered: deps.delivered,
+		...(deps.timezone ? { timezone: deps.timezone } : {}),
 		now,
 		log: deps.log,
 	});

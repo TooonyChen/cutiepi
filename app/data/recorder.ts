@@ -12,6 +12,9 @@ export class RecorderError extends Error {
   }
 }
 
+/** Why the app has no recorder at all on this device: the page is not in a secure context (https or localhost). */
+export type RecorderMissing = "insecure";
+
 export interface Recording {
   data: Blob | Uint8Array;
   /** Its media type, sent as the request's Content-Type. */
@@ -86,4 +89,15 @@ export function downsample(samples: Float32Array, from: number, to: number): Flo
     out[i] = end > start ? sum / (end - start) : 0;
   }
   return out;
+}
+
+/** The rate the app's own WAV is recorded at, where the microphone gives more. */
+export const WAV_RATE = 16_000;
+
+/**
+ * The microphone's PCM as a WAV file: brought down to 16 kHz when it came faster, else as it
+ * came, and the header says the rate the samples really have (a headset may give 8 kHz).
+ */
+export function wavFromPcm(samples: Float32Array, sampleRate: number): Uint8Array {
+  return encodeWav(downsample(samples, sampleRate, WAV_RATE), Math.min(sampleRate, WAV_RATE));
 }

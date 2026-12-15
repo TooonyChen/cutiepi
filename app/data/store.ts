@@ -10,7 +10,7 @@ import { type Api, ApiError } from "./api";
 import { createConnectors } from "./connectors";
 import { createDaemonSettings } from "./daemonSettings";
 import { createSkills } from "./skills";
-import type { Recorder } from "./recorder";
+import type { Recorder, RecorderMissing } from "./recorder";
 import { type TaskConversation, createTaskConversation } from "./taskConversation";
 import { createVoice } from "./voice";
 import type {
@@ -101,6 +101,8 @@ export interface StoreOptions {
   searchDebounceMs?: number;
   /** The microphone, where the platform has one the app can use (speech to text). */
   recorder?: Recorder;
+  /** Why there is no recorder, when the person can do something about it (the composer says so). */
+  recorderMissing?: RecorderMissing;
 }
 
 function byId(a: Message, b: Message) {
@@ -165,7 +167,7 @@ export function createStore(options: StoreOptions) {
   const daemonSettings = createDaemonSettings(api, (error) => fail(error));
   const skills = createSkills(api, (error) => fail(error));
   const connectors = createConnectors(api, (error) => fail(error));
-  const voice = createVoice({ api, recorder: options.recorder, settings: () => daemonSettings.view()?.voice, clock });
+  const voice = createVoice({ api, recorder: options.recorder, missing: options.recorderMissing, settings: () => daemonSettings.view()?.voice, clock });
 
   let socket: SocketHandle | null = null;
   let open = false;
@@ -283,6 +285,7 @@ export function createStore(options: StoreOptions) {
       for (const task of list) {
         // The list does not name the question. A different question can have
         // the same waiting flag and timestamp, so always refresh its detail.
+        // A subtask's question goes to its parent task, never to the person: no card, no detail needed.
         if (task.waiting && !task.parent) {
           void loadTask(task.id, task);
           continue;
@@ -786,7 +789,8 @@ export function createStore(options: StoreOptions) {
      * it (which unfollows) when its page goes.
      */
     openTask(id: string): TaskConversation {
-      following.get(id)?.close();
+      // The page it belongs to may close it later: that must not unfollow the task for this one.
+      following.get(id)?.detach();
       const conversation = createTaskConversation(
         {
           api,

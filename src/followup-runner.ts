@@ -5,7 +5,7 @@
 // verdict and tells the front session what is worth its attention. No Pi imports here.
 
 import type { FollowupReport, FollowupToCheck } from "./bus.ts";
-import { type CheckReason, type CheckTrace, type Followup, type FollowupStore, type HandedVerdict, localDay, sameWatch, type VerdictEffect } from "./followups.ts";
+import { type CheckReason, type CheckTrace, type Followup, type FollowupCheck, type FollowupStore, type HandedVerdict, sameWatch, type VerdictEffect } from "./followups.ts";
 import { localTime } from "./triggers.ts";
 
 export interface FollowupLimits {
@@ -34,6 +34,9 @@ export const DEFAULT_FOLLOWUP_LIMITS: FollowupLimits = {
 	tokenBudget: 200_000,
 	checkIntervalMs: 60 * 1000,
 };
+
+/** A finding whose attempt failed is offered again no sooner than this. A restart offers it at once. */
+export const FINDING_RETRY_MS = 60 * 1000;
 
 /** Items checked by one session at most. The rest are checked by the next run. */
 export const MAX_ITEMS_PER_RUN = 8;
@@ -66,6 +69,14 @@ export interface FollowupRunnerDeps {
 	ready(): boolean;
 	/** False only when nothing reached a receiving endpoint. */
 	tell(report: FollowupReport, key: string): boolean;
+	/**
+	 * Whether the outbox holds or has sent a message about this finding: then the front session's
+	 * answer to it reached the outbox and it is not offered again. Undefined while the outbox cannot
+	 * be asked yet; nothing is offered until it can. Absent: never.
+	 */
+	delivered?(key: string): boolean | undefined;
+	/** The time zone the person selected, for the times a checker and the front session read. Undefined: the daemon's clock. */
+	timezone?: () => string | undefined;
 	now?: () => Date;
 	log?: (line: string) => void;
 }
@@ -122,7 +133,7 @@ export function planChecks(
 }
 
 /** An item as a check prompt carries it. */
-function toCheck(item: Followup, reason: CheckReason): FollowupToCheck {
+function toCheck(item: Followup, reason: CheckReason, timezone: string | undefined): FollowupToCheck {
 	return {
 		id: item.id,
 		title: item.title,
@@ -130,8 +141,8 @@ function toCheck(item: Followup, reason: CheckReason): FollowupToCheck {
 		check: item.check,
 		endWhen: item.endWhen,
 		reason,
-		...(item.lastObservation && item.lastObservedAt ? { last: { observation: item.lastObservation, at: localTime(new Date(item.lastObservedAt)) } } : {}),
-		recent: item.history.slice(-3).map((entry) => ({ at: localTime(new Date(entry.at)), verdict: entry.verdict, observation: entry.observation })),
+		...(item.lastObservation && item.lastObservedAt ? { last: { observation: item.lastObservation, at: localTime(new Date(item.lastObservedAt), timezone) } } : {}),
+		recent: item.history.slice(-3).map((entry) => ({ at: localTime(new Date(entry.at), timezone), verdict: entry.verdict, observation: entry.observation })),
 	};
 }
 
@@ -147,6 +158,8 @@ export class FollowupRunner {
 	/** The items a check session that really started is looking at now. Runtime state only: empty after a restart. */
 	private readonly checkingIds = new Set<string>();
 	private readonly checkingListeners = new Set<() => void>();
+	/** Whether findings left in flight by the last process were looked at. */
+	private recovered = false;
 
 	constructor(private readonly deps: FollowupRunnerDeps) {
 		this.now = deps.now ?? (() => new Date());
@@ -215,7 +228,7 @@ export class FollowupRunner {
 			return;
 		}
 		if (plan.wait === "person_talking" || plan.wait === "daily_cap") {
-			const key = plan.wait === "daily_cap" ? `cap ${localDay(now)}` : "talking";
+			const key = plan.wait === "daily_cap" ? `cap ${this.deps.store.day(now)}` : "talking";
 			if (this.lastWait !== key) {
 				this.lastWait = key;
 				this.deps.log?.(
@@ -264,24 +277,78 @@ export class FollowupRunner {
 	}
 
 	/**
-	 * Offers pending findings oldest first. After the attempt is durably claimed,
-	 * only a definite no-receiver result can return it to pending.
+	 * Settles the findings the last process left with the front session: one whose message is in the
+	 * outbox reached it and is removed; any other waits again (or is given up past the attempt limit).
+	 * Once per process, before anything is offered. False while the outbox cannot be asked yet.
+	 */
+	recover(): boolean {
+		if (this.recovered) return true;
+		try {
+			for (const { key, offeredAt } of this.deps.store.pendingFindings()) {
+				if (!offeredAt) continue;
+				const sent = this.deps.delivered ? this.deps.delivered(key) : false;
+				if (sent === undefined) return false;
+				if (sent) this.deps.store.settleFinding(key);
+				else this.giveBack(key, undefined);
+			}
+		} catch {
+			this.deps.log?.("follow-ups: could not look at the findings left with the front session");
+			return false;
+		}
+		this.recovered = true;
+		return true;
+	}
+
+	/** The front session's answer to a finding is durable: it reached the outbox, or it was a deliberate silence. */
+	settled(key: string, notification?: FollowupCheck["notification"]): void {
+		this.deps.store.settleFinding(key, notification);
+	}
+
+	/** The front session's turn with this finding failed or ended without an answer: it is offered again later, up to the attempt limit. */
+	failed(key: string): void {
+		this.giveBack(key, new Date(this.now().getTime() + FINDING_RETRY_MS));
+	}
+
+	private giveBack(key: string, retryAt: Date | undefined): void {
+		if (this.deps.store.returnFinding(key, retryAt) === "given_up") {
+			this.deps.log?.(`follow-ups: gave up handing ${key} to the front session; its check shows the notification as unconfirmed`);
+		}
+	}
+
+	/**
+	 * Offers waiting findings oldest first. Each is marked in flight on disk before it is handed
+	 * over, and stays there until its outcome is durable; only a definite no-receiver result undoes
+	 * the attempt.
 	 */
 	flush(): void {
-		if (this.stopped || !this.deps.ready()) return;
-		for (const { key } of this.deps.store.pendingFindings()) {
+		if (this.stopped || !this.deps.ready() || !this.recover()) return;
+		const now = this.now();
+		for (const { key, attempts, offeredAt, retryAt } of this.deps.store.pendingFindings()) {
+			if (offeredAt || (retryAt && Date.parse(retryAt) > now.getTime())) continue;
 			if (this.deps.frontBusy()) return;
 			try {
-				const finding = this.deps.store.reserveFinding(key);
+				// A message already in the outbox is not said twice.
+				if (attempts && this.deps.delivered?.(key)) {
+					this.deps.store.settleFinding(key);
+					continue;
+				}
+				const finding = this.deps.store.offerFinding(key, now);
 				if (!finding) continue;
-				if (!this.deps.tell(finding.report, key)) {
-					this.deps.store.releaseUnsentFinding(finding);
+				let told: boolean;
+				try {
+					told = this.deps.tell(finding.report, key);
+				} catch {
+					// Whether it reached the front session is not known: a later attempt, guarded by the outbox key.
+					this.failed(key);
+					throw new Error("handoff failed");
+				}
+				if (!told) {
+					this.deps.store.releaseUnsentFinding(key);
 					return;
 				}
 			} catch {
-				// Neither a refused disk write before dispatch nor uncertain dispatch
-				// should escape the timer or disclose internal data.
-				this.deps.log?.("follow-ups: could not confirm the notification handoff");
+				// Neither a refused disk write nor a failed handoff should escape the timer or disclose internal data.
+				this.deps.log?.("follow-ups: could not hand a finding to the front session");
 				return;
 			}
 		}
@@ -302,7 +369,7 @@ export class FollowupRunner {
 		this.deps.log?.(`follow-ups: checking ${entries.map(({ item, reason }) => `${item.id} (${reason})`).join(", ")}`);
 		try {
 			const result = await this.deps.runCheck(
-				entries.map(({ item, reason }) => toCheck(item, reason)),
+				entries.map(({ item, reason }) => toCheck(item, reason, this.deps.timezone?.())),
 				label,
 				() => this.setChecking(ids, true),
 			);
@@ -337,14 +404,14 @@ export class FollowupRunner {
 				verdict: "unknown" as const,
 				observation: `The check ended without a verdict for this item (${result.ended}${result.detail ? `: ${result.detail}` : ""}).`,
 			};
-			this.deps.store.record(item.id, { ...outcome, reason, trace: result.trace }, now, this.deps.limits.unknownLimit, (effect) => finding(effect, now, outcome.observation));
+			this.deps.store.record(item.id, { ...outcome, reason, trace: result.trace }, now, this.deps.limits.unknownLimit, (effect) => finding(effect, now, outcome.observation, this.deps.timezone?.()));
 		}
 		this.flush();
 	}
 }
 
 /** What the front session is told about a verdict worth its attention. */
-function finding(effect: Exclude<VerdictEffect, { tell: "nothing" }>, now: Date, observation: string): FollowupReport {
+function finding(effect: Exclude<VerdictEffect, { tell: "nothing" }>, now: Date, observation: string, timezone: string | undefined): FollowupReport {
 	const latest = effect.item.history[effect.item.history.length - 1];
 	return {
 		id: effect.item.id,
@@ -352,11 +419,11 @@ function finding(effect: Exclude<VerdictEffect, { tell: "nothing" }>, now: Date,
 		goal: effect.item.goal,
 		endWhen: effect.item.endWhen,
 		outcome: effect.tell,
-		checkedAt: localTime(now),
+		checkedAt: localTime(now, timezone),
 		observation: latest?.observation ?? observation,
 		...(latest?.note ? { note: latest.note } : {}),
 		evidence: latest?.evidence ?? [],
-		...(effect.tell !== "unknown" && effect.previous ? { previous: { observation: effect.previous.observation, at: localTime(new Date(effect.previous.at)) } } : {}),
+		...(effect.tell !== "unknown" && effect.previous ? { previous: { observation: effect.previous.observation, at: localTime(new Date(effect.previous.at), timezone) } } : {}),
 		...(effect.tell === "unknown" ? { unknownCount: effect.item.unknownStreak } : {}),
 	};
 }

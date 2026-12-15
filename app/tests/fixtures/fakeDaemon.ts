@@ -213,7 +213,7 @@ export function seedConnectors(): ConnectorView[] {
   return [
     { ...base, name: "work-mail", title: "Work mail", kind: "remote", url: "https://mail.example.com/mcp", headers: [], oauth: { clientId: "123-abc.apps.example.com", clientSecretSet: true }, usesOAuth: true, signedIn: true, state: "connected", toolCount: 2, tools: MAIL_TOOLS },
     { ...base, name: "calendar", title: "Calendar", kind: "remote", url: "https://calendar.example.com/mcp", headers: [], usesOAuth: true, signedIn: false, state: "needs_sign_in", toolCount: 0, tools: [] },
-    { ...base, name: "files", title: "Files", kind: "local", command: "npx", args: ["-y", "files-mcp"], env: ["FILES_TOKEN"], state: "error", reason: "the program exited: command not found", toolCount: 0, tools: [] },
+    { ...base, name: "files", title: "Files", kind: "local", command: "npx", args: ["-y", "files-mcp"], env: [{ name: "FILES_TOKEN", set: true }], state: "error", reason: "the program exited: command not found", toolCount: 0, tools: [] },
     { ...base, name: "old-notes", title: "Old notes", kind: "local", command: "notes-mcp", args: [], env: [], enabled: false, state: "off", toolCount: 0, tools: [] },
   ];
 }
@@ -465,8 +465,15 @@ export function createFakeDaemon() {
     checkNeverStarts?: boolean;
     /** A daemon from before connectors: 404 on their routes and on /github. */
     noConnectors?: boolean;
+    /** A connector's service names a sign-in page that is no web address, and a preset's guide is none either. */
+    badLinks?: boolean;
     /** gh is installed but nobody is logged in. */
     githubLoggedOut?: boolean;
+    /**
+     * Another client saves these main addresses, one each time the app tests the main model's
+     * connection (before the test answers), and the daemon says so with the `settings` event.
+     */
+    moveMainOnTest?: string[];
     /** A daemon from before skills: 404 on their routes. */
     noSkills?: boolean;
     /** A daemon from before the skills index: no `author`, `createdAt`, changes or history. */
@@ -522,7 +529,7 @@ export function createFakeDaemon() {
         ...base,
         kind: "remote",
         url,
-        headers: Object.keys(headers),
+        headers: Object.keys(headers).map((name) => ({ name, set: true as const })),
         ...(Object.keys(oauth).length > 0 ? { oauth: { ...(oauth.clientId ? { clientId: String(oauth.clientId) } : {}), clientSecretSet: !!oauth.clientSecret, ...(oauth.scope ? { scope: String(oauth.scope) } : {}) } } : {}),
         usesOAuth: !Object.keys(headers).some((h) => h.toLowerCase() === "authorization"),
         signedIn: false,
@@ -532,7 +539,7 @@ export function createFakeDaemon() {
       if (!command || /\s/.test(command)) return [400, { error: "command is one program, not a shell line", field: "command" }];
       const env = isObject(raw.env) ? raw.env : {};
       for (const key of Object.keys(env)) if (!/^[A-Za-z0-9_]+$/.test(key)) return [400, { error: "a variable name has letters, digits and _", field: `env.${key}` }];
-      made = { ...base, kind: "local", command, args: Array.isArray(raw.args) ? raw.args.map(String) : [], env: Object.keys(env) };
+      made = { ...base, kind: "local", command, args: Array.isArray(raw.args) ? raw.args.map(String) : [], env: Object.keys(env).map((name) => ({ name, set: true as const })) };
     }
     connectors = [...connectors, made];
     // The daemon's check: a local program connects and lists its tools; a remote one with OAuth needs a sign-in.
@@ -931,6 +938,23 @@ export function createFakeDaemon() {
     if (isObject(body.search)) settings.search.model = String(body.search.model);
     return null;
   };
+  /**
+   * The saved key goes only to the saved address's origin (scheme, host and port): a test or a
+   * list that names an address on another origin has to carry a key of its own, or it is refused
+   * under `apiKey`, as the daemon refuses it.
+   */
+  const foreignAddress = (savedAddress: string | null | undefined, fields: Record<string, unknown>): { error: string; field: string } | undefined => {
+    if (typeof fields.baseUrl !== "string" || typeof fields.apiKey === "string") return undefined;
+    const origin = (address: string | null | undefined) => {
+      try {
+        return address ? new URL(address).origin : "";
+      } catch {
+        return "";
+      }
+    };
+    if (origin(fields.baseUrl) === origin(savedAddress)) return undefined;
+    return { error: "apiKey is required when baseUrl is on another origin than the saved one: the saved key is only sent to its own address", field: "apiKey" };
+  };
   /** POST /settings/models/test: a model named "broken-model" does not answer; any other does. */
   const testModel = (body: unknown): [number, unknown] => {
     if (!isObject(body)) return [400, { error: "send a JSON object", field: "" }];
@@ -939,6 +963,8 @@ export function createFakeDaemon() {
     const bad = checkModel(fields, "");
     if (bad) return [400, { error: bad.error.replace(/^\./, ""), field: bad.field.replace(/^\./, "") }];
     const saved = inEffect(body.which as "main" | "background" | "checker");
+    const foreign = foreignAddress(saved.baseUrl, fields);
+    if (foreign) return [400, foreign];
     const id = (fields.id as string | undefined) ?? saved.id;
     if (id === "broken-model") return [200, { ok: false, error: "the endpoint refused the API key (HTTP 401)" }];
     return [200, { ok: true, ms: 840 }];
@@ -951,6 +977,8 @@ export function createFakeDaemon() {
     const bad = only(fields, ["baseUrl", "apiKey"], "") ?? checkModel(fields, "");
     if (bad) return [400, { error: bad.error.replace(/^\./, ""), field: bad.field.replace(/^\./, "") }];
     const saved = inEffect(body.which as "main" | "background" | "checker");
+    const foreign = foreignAddress(saved.baseUrl, fields);
+    if (foreign) return [400, foreign];
     const baseUrl = (fields.baseUrl as string | undefined) ?? saved.baseUrl;
     if (baseUrl?.includes("down")) return [200, { ok: false, error: "could not reach the endpoint: Unable to connect" }];
     return [200, { ok: true, models: endpointModels }];
@@ -989,6 +1017,8 @@ export function createFakeDaemon() {
     const bad = only(fields, ["baseUrl", "id", "apiKey"], "") ?? checkModel(fields, "");
     if (bad) return [400, { error: bad.error.replace(/^\./, ""), field: bad.field.replace(/^\./, "") }];
     const saved = inEffect(body.which as "main" | "background" | "checker");
+    const foreign = foreignAddress(saved.baseUrl, fields);
+    if (foreign) return [400, foreign];
     const id = (fields.id as string | undefined) ?? saved.id;
     const baseUrl = (fields.baseUrl as string | undefined) ?? saved.baseUrl;
     // The real test takes 15 to 30 seconds; this one long enough to see it wait.
@@ -1183,7 +1213,7 @@ export function createFakeDaemon() {
           if (status === 201) setTimeout(pushConnectors, 0);
           return json(status, answer);
         }
-        return json(200, { connectors, presets: CONNECTOR_PRESETS });
+        return json(200, { connectors, presets: state.badLinks ? CONNECTOR_PRESETS.map((preset) => ({ ...preset, docs: "javascript:alert(1)" })) : CONNECTOR_PRESETS });
       }
       const m = path.match(/^\/connectors\/([a-z0-9-]+)(\/reconnect|\/sign-in|\/sign-in\/complete|\/sign-out)?$/);
       const c = m ? connectors.find((x) => x.name === m[1]) : undefined;
@@ -1229,7 +1259,7 @@ export function createFakeDaemon() {
         const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
         c.signIn = { redirectUrl: REDIRECT, expiresAt };
         setTimeout(pushConnectors, 0);
-        return json(200, { authorizationUrl: `https://accounts.example.com/authorize?client_id=abc&state=${stateValue}`, redirectUrl: REDIRECT, expiresAt });
+        return json(200, { authorizationUrl: state.badLinks ? "javascript:alert(document.domain)" : `https://accounts.example.com/authorize?client_id=abc&state=${stateValue}`, redirectUrl: REDIRECT, expiresAt });
       }
       // sign-in/complete: the pasted address, checked and never followed.
       const pasted = isObject(body) ? String(body.url ?? "") : "";
@@ -1303,6 +1333,8 @@ export function createFakeDaemon() {
         const bad = checkVoice(body, "");
         if (bad) return json(400, { error: bad.error, field: bad.field });
         const fields = body as Record<string, unknown>;
+        const foreign = foreignAddress(settings.voice?.baseUrl, fields);
+        if (foreign) return json(400, foreign);
         const base = (fields.baseUrl as string | undefined) ?? settings.voice?.baseUrl ?? "";
         if (base.includes("down")) return json(200, { ok: false, code: "provider_unreachable", error: "The provider could not be reached: Unable to connect" });
         if (fields.apiKey === "wrong-key") return json(200, { ok: false, code: "provider_refused", error: "The provider refused the API key (HTTP 401)" });
@@ -1335,7 +1367,14 @@ export function createFakeDaemon() {
       }
       const body: unknown = bodyText ? JSON.parse(bodyText) : undefined;
       calls[calls.length - 1] = `${request.method} ${path} ${redact(bodyText ?? "")}`;
-      if (path === "/settings/models/test") return json(...testModel(body));
+      if (path === "/settings/models/test") {
+        const moved = isObject(body) && body.which === "main" ? state.moveMainOnTest?.shift() : undefined;
+        if (moved !== undefined) {
+          settings.models.main.baseUrl = moved;
+          push({ type: "settings" });
+        }
+        return json(...testModel(body));
+      }
       if (path === "/settings/models/list") return json(...listModels(body));
       const refused = patchSettings(body);
       if (refused) return json(400, refused);

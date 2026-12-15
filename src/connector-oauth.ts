@@ -20,6 +20,7 @@
 import { completeMcpSignIn, listenForLoopbackSignIn, type McpOAuthServerStore, type McpSignInRedirect, McpSignInCancelledError, type OAuthCallbackServer, responseFromRedirectUrl, startMcpSignIn, waitForLoopbackSignIn } from "@earendil-works/pi-mcp/oauth";
 import type { ConnectorAuthStore } from "./connector-auth.ts";
 import { CLIENT_NAME, oauthSettings } from "./connector-client.ts";
+import { connectorFetch, withConnectorFetch } from "./connector-fetch.ts";
 import { type StoredConnector, usesOAuth } from "./connectors.ts";
 
 export const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
@@ -82,6 +83,8 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 export class ConnectorSignIn {
 	private readonly flows = new Map<string, Flow>();
+	/** Starts that have not become a flow yet, by connector: a newer start, or a cancel, ends one. */
+	private readonly starting = new Map<string, { abort: AbortController; done: Promise<void> }>();
 
 	constructor(private readonly deps: SignInDeps) {}
 
@@ -104,8 +107,10 @@ export class ConnectorSignIn {
 
 	/** Ends a connector's flow, if any, without completing it. */
 	cancel(name: string): boolean {
+		const starting = this.starting.get(name);
+		starting?.abort.abort();
 		const flow = this.flows.get(name);
-		if (!flow) return false;
+		if (!flow) return starting !== undefined;
 		this.end(flow);
 		return true;
 	}
@@ -122,18 +127,32 @@ export class ConnectorSignIn {
 		const connector = this.deps.connector(name);
 		if (!connector) return { refused: "unknown_connector" };
 		if (connector.kind !== "remote" || !usesOAuth(connector) || !connector.url) return { refused: "no_oauth" };
+		// One start at a time per connector: a start that is still preparing is told to stop and waited
+		// for, so that it can neither become the flow after this one nor keep its callback server.
+		const before = this.starting.get(name);
 		this.cancel(name);
 		const serverUrl = connector.url;
 		const abort = new AbortController();
+		let finished = () => {};
+		const entry = { abort, done: new Promise<void>((resolve) => (finished = resolve)) };
+		this.starting.set(name, entry);
+		await before?.done;
 		let callback: OAuthCallbackServer | undefined;
 		let redirectUrl = this.deps.redirectUrl;
+		const replaced = () => {
+			if (abort.signal.aborted) throw new Error("A newer sign-in to this connector replaced this one.");
+		};
 		try {
+			replaced();
 			if (!redirectUrl) {
 				const loopback = await listenForLoopbackSignIn({ serverUrl, store: this.deps.auth.forServer(name, serverUrl) as unknown as McpOAuthServerStore, settings: oauthSettings(connector) });
 				callback = loopback.callback;
 				redirectUrl = loopback.redirectUrl;
 			}
-			const started = await startMcpSignIn(this.options({ connector, serverUrl, redirectUrl }, abort.signal));
+			// Discovery, registration and a refresh go where the server says: each address is checked (connector-fetch.ts).
+			const signInOptions = this.options({ connector, serverUrl, redirectUrl }, abort.signal);
+			const started = await withConnectorFetch(connectorFetch(serverUrl), () => startMcpSignIn(signInOptions));
+			replaced();
 			if (started.kind === "authorized") {
 				await callback?.close().catch(() => undefined);
 				this.deps.log(`connectors: ${name} signed in again with its stored refresh token`);
@@ -174,6 +193,9 @@ export class ConnectorSignIn {
 			const detail = this.deps.redact(errorText(error)).slice(0, 300);
 			this.deps.log(`connectors: the sign-in to ${name} could not start: ${detail}`);
 			return { refused: "failed", detail };
+		} finally {
+			if (this.starting.get(name) === entry) this.starting.delete(name);
+			finished();
 		}
 	}
 
@@ -226,7 +248,7 @@ export class ConnectorSignIn {
 		flow.finishing = true;
 		const name = flow.connector.name;
 		try {
-			await completeMcpSignIn({ ...this.options(flow), authorization: flow.authorization, response });
+			await withConnectorFetch(connectorFetch(flow.serverUrl), () => completeMcpSignIn({ ...this.options(flow), authorization: flow.authorization, response }));
 			this.deps.log(`connectors: ${name} signed in`);
 			this.end(flow);
 			this.deps.signedIn(name);

@@ -140,6 +140,25 @@ function text(env: Record<string, string | undefined>, name: string): string | u
 	return env[name]?.trim() || undefined;
 }
 
+/**
+ * An optional endpoint address: http or https, without a user name or password, as the settings
+ * take one from the app. The message never repeats the value: a key may have been pasted there.
+ */
+function address(env: Record<string, string | undefined>, name: string): string | undefined {
+	const raw = text(env, name);
+	if (!raw) return undefined;
+	let url: URL | undefined;
+	try {
+		url = new URL(raw);
+	} catch {
+		// Reported below.
+	}
+	if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
+		throw new ConfigError(`${name} must be an http or https address without a user name or password in it, such as https://api.example.com/v1.`);
+	}
+	return raw;
+}
+
 function integer(env: Record<string, string | undefined>, name: string, fallback: number, min = 0): number {
 	const raw = env[name]?.trim();
 	if (!raw) return fallback;
@@ -185,7 +204,7 @@ function checkerModel(env: Record<string, string | undefined>): Pick<Config, "ch
 function followerDraft(env: Record<string, string | undefined>, prefix: string, defaults?: { contextWindow: number; maxTokens: number }): FollowerDraft | undefined {
 	const id = text(env, `${prefix}_MODEL`);
 	if (!id) return undefined;
-	const baseUrl = text(env, `${prefix}_BASE_URL`);
+	const baseUrl = address(env, `${prefix}_BASE_URL`);
 	const apiKey = text(env, `${prefix}_API_KEY`);
 	const contextWindow = defaults ? integer(env, `${prefix}_CONTEXT_WINDOW`, defaults.contextWindow) : env[`${prefix}_CONTEXT_WINDOW`]?.trim() ? integer(env, `${prefix}_CONTEXT_WINDOW`, 0, 1024) : undefined;
 	const maxTokens = defaults ? integer(env, `${prefix}_MAX_TOKENS`, defaults.maxTokens) : env[`${prefix}_MAX_TOKENS`]?.trim() ? integer(env, `${prefix}_MAX_TOKENS`, 0, 16) : undefined;
@@ -271,7 +290,7 @@ function voice(env: Record<string, string | undefined>): Pick<Config, "voice"> {
 	if (language && !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(language)) throw new ConfigError(`CUTIEPI_VOICE_LANGUAGE must be a language code such as zh or en, got "${language}".`);
 	const draft: VoiceDraft = {
 		...(style ? { style: style as VoiceStyle } : {}),
-		...optional("baseUrl", text(env, "CUTIEPI_VOICE_BASE_URL")?.replace(/\/+$/, "")),
+		...optional("baseUrl", address(env, "CUTIEPI_VOICE_BASE_URL")?.replace(/\/+$/, "")),
 		...optional("apiKey", text(env, "CUTIEPI_VOICE_API_KEY")),
 		...optional("id", text(env, "CUTIEPI_VOICE_MODEL")),
 		...optional("language", language),
@@ -313,7 +332,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 		port: integer(env, "CUTIEPI_PORT", 4717),
 		// No model is required here: a fresh install starts without one and gets it from the app.
 		model: {
-			...optional("baseUrl", text(env, "OPENAI_BASE_URL")),
+			...optional("baseUrl", address(env, "OPENAI_BASE_URL")),
 			...optional("apiKey", text(env, "OPENAI_API_KEY")),
 			...optional("id", text(env, "CUTIEPI_MODEL")),
 			contextWindow,

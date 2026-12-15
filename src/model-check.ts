@@ -18,19 +18,29 @@ export type ModelCheckResult = { ok: true; ms: number } | { ok: false; error: st
 
 const ERROR_BODY_CHARS = 300;
 
-/** What an endpoint said about a failed request, in one line. */
+/**
+ * What an endpoint said about a failed request, in one line: the HTTP status, and the message of
+ * a JSON error body (`error`, `error.message`, `message`). A body of any other kind is not
+ * quoted: the address is whatever a request named, and a test must not read pages out of it.
+ */
 export function describeFailure(status: number, body: string): string {
-	let detail = body.trim();
-	try {
-		const parsed = JSON.parse(body) as { error?: { message?: unknown } | string; message?: unknown };
-		const message = typeof parsed.error === "string" ? parsed.error : (parsed.error?.message ?? parsed.message);
-		if (typeof message === "string") detail = message;
-	} catch {
-		// Not JSON: the text itself.
-	}
-	detail = detail.replace(/\s+/g, " ").slice(0, ERROR_BODY_CHARS);
+	const detail = errorMessageOf(body, ["message"]).slice(0, ERROR_BODY_CHARS);
 	const what = status === 401 || status === 403 ? "the endpoint refused the API key" : status === 404 ? "the endpoint or the model was not found" : "the endpoint answered with an error";
 	return `${what} (HTTP ${status})${detail ? `: ${detail}` : ""}`;
+}
+
+/** The error message of a JSON error body, on one line. Empty for anything that is not one. */
+export function errorMessageOf(body: string, fields: readonly string[]): string {
+	try {
+		const parsed = JSON.parse(body) as Record<string, unknown> | null;
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return "";
+		const error = parsed.error;
+		const nested = typeof error === "object" && error !== null ? (error as { message?: unknown }).message : undefined;
+		const message = [error, nested, ...fields.map((field) => parsed[field])].find((value) => typeof value === "string");
+		return typeof message === "string" ? message.replace(/\s+/g, " ").trim() : "";
+	} catch {
+		return "";
+	}
 }
 
 /**

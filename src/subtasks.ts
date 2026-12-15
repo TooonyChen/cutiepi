@@ -22,6 +22,13 @@ export const subtaskCapRefusal = (live: number) =>
 export const subtasksRunning = (ids: readonly string[]) =>
 	`Your ${ids.length === 1 ? `subtask ${ids[0]} is` : `subtasks ${ids.join(", ")} are`} still running, so the task cannot be closed yet. ${ids.length === 1 ? "Its result comes" : "Their results come"} to you as a peer message: end your turn to wait, and answer a question from a subtask with reply. Then write the combined result and call report.`;
 
+/** What report answers while a subtask of the task is being started or reopened: it is not in the ledger as running yet. */
+export const SUBTASK_STARTING =
+	"One of your subtasks is being started or reopened right now, so the task cannot be closed yet. Its result comes to you as a peer message: end your turn to wait for it, then write the combined result and call report.";
+
+/** What delegate answers when the caller's task ended while the subtask's session was being created. */
+export const parentEndedMeanwhile = (parentId: string) => `Your task ${parentId} ended while the subtask was being started, so no subtask was started.`;
+
 /** What report answers while a subtask's result has arrived and has not been read yet. */
 export const UNREAD_SUBTASK_RESULT =
 	'The result of one of your subtasks has just arrived, in a peer message of type "result", and you have not read it yet. It comes right after this. Read it, put it into your result, then call report again.';

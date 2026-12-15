@@ -18,6 +18,8 @@ import {
 	parseModelFields,
 	resolveSettings,
 	sameJson,
+	sameOrigin,
+	SAVED_KEY_STAYS,
 	type SettingsView,
 	settingsView,
 	type TelegramStatus,
@@ -65,7 +67,7 @@ export class SettingsController {
 		private readonly checkTimeoutMs = 15_000,
 		private readonly listTimeoutMs = 10_000,
 		/** How the search test asks for the endpoint's search, and how long it waits. */
-		private readonly searchTest: { shape?: SearchShape; timeoutMs?: number } = {},
+		private readonly searchTest: { shape?: SearchShape; timeoutMs?: number; onRequest?: (payload: Record<string, unknown>) => void } = {},
 	) {
 		this.stored = store.read();
 		this.settings = resolveSettings(config, this.stored);
@@ -106,26 +108,40 @@ export class SettingsController {
 		this.stored = result.next;
 		this.settings = after;
 
+		// The change is saved. Every part hears of it, also when another part failed to take it.
+		const apply = async (what: string, run: () => void | Promise<void>) => {
+			try {
+				await run();
+			} catch (error) {
+				this.hooks.log(`settings: ${what} could not be applied, though the change is saved: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		};
 		if (!sameJson([before.main, before.background, before.checker], [after.main, after.background, after.checker])) {
-			this.hooks.applyModels(mainModel(after), backgroundModel(after), checkerModel(after));
-			const effort = (model: { effort: Effort | null; webSearch: string }) =>
-				[model.effort ? `effort ${model.effort}` : "", model.webSearch === "endpoint" ? "the endpoint's own web search" : ""].filter(Boolean).map((part) => ` (${part})`).join("");
-			this.hooks.log(
-				`settings: the model is now ${mainModel(after) ? `${after.main.id}${effort(after.main)}` : "not configured"}${after.background ? `, background tasks use ${after.background.id}${effort(after.background)}` : ""}${after.checker ? `, follow-up checks use ${after.checker.id}${effort(after.checker)}` : ""}`,
-			);
+			await apply("the models", () => {
+				this.hooks.applyModels(mainModel(after), backgroundModel(after), checkerModel(after));
+				const effort = (model: { effort: Effort | null; webSearch: string }) =>
+					[model.effort ? `effort ${model.effort}` : "", model.webSearch === "endpoint" ? "the endpoint's own web search" : ""].filter(Boolean).map((part) => ` (${part})`).join("");
+				this.hooks.log(
+					`settings: the model is now ${mainModel(after) ? `${after.main.id}${effort(after.main)}` : "not configured"}${after.background ? `, background tasks use ${after.background.id}${effort(after.background)}` : ""}${after.checker ? `, follow-up checks use ${after.checker.id}${effort(after.checker)}` : ""}`,
+				);
+			});
 		}
 		if (before.searchModel !== after.searchModel) {
-			this.hooks.applySearchModel(after.searchModel);
-			this.hooks.log(`settings: history search now uses ${after.searchModel}; the index is rebuilt on the next search`);
+			await apply("the search model", () => {
+				this.hooks.applySearchModel(after.searchModel);
+				this.hooks.log(`settings: history search now uses ${after.searchModel}; the index is rebuilt on the next search`);
+			});
 		}
 		if (before.quietHours !== after.quietHours || before.quietHoursTimezone !== after.quietHoursTimezone) {
-			this.hooks.applyQuietHours(after.quietHours, after.quietHoursTimezone);
-			this.hooks.log(`settings: quiet hours are now ${after.quietHours} (${after.quietHoursTimezone ?? "daemon local time"})`);
+			await apply("quiet hours", () => {
+				this.hooks.applyQuietHours(after.quietHours, after.quietHoursTimezone);
+				this.hooks.log(`settings: quiet hours are now ${after.quietHours} (${after.quietHoursTimezone ?? "daemon local time"})`);
+			});
 		}
 		// Speech to text reads the settings for every recording; there is nothing to restart.
-		if (!sameJson(before.voice, after.voice)) this.hooks.log(voiceChangeLine(after.voice));
-		if (!sameJson(before.telegram, after.telegram)) await this.hooks.applyTelegram(after.telegram.token, after.telegram.chatId);
-		this.hooks.changed();
+		if (!sameJson(before.voice, after.voice)) await apply("speech to text", () => this.hooks.log(voiceChangeLine(after.voice)));
+		if (!sameJson(before.telegram, after.telegram)) await apply("Telegram", () => this.hooks.applyTelegram(after.telegram.token, after.telegram.chatId));
+		await apply("the notice to clients", () => this.hooks.changed());
 		return { ok: true, view: await this.view() };
 	}
 
@@ -134,7 +150,8 @@ export class SettingsController {
 	 * the saved value for this call only. A background model that is not set up separately is
 	 * the main model, and one that is takes the main model's endpoint, key and effort where it
 	 * has none of its own (as resolveSettings does); a checker model the same, after the
-	 * background model.
+	 * background model. The saved key goes to the saved address only: a request that names an
+	 * address on another server has to bring that server's key.
 	 */
 	private requested(body: unknown, keys: readonly ("baseUrl" | "id" | "apiKey" | "effort")[], what: string): CheckedModel | Invalid {
 		if (typeof body !== "object" || body === null || Array.isArray(body)) return { invalid: true, error: "send a JSON object", field: "" };
@@ -147,6 +164,8 @@ export class SettingsController {
 		if (!parsed.ok) return { invalid: true, error: parsed.error, field: parsed.field };
 		const saved = modelIn(this.settings, raw.which);
 		const pick = <T>(override: T | null | undefined, fallback: T | null) => (override !== undefined ? override : fallback);
+		const elsewhere = typeof parsed.fields.baseUrl === "string" && !sameOrigin(parsed.fields.baseUrl, saved.baseUrl);
+		if (elsewhere && parsed.fields.apiKey === undefined && saved.apiKey) return { invalid: true, error: `apiKey: ${SAVED_KEY_STAYS}`, field: "apiKey" };
 		return {
 			baseUrl: pick(parsed.fields.baseUrl, saved.baseUrl),
 			id: pick(parsed.fields.id, saved.id),

@@ -171,9 +171,10 @@ test("checker: its own model saves to the checker slot; what it follows is backg
 test("manual: a name the endpoint does not list is typed and saved; a failed list says why and typing stays possible", async () => {
   const app = await open("./fixtures/AppModels.fixture.tsx", wide);
   await app.waitFor("id:model-main-pick");
-  // The endpoint cannot be reached: the list fails by the row.
+  // The endpoint typed cannot be reached: 接口 says why.
   await app.clear("id:model-main-baseUrl");
   await app.type("id:model-main-baseUrl", "https://down.example.test/v1");
+  await app.type("id:model-main-apiKey", "made-up-key-0006");
   await app.press("id:model-main-fetch");
   await app.waitFor("text:没取到模型列表：could not reach the endpoint: Unable to connect");
   await openPicker(app, "model-main-pick", "手动填写…");
@@ -192,12 +193,15 @@ test("endpoint: the saved address, the key never; 获取模型 and 测试连接 
   await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://llm.example.test/v1");
   expect(app.value("id:model-main-apiKey")).toBe("");
   expect(tree(app)).not.toContain("fake-main-key");
+  // The tests say they take what is typed and save nothing.
+  expect(app.shows("id:model-main-test-hint")).toBe(true);
+  expect(app.texts()).toContain("测试的是这里填的值，不会保存。");
   await app.clear("id:model-main-baseUrl");
   await app.type("id:model-main-baseUrl", "https://other.example.test/v1");
   await app.type("id:model-main-apiKey", "made-up-key-0003");
   await app.press("id:model-main-fetch");
   await app.waitUntil(() => calls(app).includes('POST /settings/models/list {"which":"main","baseUrl":"https://other.example.test/v1","apiKey":"<typed>"}'));
-  await app.waitFor("text:找到 44 个模型。");
+  await app.waitFor("text:用这里填的地址和密钥找到 44 个模型。在前台对话里从中选的模型，会在按「保存」时和它们一起保存。");
   // The main picker uses that list without fetching again.
   await openPicker(app, "model-main-pick", "example-reasoner");
   expect(calls(app).split("/settings/models/list").length).toBe(2);
@@ -345,4 +349,144 @@ test("phone: the pickers sit under the purpose's text and fit the screen", async
   await openPicker(app, "model-main-pick", "example-reasoner");
   await app.press("text:example-reasoner");
   await app.waitUntil(() => calls(app).includes('"id":"example-reasoner"'));
+});
+
+const draftNote = "用这里填的地址和密钥找到 44 个模型。在前台对话里从中选的模型，会在按「保存」时和它们一起保存。";
+const waiting = "还没保存：会和下面「接口」里的地址和密钥一起保存。";
+
+test("endpoint: a model chosen from the list of an address and key not saved waits for them and is saved with them", async () => {
+  const app = await open("./fixtures/AppModels.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://llm.example.test/v1");
+  await app.clear("id:model-main-baseUrl");
+  await app.type("id:model-main-baseUrl", "https://other.example.test/v1");
+  await app.type("id:model-main-apiKey", "made-up-key-0009");
+  await app.press("id:model-main-fetch");
+  await app.waitFor(`text:${draftNote}`);
+  // Chosen from that list: nothing is saved against the saved endpoint; the choice waits.
+  await openPicker(app, "model-main-pick", "example-reasoner");
+  await app.press("text:example-reasoner");
+  await app.waitFor(`text:${waiting}`);
+  expect(app.texts()).toContain("example-reasoner");
+  // Typing in the address or key again drops the list and the choice, which came from what was typed before.
+  await app.type("id:model-main-apiKey", "0");
+  await app.waitUntil(() => !app.shows(`text:${waiting}`));
+  expect(app.shows(`text:${draftNote}`)).toBe(false);
+  expect(app.texts()).toContain("example-large");
+  await app.press("id:model-main-fetch");
+  await app.waitFor(`text:${draftNote}`);
+  await openPicker(app, "model-main-pick", "example-reasoner");
+  await app.press("text:example-reasoner");
+  await app.waitFor(`text:${waiting}`);
+  // The effort waits with it, from the waiting model's own levels.
+  await openPicker(app, "model-main-effort", "ultra");
+  await app.press("text:ultra");
+  await app.wait(200);
+  // Background tasks still run on the saved endpoint: their picker asks for its list, not the typed one.
+  await openPicker(app, "model-background-pick", "example-small");
+  await app.waitUntil(() => calls(app).includes('POST /settings/models/list {"which":"background"}'));
+  await app.keyboard.press("Escape");
+  // 测试连接 tests the waiting model on what is typed.
+  await app.press("id:model-main-test");
+  await app.waitUntil(() =>
+    calls(app).includes('POST /settings/models/test {"which":"main","id":"example-reasoner","baseUrl":"https://other.example.test/v1","apiKey":"<typed>"}'),
+  );
+  expect(calls(app)).not.toContain("PATCH");
+  // Saved together, in one change.
+  await app.press("id:model-main-save");
+  await app.waitUntil(() =>
+    calls(app).includes(
+      'PATCH /settings {"models":{"main":{"baseUrl":"https://other.example.test/v1","apiKey":"<typed>","id":"example-reasoner","efforts":["low","medium","high","xhigh","max","ultra"],"contextWindow":1000000,"maxTokens":128000,"effort":"ultra"}}}',
+    ),
+  );
+  expect(calls(app).split("PATCH").length).toBe(2);
+  await app.waitUntil(() => !app.shows(`text:${waiting}`));
+  expect(app.texts()).toContain("example-reasoner");
+  expect(app.texts()).toContain("ultra");
+  // The saved endpoint is another one now: the picker asks for its list again.
+  expect(calls(app)).not.toContain('POST /settings/models/list {"which":"main"}');
+  await openPicker(app, "model-main-pick", "example-large");
+  await app.waitUntil(() => calls(app).includes('POST /settings/models/list {"which":"main"}'));
+});
+
+test("endpoint: the list kept for the saved endpoint goes when another client saves another address", async () => {
+  const app = await open("./fixtures/AppModelsMoved.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://llm.example.test/v1");
+  await openPicker(app, "model-main-pick", "example-reasoner");
+  await app.keyboard.press("Escape");
+  const listed = () => calls(app).split('POST /settings/models/list {"which":"main"}').length - 1;
+  expect(listed()).toBe(1);
+  // Opened again on the same endpoint, the kept list serves.
+  await openPicker(app, "model-main-pick", "example-reasoner");
+  await app.keyboard.press("Escape");
+  expect(listed()).toBe(1);
+  // Another client saves another address (while 测试连接 runs here).
+  await app.press("id:model-main-test");
+  await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://moved.example.test/v1");
+  await openPicker(app, "model-main-pick", "example-reasoner");
+  await app.waitUntil(() => listed() === 2);
+  await app.keyboard.press("Escape");
+  // So do the purposes that follow its endpoint.
+  await openPicker(app, "model-background-pick", "example-reasoner");
+  await app.keyboard.press("Escape");
+  expect(calls(app)).not.toContain('POST /settings/models/list {"which":"background"}');
+});
+
+test("endpoint: 保存 sends only what was changed, also after another client saved another address", async () => {
+  const app = await open("./fixtures/AppModelsMoved.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://llm.example.test/v1");
+  // A key typed alone: the address was not touched, so it follows the one another client saves.
+  await app.type("id:model-main-apiKey", "made-up-key-0007");
+  await app.press("id:model-main-test");
+  await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://moved.example.test/v1");
+  expect(app.value("id:model-main-apiKey")).toBe("made-up-key-0007");
+  await app.press("id:model-main-save");
+  await app.waitUntil(() => calls(app).includes('PATCH /settings {"models":{"main":{"apiKey":"<typed>"}}}'));
+  expect(calls(app)).not.toContain('PATCH /settings {"models":{"main":{"baseUrl"');
+  await app.waitUntil(() => app.value("id:model-main-apiKey") === "");
+  expect(app.value("id:model-main-baseUrl")).toBe("https://moved.example.test/v1");
+  // An address being typed stays the person's when another client saves one, and is what is saved.
+  await app.clear("id:model-main-baseUrl");
+  await app.type("id:model-main-baseUrl", "https://moved.example.test/v2");
+  await app.press("id:model-main-test");
+  await app.wait(300);
+  expect(app.value("id:model-main-baseUrl")).toBe("https://moved.example.test/v2");
+  await app.press("id:model-main-save");
+  await app.waitUntil(() => calls(app).includes('PATCH /settings {"models":{"main":{"baseUrl":"https://moved.example.test/v2"}}}'));
+});
+
+test("tests: an address on another origin without its own key is refused by the daemon, said under the key field in the app's words", async () => {
+  const app = await open("./fixtures/AppModels.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://llm.example.test/v1");
+  await app.clear("id:model-main-baseUrl");
+  await app.type("id:model-main-baseUrl", "https://other.example.test/v1");
+  const needsKey = "这个地址要填它自己的密钥：已保存的密钥只会发给已保存的地址。请填这个地址的密钥。";
+  for (const [button, route] of [["model-main-test", "test"], ["model-main-fetch", "list"], ["model-main-search-test", "search-test"]] as const) {
+    await app.press(`id:${button}`);
+    await app.waitUntil(() => calls(app).includes(`POST /settings/models/${route} {"which":"main"`));
+    await app.waitFor(`text:${needsKey}`);
+    // Under the key field only, and not in the daemon's words nor as a malformed key.
+    expect(app.count(`text:${needsKey}`)).toBe(1);
+    expect(tree(app)).not.toContain("saved key is only sent");
+    expect(app.shows("text:密钥里不能有空格。")).toBe(false);
+    // Typing clears it for the next button.
+    await app.type("id:model-main-baseUrl", "/");
+    await app.waitUntil(() => !app.shows(`text:${needsKey}`));
+  }
+  // With its own key the same address is tested.
+  await app.type("id:model-main-apiKey", "made-up-key-0008");
+  await app.press("id:model-main-test");
+  await app.waitFor("text:连上了，用时 840 毫秒。");
+  // On the saved address's origin the saved key goes with it: no key needed.
+  const same = await open("./fixtures/AppModels.fixture.tsx", wide);
+  await same.waitUntil(() => same.value("id:model-main-baseUrl") === "https://llm.example.test/v1");
+  await same.type("id:model-main-baseUrl", "/beta");
+  await same.press("id:model-main-test");
+  await same.waitFor("text:连上了，用时 840 毫秒。");
+  // A purpose's own endpoint the same way.
+  await app.press("id:model-background-advanced-toggle");
+  await app.waitFor("id:model-background-baseUrl");
+  await app.type("id:model-background-baseUrl", "https://elsewhere.example.test/v1");
+  await app.press("id:model-background-test");
+  await app.waitFor(`text:${needsKey}`);
+  expect(tree(app)).not.toContain("saved key is only sent");
 });

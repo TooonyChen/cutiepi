@@ -555,19 +555,25 @@ export interface ConnectorTool {
   checker: boolean;
 }
 
+/** A header or a variable of a connector as the daemon shows it: its name, and that a value is set. */
+export interface ConnectorSecretName {
+  name: string;
+  set: true;
+}
+
 /** A connector as the daemon shows it. Secret values are never returned: only names, and whether a secret is set. */
 export interface ConnectorView {
   name: string;
   title: string;
   kind: "remote" | "local";
   url?: string;
-  /** The names of the headers it sends. */
-  headers?: string[];
+  /** The headers it sends, by name; a value is never returned. */
+  headers?: ConnectorSecretName[];
   oauth?: { clientId?: string; clientSecretSet?: boolean; scope?: string; callbackPort?: number };
   command?: string;
   args?: string[];
   /** The names of its variables. */
-  env?: string[];
+  env?: ConnectorSecretName[];
   enabled: boolean;
   sessions: { background: boolean; checker: boolean; front: boolean };
   outward: "annotations" | "all";

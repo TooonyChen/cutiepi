@@ -22,7 +22,7 @@ Everything the daemon persists is under `~/.cutiepi` (override with `CUTIEPI_DAT
 | `browser/` | The browser's profile (cookies, logins), the page snapshots its tools write, and the token of the live view |
 | `logs/browser.log` | Output of the display, the tool server and the live view |
 | `logs/model-calls.jsonl` | One line per model call event: sent, HTTP status, first piece of the stream, how it ended, retries, turns that were stopped. No prompts and no replies |
-| `logs/requests.jsonl` | Every outgoing model request, when `CUTIEPI_LOG_REQUESTS=1` |
+| `logs/requests.jsonl` | Every outgoing model request, when `CUTIEPI_LOG_REQUESTS=1`: the sessions' own, and each call to the endpoint's web search (`web_search`, `search-test`). Never a speech to text request, which carries a recording |
 | `pi-agent/` | Pi's own agent directory, kept apart from `~/.pi` |
 
 The runtime, not any agent, ends a background session that exceeds its time limit or token budget, and refuses new ones past the cap on live sessions. The limits are listed in `.env.example`.

@@ -161,6 +161,24 @@ test("one flow per connector: a new start replaces the old one, whose address is
 	expect((await api("POST", "/connectors/mail/sign-in/complete", { url: firstLanded })).json.code).toBe("no_flow");
 });
 
+test("a sign-in whose server names an authorization server on a local address is refused, and that address is never asked", async () => {
+	const hits: string[] = [];
+	const other = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => (hits.push(new URL(request.url).pathname), Response.json({})) });
+	try {
+		await mcp.stop();
+		mcp = startFakeMcp({ oauth: true, authorizationServer: `http://127.0.0.1:${other.port}` });
+		await start();
+		await addMail();
+		const refused = await api("POST", "/connectors/mail/sign-in");
+		expect(refused.status).toBe(502);
+		expect(refused.json.code).toBe("failed");
+		expect(refused.json.detail).toContain("not reached");
+		expect(hits).toEqual([]);
+	} finally {
+		await other.stop(true);
+	}
+});
+
 test("a local connector, or one with its own Authorization header, has no sign-in", async () => {
 	await start();
 	await api("POST", "/connectors", { name: "keyed", kind: "remote", url: mcp.url, headers: { Authorization: "Bearer x" } });
@@ -179,6 +197,27 @@ test("a flow ends after its time limit", async () => {
 	const landed = await mcp.oauth.approve(started.authorizationUrl);
 	await Bun.sleep(300);
 	expect(await signIn.complete("mail", landed)).toEqual({ refused: "no_flow" });
+	signIn.stop();
+});
+
+test("two starts at the same moment leave one flow: the earlier one is refused and its callback server is gone", async () => {
+	const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
+	const port = probe.port as number;
+	await probe.stop(true);
+	const auth = new ConnectorAuthStore(join(dataDir, "auth.json"));
+	const connector: StoredConnector = { name: "mail", title: "Mail", kind: "remote", url: mcp.url, oauth: { callbackPort: port }, enabled: true, background: true, checker: false, outward: "annotations", createdAt: "", updatedAt: "" };
+	const signIn = new ConnectorSignIn({ auth, connector: () => connector, signedIn: () => {}, changed: () => {}, redact: (text) => text, log: () => {} });
+	const [first, second] = await Promise.all([signIn.start("mail"), signIn.start("mail")]);
+	expect(first).toMatchObject({ refused: "failed", detail: expect.stringContaining("replaced") });
+	// The later start got the fixed port, which the earlier one had to give back first.
+	if (!("authorizationUrl" in second)) throw new Error(`expected the browser step, got ${JSON.stringify(second)}`);
+	expect(new URL(second.redirectUrl).port).toBe(String(port));
+	expect(signIn.pending("mail")).toBeDefined();
+	// Cancelling leaves nothing listening: the port can be taken again.
+	expect(signIn.cancel("mail")).toBe(true);
+	await Bun.sleep(50);
+	const again = Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response("") });
+	await again.stop(true);
 	signIn.stop();
 });
 

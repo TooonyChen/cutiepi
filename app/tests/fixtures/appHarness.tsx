@@ -26,6 +26,8 @@ export function mountApp(
     controls?: Record<string, (daemon: ReturnType<typeof createFakeDaemon>) => void>;
     /** Give the app the fake microphone (speech to text). */
     microphone?: boolean;
+    /** The browser keeps the microphone from the page: it is not in a secure context. */
+    insecure?: boolean;
   } = {},
 ) {
   const daemon = createFakeDaemon();
@@ -35,6 +37,7 @@ export function mountApp(
     api: createApi(connection, daemon.fetchImpl),
     openSocket: daemon.openSocket,
     ...(options.microphone ? { recorder: daemon.recorder.recorder } : {}),
+    ...(options.insecure ? { recorderMissing: "insecure" as const } : {}),
   });
   const calls = signal("");
   // What the app asked the daemon for, and what it asked of the app around it (save, forget).
@@ -107,6 +110,8 @@ export const appControls: Record<string, (daemon: Daemon) => void> = {
     daemon.taskDelta("t4", "我比较了三家，");
     daemon.taskDelta("t4", "A 最便宜。");
   },
+  // A message that is a tool call alone often starts with a line break and no words.
+  blankDelta: (daemon) => daemon.taskDelta("t4", "\n\n"),
   said: (daemon) => daemon.putEntry("t4", { n: daemon.nextN("t4"), at: new Date().toISOString(), kind: "assistant", text: "我比较了三家，A 最便宜。" }),
   step: (daemon) => nextStep(daemon, "<script>alert(1)</script> & **not bold**"),
   // The connection drops; while it is down the task writes two entries nobody is told about.

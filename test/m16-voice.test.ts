@@ -111,6 +111,11 @@ test("media types are normalised, and a format the style cannot take is refused 
 		expect(checked.ok).toBe(false);
 		if (!checked.ok) expect(checked.reason).toContain("Record webm with opus");
 	}
+	// What the bytes say wins over a label that disagrees; bytes that say nothing leave it to the label.
+	expect(checkFormat("qwen", "audio/webm", testTone())).toMatchObject({ ok: true, format: "wav", mediaType: "audio/wav" });
+	expect(checkFormat("qwen", "audio/wav", OGG)).toMatchObject({ ok: true, format: "ogg" });
+	expect(checkFormat("qwen", "audio/opus", OGG)).toMatchObject({ ok: true, mediaType: "audio/ogg" });
+	expect(checkFormat("qwen", "audio/amr", new Uint8Array(64))).toMatchObject({ ok: true, format: "amr" });
 	// A self-hosted server decides for itself.
 	expect(checkFormat("openai", "audio/mp4", MP4)).toMatchObject({ ok: true, mediaType: "audio/mp4" });
 	expect(checkFormat("qwen", "text/plain", WEBM).ok).toBe(false);
@@ -121,6 +126,12 @@ test("the length of a WAV is read from its header", () => {
 	expect(wavSeconds(testTone())).toBeCloseTo(0.5, 3);
 	expect(wavSeconds(wav(301))).toBeCloseTo(301, 3);
 	expect(wavSeconds(WEBM)).toBeUndefined();
+	// A recorder that streams leaves a placeholder for the size: the bytes that are there count.
+	for (const placeholder of [0, 0xffffffff]) {
+		const streamed = wav(301);
+		new DataView(streamed.buffer).setUint32(40, placeholder, true);
+		expect(wavSeconds(streamed)).toBeCloseTo(301, 3);
+	}
 });
 
 // ---------- the transcriber ----------
@@ -391,6 +402,12 @@ test("each refusal has its code, and the limits are checked before the provider 
 	const tooLong = await upload(wav(301), "audio/wav");
 	expect([tooLong.status, tooLong.body.code]).toEqual([413, "too_large"]);
 	expect(tooLong.body.reason).toContain("5 minutes");
+	// The length is measured on what the bytes are, whatever the label, and with a streamed header.
+	const mislabelled = await upload(wav(301), "audio/webm");
+	expect([mislabelled.status, mislabelled.body.code]).toEqual([413, "too_large"]);
+	const streamed = wav(301);
+	new DataView(streamed.buffer).setUint32(40, 0, true);
+	expect((await upload(streamed, "audio/wav")).body.code).toBe("too_large");
 	const safari = await upload(MP4, "audio/mp4");
 	expect([safari.status, safari.body.code]).toEqual([415, "unsupported_format"]);
 	expect(safari.body.reason).toContain("Record webm with opus");
@@ -441,6 +458,44 @@ test("the voice test sends a short tone made in code and reports ok or the error
 	// Testing saved nothing.
 	expect((await api("/settings")).body.voice).toMatchObject({ style: "qwen", apiKeySet: true });
 	expect(logLines.join("\n")).not.toContain(OTHER_VOICE_KEY.slice(0, 10));
+});
+
+test("the voice test never sends the saved key to another server, and never quotes a page of the address it tested", async () => {
+	await start(configured());
+	const seen: Array<string | null> = [];
+	const other = Bun.serve({
+		port: 0,
+		fetch: (request) => {
+			seen.push(request.headers.get("authorization"));
+			return new Response("PRIVATE-PAGE-TEXT of an internal service", { status: 400 });
+		},
+	});
+	try {
+		const elsewhere = `http://127.0.0.1:${other.port}/v1`;
+		// The saved style is qwen, which needs a key: the request has to bring the other server's.
+		const refused = await api("/settings/voice/test", "POST", { baseUrl: elsewhere });
+		expect(refused.status).toBe(400);
+		expect(refused.body.field).toBe("apiKey");
+		expect(seen).toEqual([]);
+		// A self-hosted server may need no key: it is asked without the saved one.
+		const keyless = await api("/settings/voice/test", "POST", { baseUrl: elsewhere, style: "openai", id: "local-asr" });
+		expect(keyless.body).toMatchObject({ ok: false, code: "provider_refused" });
+		expect(seen).toEqual([null]);
+		expect(keyless.text).not.toContain("PRIVATE-PAGE-TEXT");
+		// With its own key the other server is tested, and still only the status comes back.
+		const own = await api("/settings/voice/test", "POST", { baseUrl: elsewhere, apiKey: OTHER_VOICE_KEY });
+		expect(seen.at(-1)).toBe(`Bearer ${OTHER_VOICE_KEY}`);
+		expect(own.body.error).toContain("HTTP 400");
+		expect(own.text).not.toContain("PRIVATE-PAGE-TEXT");
+		expect(seen.join("\n")).not.toContain(VOICE_KEY);
+		expect(logLines.join("\n")).not.toContain("PRIVATE-PAGE-TEXT");
+		// Another path on the saved server is the saved address: the saved key goes with it.
+		asr.requiredKey = VOICE_KEY;
+		asr.reply = { text: "" };
+		expect((await api("/settings/voice/test", "POST", { baseUrl: `${asr.url}/` })).body.ok).toBe(true);
+	} finally {
+		await other.stop(true);
+	}
 });
 
 test("a change of the voice settings applies to the next recording, without a restart", async () => {

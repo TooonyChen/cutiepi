@@ -4,7 +4,7 @@
 // The store creates one per open page and routes the socket's task events to it.
 // No UI here.
 
-import { batch, signal } from "nsh";
+import { batch, computed, signal } from "nsh";
 import { type Api, ApiError } from "./api";
 import type { ClientEvent, TaskEntry, TaskView } from "./types";
 
@@ -19,12 +19,16 @@ export type TaskOutcome = "answered" | "steered" | "reopened";
 /** What a message to the task came to. On a refusal `code` is the daemon's (docs/api.md) and `reason` its English text. */
 export type TaskSendResult =
   | { ok: true; outcome: TaskOutcome; questionId?: string }
-  | { ok: false; code?: string; reason: string; tooOld?: boolean };
+  | { ok: false; code?: string; reason: string };
 
 /** A message the person sent that no entry shows yet. */
 export interface PendingTaskMessage {
   key: string;
   text: string;
+  /** The newest entry known when it was sent: only a later entry can be the one that shows it. */
+  after: number;
+  /** The question it answers, when it was sent as an answer. */
+  questionId?: string;
 }
 
 export interface TaskConversationDeps {
@@ -42,11 +46,46 @@ export type TaskConversation = ReturnType<typeof createTaskConversation>;
 
 const byN = (a: TaskEntry, b: TaskEntry) => a.n - b.n;
 
-/** The person's own words, as an entry shows them: a direct message, or an answer they gave. */
-function personText(entry: TaskEntry): string | undefined {
-  if (entry.kind === "person") return entry.text;
-  if (entry.kind === "answer" && entry.answeredBy === "person") return entry.text;
-  return undefined;
+/** What the daemon puts in place of one of its own secrets in an entry's text. */
+const REDACTED = "[redacted]";
+
+/**
+ * Whether an entry's text can be what was sent. The daemon cuts a long text (`truncated`) and
+ * replaces its own secrets with [redacted], so the entry may hold less than was sent: the parts
+ * between the replacements must be there in order, from the start, and to the end unless cut.
+ */
+export function showsSent(entryText: string, truncated: boolean, sent: string): boolean {
+  if (entryText.trim() === sent) return true;
+  const parts = (truncated ? entryText.trimStart() : entryText.trim()).split(REDACTED);
+  if (parts.length === 1 && !truncated) return false;
+  const first = parts[0] as string;
+  if (!sent.startsWith(first)) return false;
+  let at = first.length;
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i] as string;
+    const last = i === parts.length - 1;
+    // A secret is never empty, so the next part starts at least one character on.
+    if (last && !truncated) return sent.length - part.length > at && sent.endsWith(part);
+    const found = sent.indexOf(part, at + 1);
+    if (found < 0) return false;
+    at = found + part.length;
+  }
+  return true;
+}
+
+/**
+ * Whether a new entry is the one that shows a message sent here: it came after the message was
+ * sent, and it is the answer to the question the message answered, or the person's words with
+ * the text sent (as far as the daemon shows it).
+ */
+function settles(entry: TaskEntry, sent: PendingTaskMessage): boolean {
+  if (entry.n <= sent.after) return false;
+  if (entry.kind === "answer" && entry.answeredBy === "person") {
+    if (sent.questionId !== undefined && entry.questionId !== undefined) return entry.questionId === sent.questionId;
+    return showsSent(entry.text, false, sent.text);
+  }
+  if (entry.kind === "person") return showsSent(entry.text, entry.truncated === true, sent.text);
+  return false;
 }
 
 export function createTaskConversation(deps: TaskConversationDeps, id: string) {
@@ -58,8 +97,26 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
   const entries = signal<TaskEntry[]>([]);
   const hasOlder = signal(false);
   const loadingOlder = signal(false);
-  /** What the session is writing now, from the deltas; the next assistant entry replaces it. */
-  const streaming = signal<string | null>(null);
+  /** The pieces of the message the session is writing now, as they came; null between messages. */
+  const written = signal<string | null>(null);
+  /**
+   * What the session is writing now, to show: null between messages, and while only blank
+   * space has come (a message that is a tool call alone often starts with a line break).
+   */
+  const streaming = computed(() => {
+    const text = written();
+    return text !== null && text.trim() !== "" ? text : null;
+  });
+  /**
+   * The text shown may lack its beginning: the socket came back and nothing has yet said that
+   * the message that was being written has ended, so the pieces coming now may be its tail.
+   */
+  const streamingPartial = signal(false);
+  /** The message being written has ended (an entry after it, or the task no longer works). */
+  const endMessage = () => {
+    written.set(null);
+    streamingPartial.set(false);
+  };
   const pending = signal<PendingTaskMessage[]>([]);
   let closed = false;
   let loading: Promise<void> | null = null;
@@ -81,6 +138,8 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
     if (incoming.length === 0) return;
     batch(() => {
       const known = new Map(entries().map((e) => [e.n, e]));
+      const newest = entries().at(-1)?.n ?? 0;
+      let ended = false;
       let waiting = pending();
       for (const entry of incoming) {
         if (typeof entry?.n !== "number") continue;
@@ -92,14 +151,18 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
              ((previous.status === "ok" || previous.status === "error") && entry.status === "interrupted"))) continue;
         const fresh = previous === undefined;
         known.set(entry.n, entry);
-        const text = fresh ? personText(entry) : undefined;
-        if (text !== undefined) {
-          const i = waiting.findIndex((p) => p.text === text.trim());
+        // An entry after all those known comes once the message being written is over: its
+        // own text as an entry, a step it called, a result, or someone else's words. Entries up
+        // to the follow acknowledgement were there before any piece now shown was sent.
+        if (fresh && entry.n > Math.max(newest, followThrough)) ended = true;
+        if (fresh) {
+          const i = waiting.findIndex((p) => settles(entry, p));
           if (i >= 0) waiting = [...waiting.slice(0, i), ...waiting.slice(i + 1)];
         }
       }
       entries.set([...known.values()].sort(byN));
       pending.set(waiting);
+      if (ended) endMessage();
     });
   }
 
@@ -209,6 +272,7 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
     hasOlder,
     loadingOlder,
     streaming,
+    streamingPartial,
     pending,
 
     /** Follows the task on the socket and fetches its newest page. */
@@ -239,7 +303,8 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
       const text = raw.trim();
       if (!text) return { ok: false, reason: "empty" };
       const key = `tp${++seq}`;
-      pending.set([...pending(), { key, text }]);
+      const after = entries().at(-1)?.n ?? 0;
+      pending.set([...pending(), { key, text, after, ...(questionId !== undefined ? { questionId } : {}) }]);
       try {
         const answer = questionId === undefined ? await deps.api.postTaskContinuation(id, text) : await deps.api.postTaskAnswer(id, questionId, text);
         // The entry that shows it arrives on the socket; without one, the next catch-up brings it.
@@ -255,10 +320,18 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
         return { ok: false, reason: err instanceof Error ? err.message : String(err) };
       }
     },
-    /** Stops following. */
+    /** Stops following. Closing again, or after `detach`, sends nothing. */
     close() {
+      if (closed) return;
       closed = true;
       deps.send({ type: "unfollow_task", taskId: id });
+    },
+    /**
+     * Ends this conversation without unfollowing: another one for the same task takes its
+     * place on the socket, and the daemon follows a task once per client.
+     */
+    detach() {
+      closed = true;
     },
 
     // The store's socket events for this task.
@@ -278,24 +351,30 @@ export function createTaskConversation(deps: TaskConversationDeps, id: string) {
     onEntry(entry: TaskEntry) {
       batch(() => {
         merge([entry]);
-        if (entry.kind === "assistant") streaming.set(null);
+        if (entry.kind === "assistant") endMessage();
       });
     },
     onDelta(text: string) {
-      streaming.set((streaming() ?? "") + text);
+      written.set((written() ?? "") + text);
     },
     onTask(view: TaskView) {
       taskVersion++;
-      task.set(view);
+      batch(() => {
+        task.set(view);
+        // A task that finished, was stopped or waits for an answer writes nothing more.
+        if (view.status !== "running" || view.waiting) endMessage();
+      });
     },
     /** The socket is open again: follow again and fetch what was missed. */
     onReconnect() {
-      streaming.set(null);
+      // What was shown is dropped; pieces that come before the next entry may be a message's tail.
+      written.set(null);
+      streamingPartial.set(true);
       reconnectOnNextAck = true;
       deps.send({ type: "follow_task", taskId: id });
     },
     onDisconnect() {
-      streaming.set(null);
+      written.set(null);
     },
   };
 }

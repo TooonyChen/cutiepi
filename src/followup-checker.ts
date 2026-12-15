@@ -8,7 +8,8 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { EVIDENCE_MAX_ITEMS, type HandedVerdict } from "./followups.ts";
@@ -123,16 +124,42 @@ export function createVerdictTool(collector: VerdictCollector): ExtensionFactory
 }
 
 /**
- * Pi resolves a tool's path like this: a leading "@" is dropped, "~" is the home directory,
- * and a relative path is relative to the working directory. A symbolic link is followed,
- * so a link inside the workspace cannot lead out of it.
+ * Pi resolves a tool's path like this (its utils/paths.js and core/tools/path-utils.js, see
+ * docs/pi-facts.md): a Unicode space becomes a plain one, a leading "@" is dropped, "~" is the
+ * home directory, a file:// address is its path, and a relative path is relative to the working
+ * directory. The guard does the same first, so that it checks the path Pi will open and not
+ * the one that was written.
  */
-function resolvedPath(raw: string, cwd: string): string {
-	let path = raw.trim().replace(/^@/, "");
+const PI_UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+
+function piPath(raw: string, cwd: string): string {
+	let path = raw.trim().replace(PI_UNICODE_SPACES, " ").replace(/^@/, "");
 	if (path === "~") path = homedir();
 	else if (path.startsWith("~/")) path = resolve(homedir(), path.slice(2));
-	const absolute = resolve(cwd, path || ".");
-	return existsSync(absolute) ? realpathSync(absolute) : absolute;
+	// Throws for an address that names no local file; the guard refuses the call then.
+	if (/^file:\/\//.test(path)) path = fileURLToPath(path);
+	return resolve(cwd, path || ".");
+}
+
+/**
+ * When the file is not there, Pi's read tries other spellings of the whole path before it gives
+ * up: a narrow space before AM or PM, the decomposed form, a curly apostrophe, and the last two
+ * together. Any of them may be the file that is opened.
+ */
+function piReadSpellings(path: string): string[] {
+	const decomposed = path.normalize("NFD");
+	const curly = (text: string) => text.replace(/'/g, "\u2019");
+	return [path.replace(/ (AM|PM)\./gi, "\u202F$1."), decomposed, curly(path), curly(decomposed)].filter((spelling) => spelling !== path);
+}
+
+/**
+ * Where a path really leads: every symbolic link in it followed, also when its last parts do
+ * not exist yet, so a link inside the workspace cannot lead out of it.
+ */
+function realPath(absolute: string): string {
+	if (existsSync(absolute)) return realpathSync(absolute);
+	const parent = dirname(absolute);
+	return parent === absolute ? absolute : join(realPath(parent), basename(absolute));
 }
 
 const inside = (path: string, root: string) => {
@@ -141,11 +168,27 @@ const inside = (path: string, root: string) => {
 };
 
 /**
+ * The path a file tool may be given in place of `given`, or undefined when it, or a spelling of
+ * it that Pi would open, leads out of `root`. What is returned is absolute and already in Pi's
+ * form, so Pi resolves it to itself.
+ */
+function allowedPath(given: string, root: string): string | undefined {
+	let path: string;
+	try {
+		path = piPath(given, root);
+	} catch {
+		return undefined;
+	}
+	const opened = existsSync(path) ? [path] : [path, ...piReadSpellings(path).filter((spelling) => existsSync(spelling))];
+	return opened.every((candidate) => inside(realPath(candidate), root)) ? path : undefined;
+}
+
+/**
  * The guard on every tool call of a checker. A tool outside `allowed` is refused, whatever
  * attached it. The file tools may only look inside `workspace`, the folder background tasks
  * work in: the data directory around it holds the keys, and a checker reads pages that may
- * try to talk it into fetching an address with a secret in it. The path a file tool gets is
- * replaced by the one checked, so what runs is what was allowed. Put it last among the
+ * try to talk it into fetching an address with a secret in it. The path is first put in the
+ * form Pi gives it, and the file tool gets the one checked, so what runs is what was allowed. Put it last among the
  * extensions, so that it sees each call as it will run.
  */
 export function checkerGuard(allowed: readonly string[], workspace: string): ExtensionFactory {
@@ -158,8 +201,8 @@ export function checkerGuard(allowed: readonly string[], workspace: string): Ext
 			if (!(CHECKER_FILE_TOOLS as readonly string[]).includes(event.toolName)) return undefined;
 			const input = event.input as { path?: unknown };
 			const given = typeof input.path === "string" ? input.path : ".";
-			const path = resolvedPath(given, root);
-			if (!inside(path, root)) return { block: true, reason: `${given} is outside the workspace (${root}); the follow-up checker reads files only there.` };
+			const path = allowedPath(given, root);
+			if (path === undefined) return { block: true, reason: `${given} is outside the workspace (${root}); the follow-up checker reads files only there.` };
 			input.path = path;
 			return undefined;
 		});
@@ -184,7 +227,7 @@ export function checkerSessionSpec(options: {
 	 * tool list and the guard's list, their extensions come before the guard, and the note is added
 	 * to the prompt. Absent: no connector tools, and the prompt is unchanged.
 	 */
-	connectors?: { tools: string[]; extensions: ExtensionFactory[]; note: string };
+	connectors?: { tools: string[]; extensions: ExtensionFactory[]; note: string; close?: () => Promise<void> };
 }): SessionSpec {
 	const tools = [...checkerTools({ search: options.search }), ...(options.connectors?.tools ?? [])];
 	return {
@@ -193,6 +236,8 @@ export function checkerSessionSpec(options: {
 		tools,
 		contextFiles: false,
 		persist: false,
+		// The check's connections to its connectors end with it, a local connector's program included.
+		...(options.connectors?.close ? { beforeDispose: options.connectors.close } : {}),
 		extensions: [options.web, createVerdictTool(options.collector), ...(options.connectors?.extensions ?? []), ...(options.observers ?? []), checkerGuard(tools, options.workspace)],
 	};
 }

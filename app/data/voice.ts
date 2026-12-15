@@ -5,7 +5,7 @@
 
 import { computed, signal } from "nsh";
 import { type Api, ApiError } from "./api";
-import { type Recorder, RecorderError, type RecordingSession } from "./recorder";
+import { type Recorder, RecorderError, type RecorderMissing, type RecordingSession } from "./recorder";
 import type { Scheduler } from "./store";
 import type { VoiceView } from "./types";
 
@@ -29,7 +29,14 @@ const BYTES_SHARE = 0.95;
 
 export type Voice = ReturnType<typeof createVoice>;
 
-export function createVoice(deps: { api: Api; recorder: Recorder | undefined; settings: () => VoiceView | undefined; clock: Scheduler }) {
+export function createVoice(deps: {
+  api: Api;
+  recorder: Recorder | undefined;
+  /** Why there is no recorder, when the person can do something about it. */
+  missing?: RecorderMissing | undefined;
+  settings: () => VoiceView | undefined;
+  clock: Scheduler;
+}) {
   const phase = signal<VoicePhase>("idle");
   /** Seconds recorded so far. */
   const seconds = signal(0);
@@ -105,6 +112,11 @@ export function createVoice(deps: { api: Api; recorder: Recorder | undefined; se
     seconds,
     /** The daemon has speech to text (its settings say so) and this platform can record. */
     available: computed(() => !!deps.recorder && deps.settings() !== undefined),
+    /**
+     * The daemon has speech to text, but the browser keeps the microphone from this page: it
+     * was not loaded over https or from localhost. The composer says so instead of showing nothing.
+     */
+    blocked: computed(() => !deps.recorder && deps.missing === "insecure" && deps.settings() !== undefined),
     /** Speech to text is set up on the daemon. */
     ready: computed(() => deps.settings()?.ready === true),
     owns: (owner: VoiceListener) => listener === owner,

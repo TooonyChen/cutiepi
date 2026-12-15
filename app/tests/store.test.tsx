@@ -1307,3 +1307,24 @@ test("an explicitly closed native reader does not forward an already pending rea
   expect(received).toEqual([]);
   expect(disconnects).toBe(0);
 });
+
+test("a task opened again keeps being followed when the page it replaced closes late", async () => {
+  const { store, sockets } = setup();
+  store.start();
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 0 });
+  await flush();
+  const first = store.openTask("t1");
+  const second = store.openTask("t1");
+  await flush();
+  const sentBefore = sockets.last().sent.length;
+  first.close();
+  first.close();
+  expect(sockets.last().sent.slice(sentBefore)).toEqual([]);
+  // The live events still reach the conversation on screen.
+  sockets.emit({ type: "task_delta", taskId: "t1", text: "still here" });
+  expect(second.streaming()).toBe("still here");
+  second.close();
+  second.close();
+  expect(sockets.last().sent.slice(sentBefore).map((text) => JSON.parse(text))).toEqual([{ type: "unfollow_task", taskId: "t1" }]);
+  store.stop();
+});
