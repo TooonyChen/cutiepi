@@ -8,7 +8,7 @@ import { type PrefsStore, loadPrefs } from "./data/prefs";
 import { defaultAddress, forgetConnection, loadConnection, saveConnection } from "./data/settings";
 import { type Store, createStore } from "./data/store";
 import { httpFetch, socketOpener } from "./data/transport";
-import { webRecorder, webRecorderAvailable } from "./data/webRecorder";
+import { webRecorder, webRecorderAvailable, webRecorderBlocked } from "./data/webRecorder";
 import { type ConnectResult, ConnectForm } from "./screens/ConnectForm";
 import { Main } from "./screens/Main";
 import { s } from "./strings";
@@ -28,7 +28,14 @@ export async function check(connection: Connection): Promise<ConnectResult> {
 function makeStore(connection: Connection): Store {
   // The microphone only on the web, where the browser's capture is reachable (data/webRecorder.ts).
   const recorder = platform.os === "web" && webRecorderAvailable() ? webRecorder : undefined;
-  return createStore({ api: createApi(connection, httpFetch), openSocket: socketOpener(connection), ...(recorder ? { recorder } : {}) });
+  // Over plain http from another machine the browser hides the microphone; the composer then says why.
+  const insecure = platform.os === "web" && webRecorderBlocked();
+  return createStore({
+    api: createApi(connection, httpFetch),
+    openSocket: socketOpener(connection),
+    ...(recorder ? { recorder } : {}),
+    ...(insecure ? { recorderMissing: "insecure" as const } : {}),
+  });
 }
 
 function App() {

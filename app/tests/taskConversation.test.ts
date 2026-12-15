@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import type { Api } from "../data/api";
-import { createTaskConversation } from "../data/taskConversation";
+import { createTaskConversation, showsSent } from "../data/taskConversation";
 import type { StepEntry, TaskConversationPage, TaskEntry, TaskView } from "../data/types";
 
 const at = "2026-12-14T15:00:00.000Z";
@@ -174,4 +174,145 @@ test("an inferred interruption does not replace a completed result received live
   requests[1]!.resolve(page([step(1, "interrupted")]));
   await turn();
   expect(view.entries()).toEqual([completed]);
+});
+
+const ready = async () => {
+  const made = setup();
+  made.view.start();
+  made.view.onFollowing(1);
+  made.requests[0]!.resolve(page([said(1)]));
+  await turn();
+  return made;
+};
+
+test("streamed text ends with the message: a step, a result or a task that stopped or waits clears it, not only an assistant entry", async () => {
+  const { view } = await ready();
+  view.onDelta("Looking");
+  expect(view.streaming()).toBe("Looking");
+  view.onEntry(step(2, "running"));
+  expect(view.streaming()).toBe(null);
+  // The step's own result (the same n) ends nothing that is written after it.
+  view.onDelta("Found it");
+  view.onEntry(step(2, "ok"));
+  expect(view.streaming()).toBe("Found it");
+  view.onEntry({ n: 3, at, kind: "result", status: "failed", failure: "cancelled by the user" });
+  expect(view.streaming()).toBe(null);
+  view.onDelta("Half a sen");
+  view.onTask({ ...task, status: "failed" });
+  expect(view.streaming()).toBe(null);
+  view.onDelta("May I");
+  view.onTask({ ...task, waiting: true });
+  expect(view.streaming()).toBe(null);
+  // A task event that only counts tokens ends nothing.
+  view.onDelta("Still writing");
+  view.onTask({ ...task, tokens: 99 });
+  expect(view.streaming()).toBe("Still writing");
+});
+
+test("blank streamed text is nothing to show, and what follows it shows whole", async () => {
+  const { view } = await ready();
+  view.onDelta("\n\n");
+  expect(view.streaming()).toBe(null);
+  view.onDelta("Now words");
+  expect(view.streaming()).toBe("\n\nNow words");
+});
+
+test("after a reconnect the pieces are marked as possibly a tail until an entry says the message ended", async () => {
+  const { requests, view } = await ready();
+  view.onDelta("The first half");
+  expect(view.streamingPartial()).toBe(false);
+  view.onDisconnect();
+  expect(view.streaming()).toBe(null);
+  view.onReconnect();
+  view.onFollowing(1);
+  await turn();
+  requests.at(-1)?.resolve(page([]));
+  await turn();
+  view.onDelta(" and its end.");
+  expect(view.streaming()).toBe(" and its end.");
+  expect(view.streamingPartial()).toBe(true);
+  view.onEntry(said(2));
+  expect(view.streaming()).toBe(null);
+  expect(view.streamingPartial()).toBe(false);
+  view.onDelta("A whole message");
+  expect(view.streamingPartial()).toBe(false);
+});
+
+test("the first page and entries up to the follow acknowledgement do not end the message being written", async () => {
+  const { requests, view } = setup();
+  view.start();
+  view.onFollowing(2);
+  view.onDelta("Writing while the page loads");
+  requests[0]!.resolve(page([said(1)]));
+  await turn();
+  requests[1]?.resolve(page([said(2)]));
+  await turn();
+  expect(view.entries().map((e) => e.n)).toEqual([1, 2]);
+  expect(view.streaming()).toBe("Writing while the page loads");
+});
+
+/** A conversation with one page loaded, whose sends the daemon accepts as given. */
+async function sending(first: TaskEntry[], outcome: "steered" | "answered" = "steered") {
+  const pages: Array<(p: TaskConversationPage) => void> = [];
+  const api = {
+    taskMessages: () => new Promise<TaskConversationPage>((resolve) => pages.push(resolve)),
+    postTaskContinuation: async () => ({ delivered: true, outcome }),
+    postTaskAnswer: async (_id: string, questionId: string) => ({ delivered: true, outcome: "answered", questionId }),
+  } as unknown as Api;
+  const view = createTaskConversation({ api, send: () => true, fail(e) { throw e; }, onTooOld() {} }, task.id);
+  view.start();
+  view.onFollowing(first.at(-1)?.n ?? 0);
+  pages[0]!(page(first, true));
+  await turn();
+  return { view, pages };
+}
+const person = (n: number, text: string, more: object = {}): TaskEntry => ({ n, at, kind: "person", text, ...more });
+
+test("a sent message is settled only by an entry that came after it, not by older words with the same text", async () => {
+  const { view, pages } = await sending([said(5), person(6, "ok")]);
+  await view.send("ok");
+  expect(view.pending().map((p) => p.text)).toEqual(["ok"]);
+  // Scrolling back brings an older "ok": the message sent now still waits.
+  const older = view.loadOlder();
+  await turn();
+  pages[1]!(page([person(2, "ok")]));
+  await older;
+  expect(view.pending()).toHaveLength(1);
+  view.onEntry(person(7, "ok"));
+  expect(view.pending()).toEqual([]);
+});
+
+test("a sent message the daemon shows cut or with a secret taken out is still settled", async () => {
+  const { view } = await sending([said(1)]);
+  await view.send("use the key sk-made-up-secret-value for the staging server");
+  view.onEntry(person(2, "use the key [redacted] for the staging server"));
+  expect(view.pending()).toEqual([]);
+  const long = "x".repeat(50);
+  await view.send(long);
+  view.onEntry(person(3, long.slice(0, 20), { truncated: true }));
+  expect(view.pending()).toEqual([]);
+  // Other words of the person (from another device) settle nothing.
+  await view.send("stop after the first page");
+  view.onEntry(person(4, "carry on"));
+  expect(view.pending()).toHaveLength(1);
+});
+
+test("an answer is settled by the answer entry of its question, whatever text the daemon shows", async () => {
+  const { view } = await sending([said(1), { n: 2, at, kind: "question", questionId: "q7", text: "Which one?" }]);
+  await view.send("the second", "q7");
+  view.onEntry({ n: 3, at, kind: "answer", questionId: "q6", text: "the second", answeredBy: "person" });
+  expect(view.pending()).toHaveLength(1);
+  view.onEntry({ n: 4, at, kind: "answer", questionId: "q7", text: "the [redacted]", answeredBy: "person" });
+  expect(view.pending()).toEqual([]);
+});
+
+test("showsSent: equal text, a cut text's start, and parts around replaced secrets in order", () => {
+  expect(showsSent("hello", false, "hello")).toBe(true);
+  expect(showsSent("hell", false, "hello")).toBe(false);
+  expect(showsSent("hell", true, "hello")).toBe(true);
+  expect(showsSent("a [redacted] b", false, "a secretvalue b")).toBe(true);
+  expect(showsSent("a [redacted] b", false, "a secretvalue c")).toBe(false);
+  expect(showsSent("a [redacted] b", false, "a  b")).toBe(false);
+  expect(showsSent("[redacted]", false, "secretvalue")).toBe(true);
+  expect(showsSent("a [redacted] b", true, "a secretvalue b and more")).toBe(true);
 });

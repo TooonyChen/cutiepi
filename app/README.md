@@ -162,7 +162,11 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   without levels disabling the picker, efforts the daemon kept offered without a fetch; a background model of its
   own, its effort or the conversation's, following again without asking when only its name is its own and asking
   first otherwise; the checker following background tasks; a name typed by hand; the endpoint area (the key never
-  shown, 获取模型 and 测试连接 with what is typed, a refusal under its field); one 高级 per purpose, holding another endpoint
+  shown, 获取模型 and 测试连接 with what is typed, a refusal under its field; a model chosen from the list of an address
+  and key not saved saved only with them, in one change; the kept list dropped when another client saves another
+  address; 保存 sending only what was changed, a key typed alone not sending back an address another client changed;
+  测试连接, 获取模型 and 测试搜索 on another origin without a key of its own refused by the daemon, said under the key field
+  in the app's words); one 高级 per purpose, holding another endpoint
   for background tasks and checks above the limits (named with the model it runs on, shown open by itself when its
   own, back to the same one), the conversation's holding the limits only; daemons from before the checker,
   `inherited`, efforts and model lists; English; a phone.
@@ -223,8 +227,8 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   sent, a microphone denied, missing or without a usable format, each refusal code, nothing heard, stopping by
   itself before the time and the size limits, the button opening 设置 > 语音 when voice is not set up, no button on an
   old daemon or without a microphone, the task page, English, a phone; 设置 > 语音 (loading, the key never shown, a
-  refused language under its field, a save with only what changed, 测试 with what is typed and an unreachable
-  address, the other service, an old daemon, English). `tests/recorder.test.tsx`: the format chosen, WAV, and how
+  refused language under its field, a save with only what changed, 测试 with what is typed, another address
+  without its own key and an unreachable address, the other service, an old daemon, English). `tests/recorder.test.tsx`: the format chosen, WAV, and how
   dictated text joins what is typed.
 - `tests/app.test.tsx`: each screen on an in-memory daemon (`tests/fixtures/fakeDaemon.ts`): the conversation, task
   lines and the question card and their order, the composer without a model control, the browser block and its
@@ -336,7 +340,10 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   (an unknown code keeps the daemon's reason). The recording is held in memory only, never stored or logged. While
   speech to text is not set up on the daemon, the button (设置语音输入) opens 设置 > 语音, so the person finds where
   to set it up; on a daemon without speech to text, or a platform where the app cannot reach a microphone (every
-  target but the web), there is no button.
+  target but the web), there is no button. A browser gives a page the microphone only in a secure context: the app
+  has to be opened over https or on localhost (`http://localhost` or `http://127.0.0.1`). Opened over plain http from
+  another machine (a LAN address), it has no microphone to use, so the button (为什么不能语音输入) stays and, pressed,
+  says in a Toast that https or localhost is needed; nothing is recorded.
 - **Header**: "cutiepi", a status (the first that applies: 已断开，正在重连 / 还没有模型 / 你在操作浏览器 / N 件事在等你 /
   N 个任务在进行 / 正在用浏览器 / 正在回复 / 空闲) and 更多 (整理上下文 after a confirmation, 设置). When the daemon refuses
   整理上下文, the app says why in its own words, by the refusal's `code`.
@@ -354,7 +361,8 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
   - **语音**: speech to text: 服务方式 (Qwen, or an OpenAI-compatible transcription server), 地址 (for Qwen with a hint
     that it holds the workspace id and the region, and that keys differ per region), API 密钥 (write-only, as for the
     models), 模型名 (qwen3-asr-flash for Qwen unless set) and 语言 (a code, or empty for the model to tell), 测试 (the
-    daemon sends a short tone with what is typed; nothing is saved) and 保存, and a muted line saying that recordings
+    daemon sends a short tone with what is typed; nothing is saved; another address without a key of its own is
+    refused, said under the key field) and 保存, and a muted line saying that recordings
     go to this address. A refused value is shown under its own field; a daemon without speech to text gets one plain
     line.
   - **模型**, around the three things models are used for: **前台对话** (the conversation, `models.main`), **后台任务**
@@ -378,8 +386,15 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
     `inherited` says the endpoint or key is the purpose's own. The conversation's 高级 holds the two limits only. The
     limits are saved with 保存 (a number that is not one is refused before sending), with 改回跟…一样 for the others.
     Below, **接口**: the main address and the API key (typed masked, never shown or kept; an empty field keeps it),
-    saved with 保存; 获取模型 with what is typed (the pickers then use that list); 测试连接 with what is typed (the time
-    it took, or why it failed, as a toast; a refused value under its field); and 使用接口自带的联网搜索, a shadcn-nsh
+    saved with 保存, which sends only what the person changed (an address not typed in follows the saved one, also
+    while a key is typed); 获取模型 with what is typed (the pickers then use that list; for an address or key typed and not
+    saved, only the conversation's picker offers it, and a model chosen there waits, with a line under the row saying
+    so, to be saved with the address and key by 保存, its effort too; typing again drops it); a list kept for an
+    endpoint goes when its saved address or key changes, here or in another client; 测试连接 with what is typed (the time
+    it took, or why it failed, as a toast; a refused value under its field, and an address on another origin than the
+    saved one without a key of its own, which the daemon refuses as the saved key goes only to the saved address, said
+    under the key field in the app's words, as for 获取模型, 测试搜索 and 语音's 测试; a line under the buttons, here, under
+    用另一个接口 and in 语音, says the tests take what is typed and save nothing); and 使用接口自带的联网搜索, a shadcn-nsh
     Switch that saves at once, with what it means (the queries go to the endpoint's provider, each search adds
     tokens, often thousands) and the fallback in one line (the search API when the endpoint's search is not
     available and one is configured). Background tasks and follow-up checks follow it; only a purpose with its own

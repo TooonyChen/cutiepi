@@ -19,7 +19,7 @@ import type { DaemonSettings } from "../../data/daemonSettings";
 import type { SettingsView, VoicePatch, VoiceStyle, VoiceView } from "../../data/types";
 import { s } from "../../strings";
 import { voiceFailureText } from "../voice";
-import { Actions, DaemonGate, Group, notify, pendingMark, Row, fieldStyle } from "./common";
+import { Actions, DaemonGate, Group, notify, pendingMark, Row, fieldStyle, testRefusal } from "./common";
 import { PerLanguage } from "./GeneralSection";
 
 type Field = "baseUrl" | "apiKey" | "id" | "language";
@@ -68,10 +68,10 @@ function VoiceForm(props: { settings: DaemonSettings; voice: () => VoiceView; co
     return out;
   };
 
-  /** A refusal by field goes under its field; any other is a toast. */
-  const refused = (field: string, message: string) => {
+  /** A refusal by field goes under its field; any other is a toast. `sent`: what a test sent. */
+  const refused = (field: string, message: string, sent?: VoicePatch) => {
     const name = field.split(".").pop() as Field | "style";
-    const text = s.settingError(field, message);
+    const text = sent ? testRefusal(field, message, sent) : s.settingError(field, message);
     if (["baseUrl", "apiKey", "id", "language", "style"].includes(name)) errors.set({ ...errors(), [name]: text });
     else notify("voice-settings", { tone: "bad", text });
   };
@@ -95,14 +95,15 @@ function VoiceForm(props: { settings: DaemonSettings; voice: () => VoiceView; co
   const test = async () => {
     errors.set({});
     testing.set(true);
-    const result = await props.settings.testVoice(patch());
+    const sent = patch();
+    const result = await props.settings.testVoice(sent);
     testing.set(false);
     if (result.ok) {
       notify("voice-settings", { tone: "ok", text: s.testOk(result.ms) });
       return;
     }
     if ("field" in result) {
-      refused(result.field, result.message);
+      refused(result.field, result.message, sent);
       return;
     }
     notify("voice-settings", { tone: "bad", text: voiceFailureText({ kind: "refused", reason: result.error, ...(result.code ? { code: result.code } : {}) }) });
@@ -191,6 +192,10 @@ function VoiceForm(props: { settings: DaemonSettings; voice: () => VoiceView; co
           testID="voice-save"
         />
       </Actions>
+      {/* 测试 takes what is typed, the saved values where nothing is: it saves nothing. */}
+      <FieldDescription class="text-right" testID="voice-test-hint">
+        {s.testUnsaved}
+      </FieldDescription>
     </View>
   );
 }

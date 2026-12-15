@@ -822,34 +822,6 @@ app.settingsLoading:
   en: "Reading the settings…"
   zh: "正在读取设置…"
 
-app.keyNotSet:
-  en: "Not set yet"
-  zh: "还没有设置"
-
-app.modelMain:
-  en: "Main model"
-  zh: "主模型"
-
-app.modelBackground:
-  en: "Background model"
-  zh: "后台模型"
-
-app.modelBackgroundHint:
-  en: "The model background tasks run on."
-  zh: "后台任务用的模型。"
-
-app.backgroundRunsOn:
-  en: "Runs on"
-  zh: "用哪个模型"
-
-app.backgroundSame:
-  en: "Same as main"
-  zh: "跟主模型一样"
-
-app.backgroundOwn:
-  en: "Its own"
-  zh: "单独设置"
-
 app.modelEndpoint:
   en: "Endpoint"
   zh: "地址"
@@ -861,10 +833,6 @@ app.modelEndpointHint:
 app.modelName:
   en: "Model name"
   zh: "模型名"
-
-app.modelNameHint:
-  en: "The model's name at that endpoint."
-  zh: "这个接口里的模型名。"
 
 app.apiKey:
   en: "API key"
@@ -926,45 +894,25 @@ app.searchModels:
   en: "Search models"
   zh: "搜索模型"
 
-app.typeModelByHand:
-  en: "Type it in"
-  zh: "手动填写"
-
-app.pickModelFromList:
-  en: "Choose from the list"
-  zh: "从列表选择"
-
 app.modelsListed:
   en: "%{n} models found."
   zh: "找到 %{n} 个模型。"
+
+app.modelsListedDraft:
+  en: "%{n} models found at the address and key typed here. A model chosen from them for the conversation is saved with them when you press Save."
+  zh: "用这里填的地址和密钥找到 %{n} 个模型。在前台对话里从中选的模型，会在按「保存」时和它们一起保存。"
+
+app.modelWaitsForEndpoint:
+  en: "Not saved yet: it is saved with the address and key under Endpoint."
+  zh: "还没保存：会和下面「接口」里的地址和密钥一起保存。"
 
 app.listFailed:
   en: "Could not fetch the models: %{why}"
   zh: "没取到模型列表：%{why}"
 
-app.effort:
-  en: "Thinking effort"
-  zh: "思考强度"
-
-app.effortHint:
-  en: "How hard the model thinks before it answers. Default sends nothing, so the endpoint decides."
-  zh: "模型回答前想得多深。默认不发送，由接口自己决定。"
-
-app.effortHintBackground:
-  en: "How hard the model thinks before it answers. Default uses the main model's effort."
-  zh: "模型回答前想得多深。默认用主模型的思考强度。"
-
 app.effortDefault:
   en: "Default"
   zh: "默认"
-
-app.noThinkingLevels:
-  en: "The endpoint says this model has no thinking levels."
-  zh: "接口说这个模型没有思考强度可选。"
-
-app.filledFromEndpoint:
-  en: "Filled in from the endpoint."
-  zh: "已按接口给的值填入。"
 
 app.errEffort:
   en: "An effort is one word of letters, digits, hyphens or underscores."
@@ -1017,6 +965,10 @@ app.errModelIdMissing:
 app.errApiKey:
   en: "A key has no spaces."
   zh: "密钥里不能有空格。"
+
+app.errApiKeyForAddress:
+  en: "This address needs its own key: the saved key is only sent to the saved address. Type the key for this one."
+  zh: "这个地址要填它自己的密钥：已保存的密钥只会发给已保存的地址。请填这个地址的密钥。"
 
 app.errContextWindow:
   en: "A whole number, at least 1024."
@@ -1418,10 +1370,6 @@ app.taskRefusedOther:
   en: "Not sent: %{reason}"
   zh: "没发出去：%{reason}"
 
-app.taskRefusedTooOld:
-  en: This cutiepi is too old to talk to a task directly.
-  zh: 这个 cutiepi 版本太旧，还不能直接和任务说话。
-
 app.taskOpenChip:
   en: "Open the task %{title}"
   zh: "打开任务：%{title}"
@@ -1481,6 +1429,14 @@ app.voiceDictate:
 app.voiceSetUp:
   en: Set up voice input
   zh: 设置语音输入
+
+app.voiceNeedsSecureLabel:
+  en: Why voice input is unavailable
+  zh: 为什么不能语音输入
+
+app.voiceNeedsSecure:
+  en: "The browser only lets a page use the microphone over https or on localhost. Open cutiepi at an https address, or on the machine it runs on."
+  zh: "浏览器只让通过 https 或 localhost 打开的页面用麦克风。请用 https 地址打开 cutiepi，或者在运行它的那台电脑上打开。"
 
 app.voiceStop:
   en: Stop recording
@@ -1996,26 +1952,6 @@ app.webSearchFallback:
   en: "When the endpoint's search is not available, the search API is used if one is configured."
   zh: "接口的搜索用不了时，如果设置了搜索 API，就改用它。"
 
-app.webSearchFollows:
-  en: "Without a choice of its own, the background model follows the main model's (now: %{state})."
-  zh: "后台模型没有单独设置时，跟主模型的选择一样（主模型现在：%{state}）。"
-
-app.webSearchOn:
-  en: "on"
-  zh: "开"
-
-app.webSearchOff:
-  en: "off"
-  zh: "关"
-
-app.webSearchFollowMain:
-  en: "Follow the main model"
-  zh: "改为跟主模型"
-
-app.webSearchWillFollow:
-  en: "Once saved, it follows the main model's choice."
-  zh: "保存后跟主模型的选择。"
-
 app.searchTest:
   en: "Test search"
   zh: "测试搜索"
@@ -2189,17 +2125,9 @@ app.subtasksMany:
   en: "%{n} subtasks"
   zh: "%{n} 个子任务"
 
-app.subtasksHeading:
-  en: "Subtasks"
-  zh: "子任务"
-
 app.subtasksFold:
   en: "Fold"
   zh: "收起"
-
-app.subtasksUnfold:
-  en: "Show"
-  zh: "展开"
 
 app.subtaskStopFor:
   en: "Stop the subtask: %{label}"
@@ -2616,6 +2544,10 @@ app.connectorSignedIn:
 app.connectorOpenAuth:
   en: "Open the sign-in page"
   zh: "打开登录页面"
+
+app.connectorAuthNotWeb:
+  en: "The service gave a sign-in address that is not a web address (http or https), so it is not opened. Cancel this sign-in and check the connector's address."
+  zh: "服务给的登录地址不是网页地址（http 或 https），所以不会打开。请取消这次登录，检查连接器的地址。"
 
 app.connectorPasteLabel:
   en: "The address the browser ended on"

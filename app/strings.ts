@@ -514,27 +514,6 @@ export const s = {
   get settingsLoading() {
     return t("app.settingsLoading");
   },
-  get keyNotSet() {
-    return t("app.keyNotSet");
-  },
-  get modelMain() {
-    return t("app.modelMain");
-  },
-  get modelBackground() {
-    return t("app.modelBackground");
-  },
-  get modelBackgroundHint() {
-    return t("app.modelBackgroundHint");
-  },
-  get backgroundRunsOn() {
-    return t("app.backgroundRunsOn");
-  },
-  get backgroundSame() {
-    return t("app.backgroundSame");
-  },
-  get backgroundOwn() {
-    return t("app.backgroundOwn");
-  },
   get modelEndpoint() {
     return t("app.modelEndpoint");
   },
@@ -543,9 +522,6 @@ export const s = {
   },
   get modelName() {
     return t("app.modelName");
-  },
-  get modelNameHint() {
-    return t("app.modelNameHint");
   },
   get apiKey() {
     return t("app.apiKey");
@@ -588,31 +564,17 @@ export const s = {
   get searchModels() {
     return t("app.searchModels");
   },
-  get typeModelByHand() {
-    return t("app.typeModelByHand");
-  },
-  get pickModelFromList() {
-    return t("app.pickModelFromList");
-  },
   modelsListed: (n: string | number) => t("app.modelsListed", { n }),
+  modelsListedDraft: (n: string | number) => t("app.modelsListedDraft", { n }),
+  get errApiKeyForAddress() {
+    return t("app.errApiKeyForAddress");
+  },
+  get modelWaitsForEndpoint() {
+    return t("app.modelWaitsForEndpoint");
+  },
   listFailed: (why: string | number) => t("app.listFailed", { why }),
-  get effort() {
-    return t("app.effort");
-  },
-  get effortHint() {
-    return t("app.effortHint");
-  },
-  get effortHintBackground() {
-    return t("app.effortHintBackground");
-  },
   get effortDefault() {
     return t("app.effortDefault");
-  },
-  get noThinkingLevels() {
-    return t("app.noThinkingLevels");
-  },
-  get filledFromEndpoint() {
-    return t("app.filledFromEndpoint");
   },
   get searchGroup() {
     return t("app.searchGroup");
@@ -917,9 +879,6 @@ export const s = {
     return t("app.taskRefusedReopen");
   },
   taskRefusedOther: (reason: string) => t("app.taskRefusedOther", { reason }),
-  get taskRefusedTooOld() {
-    return t("app.taskRefusedTooOld");
-  },
   taskOpenChip: (title: string) => t("app.taskOpenChip", { title }),
   taskReopenedFor: (n: number) => (n === 1 ? t("app.taskReopenedOnce") : t("app.taskReopenedTimes", { n })),
   taskRunningCmdsFor: (n: number) => (n === 1 ? t("app.taskRunningCmdsOne") : t("app.taskRunningCmds", { n })),
@@ -965,6 +924,12 @@ export const s = {
   },
   get voiceSetUp() {
     return t("app.voiceSetUp");
+  },
+  get voiceNeedsSecureLabel() {
+    return t("app.voiceNeedsSecureLabel");
+  },
+  get voiceNeedsSecure() {
+    return t("app.voiceNeedsSecure");
   },
   get voiceStop() {
     return t("app.voiceStop");
@@ -1302,18 +1267,6 @@ export const s = {
   get webSearchFallback() {
     return t("app.webSearchFallback");
   },
-  get webSearchOn() {
-    return t("app.webSearchOn");
-  },
-  get webSearchOff() {
-    return t("app.webSearchOff");
-  },
-  get webSearchFollowMain() {
-    return t("app.webSearchFollowMain");
-  },
-  get webSearchWillFollow() {
-    return t("app.webSearchWillFollow");
-  },
   get searchTest() {
     return t("app.searchTest");
   },
@@ -1329,7 +1282,6 @@ export const s = {
   get searchTestUnconfirmedEmpty() {
     return t("app.searchTestUnconfirmedEmpty");
   },
-  webSearchFollows: (state: string) => t("app.webSearchFollows", { state }),
   searchTestFailed: (why: string) => t("app.searchTestFailed", { why }),
   /** "搜索了（1 次搜索，7,172 tokens，6.4 秒）": what is known of a search, in that order. */
   searchTestSearchedFor: (searches: number | null, tokens: number | null, seconds: number): string => {
@@ -1483,14 +1435,8 @@ export const s = {
     return t("app.subtasksOne");
   },
   subtasksMany: (n: string | number) => t("app.subtasksMany", { n }),
-  get subtasksHeading() {
-    return t("app.subtasksHeading");
-  },
   get subtasksFold() {
     return t("app.subtasksFold");
-  },
-  get subtasksUnfold() {
-    return t("app.subtasksUnfold");
   },
   subtaskStopFor: (label: string | number) => t("app.subtaskStopFor", { label }),
   subtaskStopTitle: (label: string | number) => t("app.subtaskStopTitle", { label }),
@@ -1741,6 +1687,9 @@ export const s = {
   },
   get connectorOpenAuth() {
     return t("app.connectorOpenAuth");
+  },
+  get connectorAuthNotWeb() {
+    return t("app.connectorAuthNotWeb");
   },
   get connectorPasteLabel() {
     return t("app.connectorPasteLabel");
