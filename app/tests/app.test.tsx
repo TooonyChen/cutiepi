@@ -119,14 +119,14 @@ test("conversation: the browser block takes over and hands back", async () => {
 
 test("activity: a schedule added or removed elsewhere updates the open list without reconnecting", async () => {
   const app = await open("./fixtures/AppActivitySchedulesElsewhere.fixture.tsx", wide);
-  await app.waitFor("text:没有按时做的事。");
+  await app.waitFor("text:没有在留意的事。");
   await app.press("id:ctl-remote-add-schedule");
   await app.waitFor("id:task-morning-review");
   await app.press("id:task-morning-review");
   await app.waitFor("text:时区：Pacific/Auckland");
   expect(app.texts().some((text) => text.startsWith("下次："))).toBe(true);
   await app.press("id:ctl-remote-remove-schedule");
-  await app.waitFor("text:没有按时做的事。");
+  await app.waitFor("text:没有在留意的事。");
   expect(app.shows("id:task-morning-review")).toBe(false);
   expect(calls(app)).not.toContain("POST /triggers");
   expect(calls(app)).not.toContain("DELETE /triggers");
@@ -163,6 +163,18 @@ test("activity: running, watching and finished; stop, run now and delete", async
   app.onDialog(() => "停止");
   await app.press("id:task-stop");
   await app.waitUntil(() => calls(app).includes("POST /tasks/t2/cancel"));
+});
+
+test("activity: another device's answer stays on an expanded task after an old details reply", async () => {
+  const app = await open("./fixtures/AppActivityTaskDetailRace.fixture.tsx", wide);
+  await app.waitFor("id:task-t2");
+  await app.press("id:task-t2");
+  await app.waitUntil(() => calls(app).includes("Held task details t2"));
+  await app.press("id:ctl-remote-task-answer");
+  await app.waitFor("text:回答：不需要早餐。");
+  await app.press("id:ctl-release-task-detail");
+  await app.waitUntil(() => calls(app).includes("Released task details t2"));
+  expect(app.texts()).toContain("回答：不需要早餐。");
 });
 
 test("memory: search shows candidates, then the raw messages behind one; notes and summaries", async () => {

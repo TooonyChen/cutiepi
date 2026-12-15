@@ -281,6 +281,7 @@ export type ServerEvent =
   | { type: "task"; task: TaskView }
   | { type: "browser"; control: BrowserControl; task?: string }
   | { type: "settings" }
+  | { type: "triggers_changed" }
   | { type: "task_following"; taskId: string; lastEntry: number }
   | { type: "task_entry"; taskId: string; entry: TaskEntry }
   | { type: "task_delta"; taskId: string; text: string }
@@ -290,7 +291,6 @@ export type ServerEvent =
   | { type: "connectors" }
   /** The skills on disk changed: fetch the list again. */
   | { type: "skills" }
-  | { type: "triggers_changed" }
   | { type: "tasks" | "triggers" | "notice" | "task_message_outcome"; [key: string]: unknown };
 
 export type ClientEvent =

@@ -192,10 +192,14 @@ test("historical and out-of-order numbered completions don't clear active socket
   expect(store.messages().some((message) => message.id === 4)).toBe(true);
   expect(store.replying()).toBe(true);
   expect(store.streaming()).toBe("Still live…");
+  sockets.emit({ type: "error", message: "A modern command error is not a chat reply" });
+  expect(store.replying()).toBe(true);
+  expect(store.streaming()).toBe("Still live…");
 
   sockets.emit({ type: "assistant_message", id: 6, text: "Current work finished", at: at(6) });
   expect(store.replying()).toBe(false);
   expect(store.streaming()).toBe(null);
+  sockets.emit({ type: "ready", sessionId: "s1", lastMessageId: 6 });
   sockets.emit({ type: "user_message", id: 7, text: "A request to a legacy daemon", at: at(7) });
   expect(store.replying()).toBe(true);
   sockets.last().handlers.onMessage(JSON.stringify({ type: "error", message: "Legacy unnumbered error" }));

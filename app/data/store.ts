@@ -172,6 +172,7 @@ export function createStore(options: StoreOptions) {
   let socket: SocketHandle | null = null;
   let open = false;
   let liveReplyCursor = 0;
+  let hasReplySnapshot = false;
   let stopped = false;
   let attempt = 0;
   let retry: unknown = undefined;
@@ -461,7 +462,7 @@ export function createStore(options: StoreOptions) {
       tasks.set(i >= 0 ? [...list.slice(0, i), task, ...list.slice(i + 1)] : [...list, task]);
       following.get(task.id)?.onTask(task);
     });
-    // An open detail still follows the task while its first fetch is pending; a new question needs its text.
+    // An open detail follows its task even while its first fetch is pending.
     if (details()[task.id] || detailRequests.has(task.id) || (task.waiting && !task.parent)) void loadTask(task.id, task);
     if (taskPages() === null) void probeTaskPages();
   }
@@ -473,6 +474,7 @@ export function createStore(options: StoreOptions) {
         attempt = 0;
         open = true;
         liveReplyCursor = event.lastMessageId ?? 0;
+        hasReplySnapshot = typeof event.busy === "boolean";
         awaitingReply.set(event.busy === true);
         connection.set("open");
         lastError.set(null);
@@ -518,21 +520,20 @@ export function createStore(options: StoreOptions) {
           merge([{ id: event.id, at: event.at, role: "assistant", text: event.text }]);
         });
         return;
-      case "error":
-        // Without an id it answers a command (following an unknown task), not part of the conversation.
-        // A daemon from before numbered errors reports a failed reply this way too, so the wait ends.
-        if (typeof event.id !== "number" || typeof event.at !== "string") {
-          awaitingReply.set(false);
+      case "error": {
+        const { id, at } = event;
+        if (typeof id !== "number" || typeof at !== "string") {
+          // Modern daemons number conversation errors. An unnumbered error
+          // answers a command. Older daemons may use it to end a reply.
+          if (!hasReplySnapshot) noteLiveCompletion(undefined);
           return;
         }
         batch(() => {
-          noteLiveCompletion(event.id as number);
-          merge([{ id: event.id as number, at: event.at as string, role: "error", text: event.message }]);
+          noteLiveCompletion(id);
+          merge([{ id, at, role: "error", text: event.message }]);
         });
         return;
-      case "triggers_changed":
-        void refreshTriggers(true);
-        return;
+      }
       case "task_following":
         following.get(event.taskId)?.onFollowing(event.lastEntry);
         return;
@@ -541,6 +542,9 @@ export function createStore(options: StoreOptions) {
         return;
       case "task_delta":
         following.get(event.taskId)?.onDelta(event.text);
+        return;
+      case "triggers_changed":
+        void refreshTriggers(true);
         return;
       case "task":
         upsertTask(event.task);

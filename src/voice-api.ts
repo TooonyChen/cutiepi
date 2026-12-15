@@ -4,7 +4,7 @@
 // sends anything to the assistant: the client does that once the person has read the
 // text. No Pi imports here.
 
-import type { Context, Env, Hono } from "hono";
+import type { Env, Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Transcription, TranscriptionCode } from "./transcriber.ts";
 import { VOICE_MAX_BYTES } from "./voice-formats.ts";

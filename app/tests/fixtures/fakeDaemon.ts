@@ -1124,16 +1124,17 @@ export function createFakeDaemon() {
         }, 0);
         return json(200, { cancelled: true });
       }
+      const detail = { ...t, ...view(t) };
       if (heldTaskDetail?.id === t.id) {
         const hold = heldTaskDetail;
         heldTaskDetail = undefined;
-        const snapshot = JSON.stringify({ task: { ...t, ...view(t) } });
+        const snapshot = JSON.stringify({ task: detail });
         calls.push("Held task details " + t.id);
         await hold.until;
         calls.push("Released task details " + t.id);
         return { status: 200, text: async () => snapshot };
       }
-      return json(200, { task: { ...t, ...view(t) } });
+      return json(200, { task: detail });
     }
     if (path === "/triggers") return json(200, { triggers });
     const trig = path.match(/^\/triggers\/([\w-]+)(\/fire)?$/);
@@ -1473,8 +1474,7 @@ export function createFakeDaemon() {
       const task = tasks.find((t) => t.id === id);
       if (!task) return;
       change(task);
-      task.updatedAt = new Date().toISOString();
-      push({ type: "task", task: view(task) });
+      touch(task);
     },
     browser,
     get followups() {

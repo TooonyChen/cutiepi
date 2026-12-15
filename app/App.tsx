@@ -9,7 +9,7 @@ import { type ConnectionCheckResult, createConnectionActions, defaultAddress, lo
 import { type Store, createStore } from "./data/store";
 import { httpFetch, socketOpener } from "./data/transport";
 import { webRecorder, webRecorderAvailable, webRecorderBlocked } from "./data/webRecorder";
-import { type ConnectResult, ConnectForm } from "./screens/ConnectForm";
+import { ConnectForm } from "./screens/ConnectForm";
 import { Main } from "./screens/Main";
 import { s } from "./strings";
 import { baseText } from "./theme/tokens";
