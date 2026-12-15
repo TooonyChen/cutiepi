@@ -937,6 +937,23 @@ export function createFakeDaemon() {
     if (isObject(body.search)) settings.search.model = String(body.search.model);
     return null;
   };
+  /**
+   * The saved key goes only to the saved address's origin (scheme, host and port): a test or a
+   * list that names an address on another origin has to carry a key of its own, or it is refused
+   * under `apiKey`, as the daemon refuses it.
+   */
+  const foreignAddress = (savedAddress: string | null | undefined, fields: Record<string, unknown>): { error: string; field: string } | undefined => {
+    if (typeof fields.baseUrl !== "string" || typeof fields.apiKey === "string") return undefined;
+    const origin = (address: string | null | undefined) => {
+      try {
+        return address ? new URL(address).origin : "";
+      } catch {
+        return "";
+      }
+    };
+    if (origin(fields.baseUrl) === origin(savedAddress)) return undefined;
+    return { error: "apiKey is required when baseUrl is on another origin than the saved one: the saved key is only sent to its own address", field: "apiKey" };
+  };
   /** POST /settings/models/test: a model named "broken-model" does not answer; any other does. */
   const testModel = (body: unknown): [number, unknown] => {
     if (!isObject(body)) return [400, { error: "send a JSON object", field: "" }];
@@ -945,6 +962,8 @@ export function createFakeDaemon() {
     const bad = checkModel(fields, "");
     if (bad) return [400, { error: bad.error.replace(/^\./, ""), field: bad.field.replace(/^\./, "") }];
     const saved = inEffect(body.which as "main" | "background" | "checker");
+    const foreign = foreignAddress(saved.baseUrl, fields);
+    if (foreign) return [400, foreign];
     const id = (fields.id as string | undefined) ?? saved.id;
     if (id === "broken-model") return [200, { ok: false, error: "the endpoint refused the API key (HTTP 401)" }];
     return [200, { ok: true, ms: 840 }];
@@ -957,6 +976,8 @@ export function createFakeDaemon() {
     const bad = only(fields, ["baseUrl", "apiKey"], "") ?? checkModel(fields, "");
     if (bad) return [400, { error: bad.error.replace(/^\./, ""), field: bad.field.replace(/^\./, "") }];
     const saved = inEffect(body.which as "main" | "background" | "checker");
+    const foreign = foreignAddress(saved.baseUrl, fields);
+    if (foreign) return [400, foreign];
     const baseUrl = (fields.baseUrl as string | undefined) ?? saved.baseUrl;
     if (baseUrl?.includes("down")) return [200, { ok: false, error: "could not reach the endpoint: Unable to connect" }];
     return [200, { ok: true, models: endpointModels }];
@@ -995,6 +1016,8 @@ export function createFakeDaemon() {
     const bad = only(fields, ["baseUrl", "id", "apiKey"], "") ?? checkModel(fields, "");
     if (bad) return [400, { error: bad.error.replace(/^\./, ""), field: bad.field.replace(/^\./, "") }];
     const saved = inEffect(body.which as "main" | "background" | "checker");
+    const foreign = foreignAddress(saved.baseUrl, fields);
+    if (foreign) return [400, foreign];
     const id = (fields.id as string | undefined) ?? saved.id;
     const baseUrl = (fields.baseUrl as string | undefined) ?? saved.baseUrl;
     // The real test takes 15 to 30 seconds; this one long enough to see it wait.
@@ -1299,6 +1322,8 @@ export function createFakeDaemon() {
         const bad = checkVoice(body, "");
         if (bad) return json(400, { error: bad.error, field: bad.field });
         const fields = body as Record<string, unknown>;
+        const foreign = foreignAddress(settings.voice?.baseUrl, fields);
+        if (foreign) return json(400, foreign);
         const base = (fields.baseUrl as string | undefined) ?? settings.voice?.baseUrl ?? "";
         if (base.includes("down")) return json(200, { ok: false, code: "provider_unreachable", error: "The provider could not be reached: Unable to connect" });
         if (fields.apiKey === "wrong-key") return json(200, { ok: false, code: "provider_refused", error: "The provider refused the API key (HTTP 401)" });

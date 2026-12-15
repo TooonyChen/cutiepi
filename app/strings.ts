@@ -596,6 +596,9 @@ export const s = {
   },
   modelsListed: (n: string | number) => t("app.modelsListed", { n }),
   modelsListedDraft: (n: string | number) => t("app.modelsListedDraft", { n }),
+  get errApiKeyForAddress() {
+    return t("app.errApiKeyForAddress");
+  },
   get modelWaitsForEndpoint() {
     return t("app.modelWaitsForEndpoint");
   },

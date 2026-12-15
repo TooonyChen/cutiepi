@@ -174,6 +174,7 @@ test("manual: a name the endpoint does not list is typed and saved; a failed lis
   // The endpoint typed cannot be reached: 接口 says why.
   await app.clear("id:model-main-baseUrl");
   await app.type("id:model-main-baseUrl", "https://down.example.test/v1");
+  await app.type("id:model-main-apiKey", "made-up-key-0006");
   await app.press("id:model-main-fetch");
   await app.waitFor("text:没取到模型列表：could not reach the endpoint: Unable to connect");
   await openPicker(app, "model-main-pick", "手动填写…");
@@ -448,4 +449,41 @@ test("endpoint: 保存 sends only what was changed, also after another client sa
   expect(app.value("id:model-main-baseUrl")).toBe("https://moved.example.test/v2");
   await app.press("id:model-main-save");
   await app.waitUntil(() => calls(app).includes('PATCH /settings {"models":{"main":{"baseUrl":"https://moved.example.test/v2"}}}'));
+});
+
+test("tests: an address on another origin without its own key is refused by the daemon, said under the key field in the app's words", async () => {
+  const app = await open("./fixtures/AppModels.fixture.tsx", wide);
+  await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://llm.example.test/v1");
+  await app.clear("id:model-main-baseUrl");
+  await app.type("id:model-main-baseUrl", "https://other.example.test/v1");
+  const needsKey = "这个地址要填它自己的密钥：已保存的密钥只会发给已保存的地址。请填这个地址的密钥。";
+  for (const [button, route] of [["model-main-test", "test"], ["model-main-fetch", "list"], ["model-main-search-test", "search-test"]] as const) {
+    await app.press(`id:${button}`);
+    await app.waitUntil(() => calls(app).includes(`POST /settings/models/${route} {"which":"main"`));
+    await app.waitFor(`text:${needsKey}`);
+    // Under the key field only, and not in the daemon's words nor as a malformed key.
+    expect(app.count(`text:${needsKey}`)).toBe(1);
+    expect(tree(app)).not.toContain("saved key is only sent");
+    expect(app.shows("text:密钥里不能有空格。")).toBe(false);
+    // Typing clears it for the next button.
+    await app.type("id:model-main-baseUrl", "/");
+    await app.waitUntil(() => !app.shows(`text:${needsKey}`));
+  }
+  // With its own key the same address is tested.
+  await app.type("id:model-main-apiKey", "made-up-key-0008");
+  await app.press("id:model-main-test");
+  await app.waitFor("text:连上了，用时 840 毫秒。");
+  // On the saved address's origin the saved key goes with it: no key needed.
+  const same = await open("./fixtures/AppModels.fixture.tsx", wide);
+  await same.waitUntil(() => same.value("id:model-main-baseUrl") === "https://llm.example.test/v1");
+  await same.type("id:model-main-baseUrl", "/beta");
+  await same.press("id:model-main-test");
+  await same.waitFor("text:连上了，用时 840 毫秒。");
+  // A purpose's own endpoint the same way.
+  await app.press("id:model-background-advanced-toggle");
+  await app.waitFor("id:model-background-baseUrl");
+  await app.type("id:model-background-baseUrl", "https://elsewhere.example.test/v1");
+  await app.press("id:model-background-test");
+  await app.waitFor(`text:${needsKey}`);
+  expect(tree(app)).not.toContain("saved key is only sent");
 });

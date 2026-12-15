@@ -39,7 +39,7 @@ import { Switch } from "../../components/ui/switch";
 import type { DaemonSettings, SearchTestOutcome } from "../../data/daemonSettings";
 import type { ListedModel, ModelCheckFields, ModelPatch, ModelSlot, ModelView, SettingsView } from "../../data/types";
 import { s } from "../../strings";
-import { Actions, DaemonGate, Group, notify, pendingMark, Row, fieldStyle } from "./common";
+import { Actions, DaemonGate, Group, notify, pendingMark, Row, fieldStyle, testRefusal } from "./common";
 
 /** Picker values that are not a model or an effort: an effort or a model name is one word, so these cannot be one. */
 const FOLLOW = "(follow)";
@@ -247,10 +247,11 @@ function SearchSwitch(props: {
     outcome.set(null);
     testing.set(true);
     const id = props.models.testedId(props.which);
-    const result = await props.settings.searchTest({ which: props.which, ...(id ? { id } : {}), ...props.typed() });
+    const typed = props.typed();
+    const result = await props.settings.searchTest({ which: props.which, ...(id ? { id } : {}), ...typed });
     testing.set(false);
     // A value the daemon refused is shown under its own field, as for a save or a connection test.
-    if (!result.ok && "field" in result && props.refuse(result.field, s.settingError(result.field, result.message))) return;
+    if (!result.ok && "field" in result && props.refuse(result.field, testRefusal(result.field, result.message, typed))) return;
     outcome.set(searchOutcome(result));
   };
   return (
@@ -352,7 +353,8 @@ function createEndpointDraft(onEdit?: () => void) {
       if (field === "baseUrl") addressTouched = true;
       dirty.set(true);
       onEdit?.();
-      if (errors()[field]) errors.set({});
+      // A refusal is about the address and key together (a key the address needs, say): typing in either clears it.
+      if (errors().baseUrl || errors().apiKey) errors.set({});
     },
     /**
      * Only what the person changed, for a save: the address when they typed another one than the
@@ -433,7 +435,7 @@ async function testConnection(which: ModelSlot, models: ModelsState, settings: D
   const result = await settings.testModel({ which, ...(id ? { id } : {}), ...typed });
   if (result.ok) notify(`model-${which}`, { tone: "ok", text: s.testOk(result.ms) });
   else if ("field" in result) {
-    const text = s.settingError(result.field, result.message);
+    const text = testRefusal(result.field, result.message, typed);
     if (!refuse(result.field, text)) notify(`model-${which}`, { tone: "bad", text });
   } else notify(`model-${which}`, { tone: "bad", text: s.testFailed(result.error) });
 }
@@ -913,11 +915,12 @@ function Endpoint(props: { models: ModelsState; settings: DaemonSettings; compac
     note.set(null);
     noteError.set(null);
     const forDraft = unsaved();
-    const result = await m.fetchList("main", draft.typed(), forDraft);
+    const typed = draft.typed();
+    const result = await m.fetchList("main", typed, forDraft);
     if (result.ok) note.set(forDraft ? s.modelsListedDraft(result.models.length) : s.modelsListed(result.models.length));
     else if ("unsupported" in result) return;
     else if ("field" in result) {
-      const text = s.settingError(result.field, result.message);
+      const text = testRefusal(result.field, result.message, typed);
       if (!refuse(result.field, text) && forDraft) noteError.set(text);
     } else if (forDraft) noteError.set(s.listFailed(result.error));
   };

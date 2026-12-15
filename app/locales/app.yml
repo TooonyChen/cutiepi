@@ -1026,6 +1026,10 @@ app.errApiKey:
   en: "A key has no spaces."
   zh: "密钥里不能有空格。"
 
+app.errApiKeyForAddress:
+  en: "This address needs its own key: the saved key is only sent to the saved address. Type the key for this one."
+  zh: "这个地址要填它自己的密钥：已保存的密钥只会发给已保存的地址。请填这个地址的密钥。"
+
 app.errContextWindow:
   en: "A whole number, at least 1024."
   zh: "要填一个整数，至少 1024。"

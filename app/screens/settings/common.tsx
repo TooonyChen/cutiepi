@@ -113,3 +113,13 @@ export function notify(id: string, outcome: Outcome): void {
   else if (outcome.tone === "ok") toast.success(outcome.text, options);
   else toast(outcome.text, options);
 }
+
+/**
+ * A test's refusal of a value, in the app's words. The daemon sends a saved key only to the
+ * saved address's origin, so a test naming another address without a key of its own is refused
+ * under `apiKey` though no key was sent: that says the address needs its own key.
+ */
+export function testRefusal(field: string, message: string, sent: { apiKey?: unknown }): string {
+  if (field.split(".").pop() === "apiKey" && sent.apiKey === undefined) return s.errApiKeyForAddress;
+  return s.settingError(field, message);
+}
