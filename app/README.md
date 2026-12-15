@@ -393,7 +393,8 @@ nsh check --tsc ../node_modules/@typescript/typescript-linux-x64/lib/tsc .   # t
     endpoint goes when its saved address or key changes, here or in another client; 测试连接 with what is typed (the time
     it took, or why it failed, as a toast; a refused value under its field, and an address on another origin than the
     saved one without a key of its own, which the daemon refuses as the saved key goes only to the saved address, said
-    under the key field in the app's words, as for 获取模型, 测试搜索 and 语音's 测试); and 使用接口自带的联网搜索, a shadcn-nsh
+    under the key field in the app's words, as for 获取模型, 测试搜索 and 语音's 测试; a line under the buttons, here, under
+    用另一个接口 and in 语音, says the tests take what is typed and save nothing); and 使用接口自带的联网搜索, a shadcn-nsh
     Switch that saves at once, with what it means (the queries go to the endpoint's provider, each search adds
     tokens, often thousands) and the fallback in one line (the search API when the endpoint's search is not
     available and one is configured). Background tasks and follow-up checks follow it; only a purpose with its own

@@ -391,7 +391,7 @@ export function outcomeText(result: TaskSendResult): string {
     if (result.outcome === "reopened") return s.taskReopenedToast;
     return s.taskSteeredToast;
   }
-  return result.tooOld ? s.taskRefusedTooOld : s.taskRefusedFor(result.code, result.reason);
+  return s.taskRefusedFor(result.code, result.reason);
 }
 
 /**

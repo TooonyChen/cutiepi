@@ -193,6 +193,9 @@ test("endpoint: the saved address, the key never; 获取模型 and 测试连接 
   await app.waitUntil(() => app.value("id:model-main-baseUrl") === "https://llm.example.test/v1");
   expect(app.value("id:model-main-apiKey")).toBe("");
   expect(tree(app)).not.toContain("fake-main-key");
+  // The tests say they take what is typed and save nothing.
+  expect(app.shows("id:model-main-test-hint")).toBe(true);
+  expect(app.texts()).toContain("测试的是这里填的值，不会保存。");
   await app.clear("id:model-main-baseUrl");
   await app.type("id:model-main-baseUrl", "https://other.example.test/v1");
   await app.type("id:model-main-apiKey", "made-up-key-0003");

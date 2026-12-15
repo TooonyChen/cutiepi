@@ -192,6 +192,10 @@ function VoiceForm(props: { settings: DaemonSettings; voice: () => VoiceView; co
           testID="voice-save"
         />
       </Actions>
+      {/* 测试 takes what is typed, the saved values where nothing is: it saves nothing. */}
+      <FieldDescription class="text-right" testID="voice-test-hint">
+        {s.testUnsaved}
+      </FieldDescription>
     </View>
   );
 }

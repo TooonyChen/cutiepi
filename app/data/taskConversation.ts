@@ -19,7 +19,7 @@ export type TaskOutcome = "answered" | "steered" | "reopened";
 /** What a message to the task came to. On a refusal `code` is the daemon's (docs/api.md) and `reason` its English text. */
 export type TaskSendResult =
   | { ok: true; outcome: TaskOutcome; questionId?: string }
-  | { ok: false; code?: string; reason: string; tooOld?: boolean };
+  | { ok: false; code?: string; reason: string };
 
 /** A message the person sent that no entry shows yet. */
 export interface PendingTaskMessage {

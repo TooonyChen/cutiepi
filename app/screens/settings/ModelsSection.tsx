@@ -523,6 +523,10 @@ function OwnEndpoint(props: { which: ModelSlot; models: ModelsState; settings: D
           testID={`model-${props.which}-endpoint-save`}
         />
       </Actions>
+      {/* The tests take what is typed, the saved values where nothing is: they save nothing. */}
+      <FieldDescription class="text-right" testID={`model-${props.which}-test-hint`}>
+        {s.testUnsaved}
+      </FieldDescription>
     </View>
   );
 }
@@ -967,6 +971,10 @@ function Endpoint(props: { models: ModelsState; settings: DaemonSettings; compac
           testID="model-main-save"
         />
       </Actions>
+      {/* 获取模型, 测试连接 and 测试搜索 take what is typed, the saved values where nothing is: they save nothing. */}
+      <FieldDescription class="text-right" testID="model-main-test-hint">
+        {s.testUnsaved}
+      </FieldDescription>
       <If when={note()}>
         <FieldDescription testID="model-main-list-note">{note() ?? ""}</FieldDescription>
       </If>

@@ -261,6 +261,7 @@ test("设置 > 语音: what the daemon has, the key never shown, a refused langu
 test("设置 > 语音: 测试 with what is typed, another address needing its own key and an unreachable one in the app's words, and the other service", async () => {
   const app = await open("./fixtures/AppVoiceSettings.fixture.tsx", wide);
   await app.waitFor("id:settings-voice");
+  expect(app.texts()).toContain("测试的是这里填的值，不会保存。");
   await app.press("id:voice-test");
   await app.waitFor("text:连上了，用时 640 毫秒。");
   expect(calls(app)).toContain("POST /settings/voice/test {}");
